@@ -1,18 +1,60 @@
 import { sql } from "drizzle-orm";
-import { pgTable, text, varchar } from "drizzle-orm/pg-core";
+import { pgTable, text, varchar, serial, jsonb, timestamp, integer } from "drizzle-orm/pg-core";
 import { createInsertSchema } from "drizzle-zod";
 import { z } from "zod";
 
-export const users = pgTable("users", {
-  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
-  username: text("username").notNull().unique(),
-  password: text("password").notNull(),
+export const projects = pgTable("projects", {
+  id: serial("id").primaryKey(),
+  topic: text("topic").notNull(),
+  status: text("status").notNull().default("draft"),
+  scenario: jsonb("scenario"),
+  images: text("images").array(),
+  videos: text("videos").array(),
+  audio: text("audio"),
+  totalScenes: integer("total_scenes").default(0),
+  totalDuration: integer("total_duration").default(0),
+  createdAt: timestamp("created_at").default(sql`CURRENT_TIMESTAMP`).notNull(),
+  updatedAt: timestamp("updated_at").default(sql`CURRENT_TIMESTAMP`).notNull(),
 });
 
-export const insertUserSchema = createInsertSchema(users).pick({
-  username: true,
-  password: true,
+export const insertProjectSchema = createInsertSchema(projects).omit({
+  id: true,
+  createdAt: true,
+  updatedAt: true,
 });
 
-export type InsertUser = z.infer<typeof insertUserSchema>;
-export type User = typeof users.$inferSelect;
+export type InsertProject = z.infer<typeof insertProjectSchema>;
+export type Project = typeof projects.$inferSelect;
+
+export const sceneSchema = z.object({
+  id: z.number(),
+  section: z.string(),
+  duration: z.number(),
+  voiceover_text: z.string(),
+  voiceover_ssml: z.string().optional(),
+  image_prompt: z.string(),
+  animation_prompt: z.string(),
+  camera_movement: z.string(),
+  shot_type: z.string(),
+  word_count: z.number().optional(),
+});
+
+export const scenarioSchema = z.object({
+  topic: z.string(),
+  structure: z.enum(["SHOCK", "HERO"]),
+  total_duration: z.number(),
+  total_scenes: z.number(),
+  color_palette: z.string(),
+  visual_style: z.string(),
+  voice_style: z.string().optional(),
+  use_style_reference: z.boolean().optional(),
+  character: z.object({
+    name: z.string(),
+    description: z.string(),
+    first_appearance_scene_id: z.number(),
+  }).optional(),
+  scenes: z.array(sceneSchema),
+});
+
+export type Scene = z.infer<typeof sceneSchema>;
+export type Scenario = z.infer<typeof scenarioSchema>;
