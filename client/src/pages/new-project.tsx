@@ -54,14 +54,14 @@ export default function NewProject() {
     onSuccess: (data) => {
       queryClient.invalidateQueries({ queryKey: ["/api/projects"] });
       toast({
-        title: "Scenario generated",
-        description: "Your viral video scenario is ready for review.",
+        title: "Сценарий сгенерирован",
+        description: "Ваш сценарий вирусного видео готов к просмотру.",
       });
       navigate(`/project/${data.projectId}`);
     },
     onError: (error: Error) => {
       toast({
-        title: "Generation failed",
+        title: "Ошибка генерации",
         description: error.message,
         variant: "destructive",
       });
@@ -71,8 +71,8 @@ export default function NewProject() {
   const handleGenerate = () => {
     if (!topic.trim()) {
       toast({
-        title: "Topic required",
-        description: "Please enter a topic for your video.",
+        title: "Нужна тема",
+        description: "Пожалуйста, введите тему для вашего видео.",
         variant: "destructive",
       });
       return;
@@ -84,10 +84,10 @@ export default function NewProject() {
     <div className="flex flex-col h-full overflow-auto">
       <div className="p-6 pb-0">
         <h1 className="text-2xl font-bold" data-testid="text-new-project-title">
-          New Project
+          Новый проект
         </h1>
         <p className="text-sm text-muted-foreground mt-1">
-          Enter a topic and AI will generate a complete viral video scenario
+          Введите тему и AI сгенерирует полный сценарий вирусного видео
         </p>
       </div>
 
@@ -98,12 +98,12 @@ export default function NewProject() {
               <CardHeader>
                 <CardTitle className="flex items-center gap-2 text-base">
                   <Film className="h-4 w-4" />
-                  Video Topic
+                  Тема видео
                 </CardTitle>
               </CardHeader>
               <CardContent className="flex flex-col gap-4">
                 <Textarea
-                  placeholder="Describe the topic for your viral video... e.g. 'The hunt for Adolf Eichmann — Mossad's secret capture in Argentina'"
+                  placeholder="Опишите тему для вирусного видео... например 'Охота на Адольфа Эйхмана — секретная операция Моссада в Аргентине'"
                   value={topic}
                   onChange={(e) => setTopic(e.target.value)}
                   className="min-h-[120px] text-base resize-none"
@@ -129,12 +129,12 @@ export default function NewProject() {
               <CardHeader>
                 <CardTitle className="flex items-center gap-2 text-base">
                   <Palette className="h-4 w-4" />
-                  Settings
+                  Настройки
                 </CardTitle>
               </CardHeader>
               <CardContent className="flex flex-col gap-5">
                 <div className="flex flex-col gap-2">
-                  <Label className="text-sm">Target Duration: {duration[0]}s</Label>
+                  <Label className="text-sm">Целевая длительность: {duration[0]}с</Label>
                   <Slider
                     value={duration}
                     onValueChange={setDuration}
@@ -144,23 +144,23 @@ export default function NewProject() {
                     data-testid="slider-duration"
                   />
                   <div className="flex justify-between text-xs text-muted-foreground">
-                    <span>60s</span>
-                    <span>75s optimal</span>
-                    <span>90s</span>
+                    <span>60с</span>
+                    <span>75с оптимально</span>
+                    <span>90с</span>
                   </div>
                 </div>
 
                 <div className="flex flex-col gap-2">
-                  <Label className="text-sm">Atmosphere</Label>
+                  <Label className="text-sm">Атмосфера</Label>
                   <Select value={atmosphere} onValueChange={setAtmosphere}>
                     <SelectTrigger data-testid="select-atmosphere">
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
-                      <SelectItem value="dramatic">Dramatic & Intense</SelectItem>
-                      <SelectItem value="dark">Dark & Noir</SelectItem>
-                      <SelectItem value="historical">Historical & Documentary</SelectItem>
-                      <SelectItem value="mystical">Mystical & Ethereal</SelectItem>
+                      <SelectItem value="dramatic">Драматичная и напряжённая</SelectItem>
+                      <SelectItem value="dark">Тёмная и нуарная</SelectItem>
+                      <SelectItem value="historical">Историческая и документальная</SelectItem>
+                      <SelectItem value="mystical">Мистическая и эфирная</SelectItem>
                     </SelectContent>
                   </Select>
                 </div>
@@ -173,35 +173,35 @@ export default function NewProject() {
               <CardHeader>
                 <CardTitle className="flex items-center gap-2 text-base">
                   <Sparkles className="h-4 w-4" />
-                  AI Pipeline
+                  AI-конвейер
                 </CardTitle>
               </CardHeader>
               <CardContent>
                 <div className="flex flex-col gap-3">
                   <PipelineInfo
                     icon={Layers}
-                    label="Scenario"
-                    desc="22-25 scenes with timing"
+                    label="Сценарий"
+                    desc="22-25 сцен с таймингом"
                   />
                   <PipelineInfo
                     icon={Palette}
-                    label="Image Prompts"
-                    desc="Cinematic 9:16 illustrations"
+                    label="Промпты для изображений"
+                    desc="Кинематографичные иллюстрации 9:16"
                   />
                   <PipelineInfo
                     icon={Film}
-                    label="Animation Prompts"
-                    desc="4s clips with camera motion"
+                    label="Промпты для анимации"
+                    desc="Клипы по 4с с движением камеры"
                   />
                   <PipelineInfo
                     icon={Volume2}
-                    label="Voice / SSML"
-                    desc="Emotional narration markers"
+                    label="Озвучка / SSML"
+                    desc="Эмоциональные маркеры повествования"
                   />
                   <PipelineInfo
                     icon={Clock}
-                    label="Estimated time"
-                    desc="~30 seconds to generate"
+                    label="Время генерации"
+                    desc="~30 секунд"
                   />
                 </div>
               </CardContent>
@@ -217,12 +217,12 @@ export default function NewProject() {
               {generateMutation.isPending ? (
                 <>
                   <Loader2 className="h-4 w-4 mr-2 animate-spin" />
-                  Generating Scenario...
+                  Генерация сценария...
                 </>
               ) : (
                 <>
                   <Sparkles className="h-4 w-4 mr-2" />
-                  Generate Scenario
+                  Сгенерировать сценарий
                   <ArrowRight className="h-4 w-4 ml-2" />
                 </>
               )}

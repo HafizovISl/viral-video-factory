@@ -15,8 +15,8 @@ import {
 import { Badge } from "@/components/ui/badge";
 
 const menuItems = [
-  { title: "New Project", url: "/new", icon: Plus },
-  { title: "Projects", url: "/", icon: FolderOpen },
+  { title: "Новый проект", url: "/new", icon: Plus },
+  { title: "Проекты", url: "/", icon: FolderOpen },
 ];
 
 export function AppSidebar() {
@@ -34,14 +34,14 @@ export function AppSidebar() {
               <span className="text-sm font-semibold" data-testid="text-app-title">
                 Viral Video Factory
               </span>
-              <span className="text-xs text-muted-foreground">AI-Powered Pipeline</span>
+              <span className="text-xs text-muted-foreground">AI-конвейер</span>
             </div>
           </div>
         </Link>
       </SidebarHeader>
       <SidebarContent>
         <SidebarGroup>
-          <SidebarGroupLabel>Pipeline</SidebarGroupLabel>
+          <SidebarGroupLabel>Конвейер</SidebarGroupLabel>
           <SidebarGroupContent>
             <SidebarMenu>
               {menuItems.map((item) => (
@@ -49,7 +49,7 @@ export function AppSidebar() {
                   <SidebarMenuButton
                     asChild
                     data-active={location === item.url}
-                    data-testid={`nav-${item.title.toLowerCase().replace(/\s/g, "-")}`}
+                    data-testid={`nav-${item.url === "/new" ? "new-project" : "projects"}`}
                   >
                     <Link href={item.url}>
                       <item.icon className="h-4 w-4" />
@@ -62,13 +62,13 @@ export function AppSidebar() {
           </SidebarGroupContent>
         </SidebarGroup>
         <SidebarGroup>
-          <SidebarGroupLabel>Pipeline Steps</SidebarGroupLabel>
+          <SidebarGroupLabel>Этапы конвейера</SidebarGroupLabel>
           <SidebarGroupContent>
             <div className="flex flex-col gap-2 px-2">
-              <PipelineStep number={1} label="Scenario" icon={Film} />
-              <PipelineStep number={2} label="Image Prompts" icon={Film} />
-              <PipelineStep number={3} label="Animation Prompts" icon={Film} />
-              <PipelineStep number={4} label="Voice / SSML" icon={Film} />
+              <PipelineStep number={1} label="Сценарий" icon={Film} />
+              <PipelineStep number={2} label="Промпты для изображений" icon={Film} />
+              <PipelineStep number={3} label="Промпты для анимации" icon={Film} />
+              <PipelineStep number={4} label="Озвучка / SSML" icon={Film} />
             </div>
           </SidebarGroupContent>
         </SidebarGroup>

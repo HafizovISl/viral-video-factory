@@ -88,11 +88,11 @@ export default function ProjectDetail() {
   if (!project) {
     return (
       <div className="flex flex-col items-center justify-center h-full gap-4">
-        <p className="text-muted-foreground">Project not found</p>
+        <p className="text-muted-foreground">Проект не найден</p>
         <Link href="/">
           <Button variant="outline">
             <ArrowLeft className="h-4 w-4 mr-2" />
-            Back to Projects
+            Назад к проектам
           </Button>
         </Link>
       </div>
@@ -120,7 +120,7 @@ export default function ProjectDetail() {
           <div className="flex items-center gap-2 mt-1 flex-wrap">
             {scenario?.structure && (
               <Badge variant="outline" className="text-xs">
-                {scenario.structure === "HERO" ? "Hero Story" : "Shock Facts"}
+                {scenario.structure === "HERO" ? "История героя" : "Шок-факты"}
               </Badge>
             )}
             {scenario?.color_palette && (
@@ -136,25 +136,25 @@ export default function ProjectDetail() {
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 p-6 pb-0">
           <StatCard
             icon={Layers}
-            label="Scenes"
+            label="Сцены"
             value={`${scenes.length}`}
             testId="stat-scenes"
           />
           <StatCard
             icon={Clock}
-            label="Duration"
-            value={`${scenario.total_duration || project.totalDuration}s`}
+            label="Длительность"
+            value={`${scenario.total_duration || project.totalDuration}с`}
             testId="stat-duration"
           />
           <StatCard
             icon={Eye}
-            label="Structure"
+            label="Структура"
             value={scenario.structure}
             testId="stat-structure"
           />
           <StatCard
             icon={Camera}
-            label="Style"
+            label="Стиль"
             value={scenario.voice_style || "narrative"}
             testId="stat-voice"
           />
@@ -167,19 +167,19 @@ export default function ProjectDetail() {
             <TabsList className="mb-4">
               <TabsTrigger value="scenes" data-testid="tab-scenes">
                 <Layers className="h-3.5 w-3.5 mr-1.5" />
-                Scenes
+                Сцены
               </TabsTrigger>
               <TabsTrigger value="images" data-testid="tab-images">
                 <Image className="h-3.5 w-3.5 mr-1.5" />
-                Image Prompts
+                Изображения
               </TabsTrigger>
               <TabsTrigger value="animation" data-testid="tab-animation">
                 <Video className="h-3.5 w-3.5 mr-1.5" />
-                Animation
+                Анимация
               </TabsTrigger>
               <TabsTrigger value="voice" data-testid="tab-voice">
                 <Volume2 className="h-3.5 w-3.5 mr-1.5" />
-                Voice / SSML
+                Озвучка / SSML
               </TabsTrigger>
             </TabsList>
 
@@ -204,7 +204,7 @@ export default function ProjectDetail() {
             <CardContent className="flex flex-col items-center justify-center py-16 gap-4">
               <Sparkles className="h-10 w-10 text-muted-foreground" />
               <p className="text-muted-foreground">
-                No scenario generated yet for this project.
+                Сценарий для этого проекта ещё не сгенерирован.
               </p>
             </CardContent>
           </Card>
@@ -291,10 +291,10 @@ function SceneCard({
                 {scene.section}
               </Badge>
               <span className="text-xs text-muted-foreground">
-                {startTime}s — {startTime + scene.duration}s
+                {startTime}с — {startTime + scene.duration}с
               </span>
               <Badge variant="secondary" className="text-[10px]">
-                {scene.duration}s
+                {scene.duration}с
               </Badge>
               <Badge variant="secondary" className="text-[10px]">
                 {scene.shot_type}
@@ -312,32 +312,32 @@ function SceneCard({
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               <PromptBlock
                 icon={Volume2}
-                label="Voiceover"
+                label="Озвучка"
                 content={scene.voiceover_text}
                 testId={`voiceover-${scene.id}`}
               />
               <PromptBlock
                 icon={Image}
-                label="Image Prompt"
+                label="Промпт для изображения"
                 content={scene.image_prompt}
                 testId={`image-prompt-${scene.id}`}
               />
               <PromptBlock
                 icon={Play}
-                label="Animation"
+                label="Анимация"
                 content={scene.animation_prompt}
                 testId={`animation-prompt-${scene.id}`}
               />
               <PromptBlock
                 icon={Camera}
-                label="Camera"
+                label="Камера"
                 content={scene.camera_movement}
                 testId={`camera-${scene.id}`}
               />
             </div>
             {scene.word_count && (
               <div className="mt-3 text-xs text-muted-foreground">
-                Word count: {scene.word_count}
+                Количество слов: {scene.word_count}
               </div>
             )}
           </CardContent>
@@ -412,8 +412,8 @@ function ImagePromptsView({
         <Card>
           <CardContent className="p-4">
             <div className="flex items-center gap-2 mb-2">
-              <Palette className="h-4 w-4 text-primary" />
-              <span className="text-sm font-medium">Base Visual Style</span>
+              <PaletteIcon className="h-4 w-4 text-primary" />
+              <span className="text-sm font-medium">Базовый визуальный стиль</span>
             </div>
             <p className="text-xs text-muted-foreground bg-muted/50 rounded-md p-2.5">
               {visualStyle}
@@ -459,7 +459,7 @@ function AnimationPromptsView({ scenes }: { scenes: Scene[] }) {
                 {idx + 1}
               </div>
               <Badge variant="secondary" className="text-[10px]">
-                {scene.duration}s
+                {scene.duration}с
               </Badge>
               <Badge variant="secondary" className="text-[10px]">
                 {scene.camera_movement}
@@ -494,19 +494,19 @@ function VoiceView({
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
         <Card>
           <CardContent className="p-3 text-center">
-            <p className="text-xs text-muted-foreground">Voice Style</p>
+            <p className="text-xs text-muted-foreground">Стиль голоса</p>
             <p className="text-sm font-semibold">{voiceStyle || "narrative"}</p>
           </CardContent>
         </Card>
         <Card>
           <CardContent className="p-3 text-center">
-            <p className="text-xs text-muted-foreground">Total Words</p>
+            <p className="text-xs text-muted-foreground">Всего слов</p>
             <p className="text-sm font-semibold">{totalWords}</p>
           </CardContent>
         </Card>
         <Card>
           <CardContent className="p-3 text-center">
-            <p className="text-xs text-muted-foreground">Avg Words/Scene</p>
+            <p className="text-xs text-muted-foreground">Среднее слов/сцена</p>
             <p className="text-sm font-semibold">
               {scenes.length ? Math.round(totalWords / scenes.length) : 0}
             </p>
@@ -518,7 +518,7 @@ function VoiceView({
         <CardHeader className="pb-2">
           <CardTitle className="text-sm flex items-center gap-2">
             <Volume2 className="h-4 w-4" />
-            Full Script
+            Полный скрипт
           </CardTitle>
         </CardHeader>
         <CardContent>
@@ -530,7 +530,7 @@ function VoiceView({
         <CardHeader className="pb-2">
           <CardTitle className="text-sm flex items-center gap-2">
             <Volume2 className="h-4 w-4" />
-            Full SSML
+            Полный SSML
           </CardTitle>
         </CardHeader>
         <CardContent>
@@ -554,14 +554,14 @@ function VoiceView({
                 </Badge>
                 {scene.word_count && (
                   <span className="text-[10px] text-muted-foreground">
-                    {scene.word_count} words
+                    {scene.word_count} слов
                   </span>
                 )}
               </div>
               <div className="flex flex-col gap-2">
                 <div>
                   <span className="text-[10px] text-muted-foreground block mb-1">
-                    Text
+                    Текст
                   </span>
                   <p className="text-xs bg-muted/50 rounded-md p-2.5 leading-relaxed">
                     {scene.voiceover_text}
@@ -622,7 +622,7 @@ function CopyableText({ text, testId }: { text: string; testId: string }) {
   );
 }
 
-function Palette(props: any) {
+function PaletteIcon(props: any) {
   return (
     <svg
       xmlns="http://www.w3.org/2000/svg"

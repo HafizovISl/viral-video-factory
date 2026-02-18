@@ -10,14 +10,14 @@ export default function NotFound() {
         <CardContent className="pt-6">
           <div className="flex mb-4 gap-2 items-center">
             <AlertCircle className="h-8 w-8 text-destructive" />
-            <h1 className="text-2xl font-bold">404 Page Not Found</h1>
+            <h1 className="text-2xl font-bold">404 Страница не найдена</h1>
           </div>
           <p className="mt-4 text-sm text-muted-foreground">
-            The page you're looking for doesn't exist.
+            Запрашиваемая страница не существует.
           </p>
           <Link href="/">
             <Button variant="outline" className="mt-4" data-testid="button-back-home">
-              Back to Dashboard
+              Вернуться на главную
             </Button>
           </Link>
         </CardContent>

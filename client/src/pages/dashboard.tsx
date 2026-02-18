@@ -7,17 +7,18 @@ import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
 import type { Project } from "@shared/schema";
 import { formatDistanceToNow } from "date-fns";
+import { ru } from "date-fns/locale";
 
 const statusConfig: Record<string, { label: string; variant: "default" | "secondary" | "destructive" | "outline"; icon: any }> = {
-  draft: { label: "Draft", variant: "secondary", icon: Clock },
-  scenario_ready: { label: "Scenario Ready", variant: "default", icon: CheckCircle2 },
-  generating_images: { label: "Generating Images", variant: "outline", icon: Loader2 },
-  images_ready: { label: "Images Ready", variant: "default", icon: CheckCircle2 },
-  generating_videos: { label: "Generating Videos", variant: "outline", icon: Loader2 },
-  videos_ready: { label: "Videos Ready", variant: "default", icon: CheckCircle2 },
-  generating_voice: { label: "Generating Voice", variant: "outline", icon: Loader2 },
-  done: { label: "Complete", variant: "default", icon: CheckCircle2 },
-  error: { label: "Error", variant: "destructive", icon: AlertCircle },
+  draft: { label: "Черновик", variant: "secondary", icon: Clock },
+  scenario_ready: { label: "Сценарий готов", variant: "default", icon: CheckCircle2 },
+  generating_images: { label: "Генерация изображений", variant: "outline", icon: Loader2 },
+  images_ready: { label: "Изображения готовы", variant: "default", icon: CheckCircle2 },
+  generating_videos: { label: "Генерация видео", variant: "outline", icon: Loader2 },
+  videos_ready: { label: "Видео готовы", variant: "default", icon: CheckCircle2 },
+  generating_voice: { label: "Генерация озвучки", variant: "outline", icon: Loader2 },
+  done: { label: "Завершён", variant: "default", icon: CheckCircle2 },
+  error: { label: "Ошибка", variant: "destructive", icon: AlertCircle },
 };
 
 export default function Dashboard() {
@@ -29,15 +30,15 @@ export default function Dashboard() {
     <div className="flex flex-col h-full">
       <div className="flex items-center justify-between flex-wrap gap-3 p-6 pb-0">
         <div>
-          <h1 className="text-2xl font-bold" data-testid="text-dashboard-title">Projects</h1>
+          <h1 className="text-2xl font-bold" data-testid="text-dashboard-title">Проекты</h1>
           <p className="text-sm text-muted-foreground mt-1">
-            Manage your viral video production pipeline
+            Управляйте конвейером производства вирусных видео
           </p>
         </div>
         <Link href="/new">
           <Button data-testid="button-new-project">
             <Plus className="h-4 w-4 mr-2" />
-            New Project
+            Новый проект
           </Button>
         </Link>
       </div>
@@ -63,15 +64,15 @@ export default function Dashboard() {
               <Sparkles className="h-8 w-8 text-muted-foreground" />
             </div>
             <div className="text-center">
-              <h3 className="text-lg font-semibold">No projects yet</h3>
+              <h3 className="text-lg font-semibold">Пока нет проектов</h3>
               <p className="text-sm text-muted-foreground mt-1 max-w-sm">
-                Create your first viral video project. Enter a topic and let AI generate a complete scenario with prompts.
+                Создайте свой первый проект вирусного видео. Введите тему и AI сгенерирует полный сценарий с промптами.
               </p>
             </div>
             <Link href="/new">
               <Button data-testid="button-empty-new-project">
                 <Plus className="h-4 w-4 mr-2" />
-                Create First Project
+                Создать первый проект
               </Button>
             </Link>
           </div>
@@ -109,20 +110,20 @@ function ProjectCard({ project }: { project: Project }) {
         </CardHeader>
         <CardContent>
           <div className="flex items-center gap-4 text-xs text-muted-foreground">
-            {project.totalScenes > 0 && (
-              <span data-testid={`text-scenes-${project.id}`}>{project.totalScenes} scenes</span>
+            {(project.totalScenes ?? 0) > 0 && (
+              <span data-testid={`text-scenes-${project.id}`}>{project.totalScenes} сцен</span>
             )}
-            {project.totalDuration > 0 && (
-              <span data-testid={`text-duration-${project.id}`}>{project.totalDuration}s</span>
+            {(project.totalDuration ?? 0) > 0 && (
+              <span data-testid={`text-duration-${project.id}`}>{project.totalDuration}с</span>
             )}
             <span className="ml-auto">
-              {formatDistanceToNow(new Date(project.createdAt), { addSuffix: true })}
+              {formatDistanceToNow(new Date(project.createdAt), { addSuffix: true, locale: ru })}
             </span>
           </div>
           {scenario?.structure && (
             <div className="mt-2">
               <Badge variant="outline" className="text-[10px]">
-                {scenario.structure === "HERO" ? "Hero Story" : "Shock Facts"}
+                {scenario.structure === "HERO" ? "История героя" : "Шок-факты"}
               </Badge>
             </div>
           )}
