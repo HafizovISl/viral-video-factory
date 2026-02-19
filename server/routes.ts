@@ -133,6 +133,71 @@ export async function registerRoutes(
     }
   });
 
+  app.post("/api/topics/generate", async (req, res) => {
+    try {
+      const { category = "mixed" } = req.body;
+
+      const categoryPrompts: Record<string, string> = {
+        history: "исторические шокирующие факты, забытые эпизоды истории, секретные операции, малоизвестные трагедии",
+        science: "шокирующие научные открытия, тёмные эксперименты, космические загадки, технологические катастрофы",
+        crime: "загадочные преступления, серийные убийцы, ограбления века, нераскрытые дела",
+        nature: "опасные явления природы, шокирующие факты о животных, загадки океана, катастрофы",
+        mixed: "любые шокирующие темы: история, наука, криминал, природа, мистика, конспирология",
+      };
+
+      const response = await anthropic.messages.create({
+        model: "claude-sonnet-4-5",
+        max_tokens: 2048,
+        temperature: 0.9,
+        messages: [
+          {
+            role: "user",
+            content: `Ты — эксперт по вирусному контенту для коротких видео (Instagram Reels, YouTube Shorts, TikTok).
+
+Сгенерируй 8 захватывающих тем для вирусных видео.
+
+Категория: ${categoryPrompts[category] || categoryPrompts.mixed}
+
+ТРЕБОВАНИЯ к темам:
+- Каждая тема должна быть конкретной (не размытой)
+- Тема должна вызывать мгновенное любопытство — "Я ОБЯЗАН досмотреть"
+- Используй формулу: [Конкретное событие/факт] — [интригующий подзаголовок]
+- Темы на русском языке
+- Разнообразие: не повторяй один шаблон
+
+Верни JSON-массив строк, каждая строка — одна тема.
+Формат ответа — ТОЛЬКО JSON-массив, без объяснений:
+["тема 1", "тема 2", ...]`,
+          },
+        ],
+      });
+
+      const content =
+        response.content[0].type === "text" ? response.content[0].text : "";
+
+      const jsonMatch = content.match(/\[[\s\S]*\]/);
+      if (!jsonMatch) {
+        return res.status(500).json({ message: "AI did not return valid JSON" });
+      }
+
+      let topics: string[];
+      try {
+        topics = JSON.parse(jsonMatch[0]);
+      } catch {
+        return res.status(500).json({ message: "Failed to parse AI response" });
+      }
+
+      if (!Array.isArray(topics) || topics.length === 0) {
+        return res.status(500).json({ message: "Invalid topics response" });
+      }
+
+      res.json({ topics });
+    } catch (error: any) {
+      console.error("Error generating topics:", error);
+      res.status(500).json({ message: error.message || "Failed to generate topics" });
+    }
+  });
+
   app.get("/api/settings/status", async (_req, res) => {
     try {
       const services = [

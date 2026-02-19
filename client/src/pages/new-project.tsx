@@ -10,6 +10,7 @@ import {
   Layers,
   Palette,
   Volume2,
+  RefreshCw,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -27,12 +28,20 @@ import { Slider } from "@/components/ui/slider";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
 
-const exampleTopics = [
-  "Unit 731 — Japan's secret human experiments during WWII",
-  "The hunt for Adolf Eichmann — Mossad's secret capture in Argentina",
-  "Nazino Island — Stalin's cannibal island experiment",
-  "The Kola Superdeep Borehole — what scientists found 12km underground",
-  "The fall of the Winter Palace — last hours of the Russian Empire",
+const defaultTopics = [
+  "Отряд 731 — секретные эксперименты над людьми в Японии",
+  "Охота на Адольфа Эйхмана — секретная операция Моссада в Аргентине",
+  "Остров Назино — каннибальский эксперимент Сталина",
+  "Кольская сверхглубокая скважина — что нашли учёные на глубине 12 км",
+  "Штурм Зимнего дворца — последние часы Российской империи",
+];
+
+const categories = [
+  { value: "mixed", label: "Все категории" },
+  { value: "history", label: "История" },
+  { value: "science", label: "Наука" },
+  { value: "crime", label: "Криминал" },
+  { value: "nature", label: "Природа" },
 ];
 
 export default function NewProject() {
@@ -41,6 +50,31 @@ export default function NewProject() {
   const [topic, setTopic] = useState("");
   const [duration, setDuration] = useState([75]);
   const [atmosphere, setAtmosphere] = useState("dramatic");
+  const [topics, setTopics] = useState<string[]>(defaultTopics);
+  const [topicCategory, setTopicCategory] = useState("mixed");
+
+  const generateTopicsMutation = useMutation({
+    mutationFn: async () => {
+      const res = await apiRequest("POST", "/api/topics/generate", {
+        category: topicCategory,
+      });
+      return res.json();
+    },
+    onSuccess: (data: { topics: string[] }) => {
+      setTopics(data.topics);
+      toast({
+        title: "Темы сгенерированы",
+        description: `${data.topics.length} новых тем готовы к выбору.`,
+      });
+    },
+    onError: (error: Error) => {
+      toast({
+        title: "Ошибка генерации тем",
+        description: error.message,
+        variant: "destructive",
+      });
+    },
+  });
 
   const generateMutation = useMutation({
     mutationFn: async () => {
@@ -109,18 +143,56 @@ export default function NewProject() {
                   className="min-h-[120px] text-base resize-none"
                   data-testid="input-topic"
                 />
-                <div className="flex flex-wrap gap-2">
-                  {exampleTopics.map((t, i) => (
-                    <Badge
-                      key={i}
-                      variant="outline"
-                      className="cursor-pointer text-xs"
-                      onClick={() => setTopic(t)}
-                      data-testid={`badge-example-${i}`}
-                    >
-                      {t.length > 50 ? t.substring(0, 50) + "..." : t}
-                    </Badge>
-                  ))}
+
+                <div className="flex flex-col gap-3">
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <Label className="text-sm text-muted-foreground" data-testid="text-topics-label">
+                      Идеи для вдохновения
+                    </Label>
+                    <div className="flex items-center gap-2">
+                      <Select value={topicCategory} onValueChange={setTopicCategory}>
+                        <SelectTrigger className="w-[160px]" data-testid="select-topic-category">
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          {categories.map((cat) => (
+                            <SelectItem key={cat.value} value={cat.value} data-testid={`option-category-${cat.value}`}>
+                              {cat.label}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        onClick={() => generateTopicsMutation.mutate()}
+                        disabled={generateTopicsMutation.isPending}
+                        data-testid="button-generate-topics"
+                      >
+                        {generateTopicsMutation.isPending ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        ) : (
+                          <RefreshCw className="h-3.5 w-3.5" />
+                        )}
+                        <span className="ml-1.5">
+                          {generateTopicsMutation.isPending ? "Генерация..." : "Сгенерировать"}
+                        </span>
+                      </Button>
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    {topics.map((t, i) => (
+                      <Badge
+                        key={`${t}-${i}`}
+                        variant="outline"
+                        className="cursor-pointer text-xs"
+                        onClick={() => setTopic(t)}
+                        data-testid={`badge-topic-${i}`}
+                      >
+                        {t.length > 60 ? t.substring(0, 60) + "..." : t}
+                      </Badge>
+                    ))}
+                  </div>
                 </div>
               </CardContent>
             </Card>
@@ -134,7 +206,9 @@ export default function NewProject() {
               </CardHeader>
               <CardContent className="flex flex-col gap-5">
                 <div className="flex flex-col gap-2">
-                  <Label className="text-sm">Целевая длительность: {duration[0]}с</Label>
+                  <Label className="text-sm" data-testid="text-duration-label">
+                    Целевая длительность: {duration[0]}с
+                  </Label>
                   <Slider
                     value={duration}
                     onValueChange={setDuration}
@@ -143,7 +217,7 @@ export default function NewProject() {
                     step={5}
                     data-testid="slider-duration"
                   />
-                  <div className="flex justify-between text-xs text-muted-foreground">
+                  <div className="flex justify-between gap-2 text-xs text-muted-foreground">
                     <span>60с</span>
                     <span>75с оптимально</span>
                     <span>90с</span>
@@ -151,7 +225,7 @@ export default function NewProject() {
                 </div>
 
                 <div className="flex flex-col gap-2">
-                  <Label className="text-sm">Атмосфера</Label>
+                  <Label className="text-sm" data-testid="text-atmosphere-label">Атмосфера</Label>
                   <Select value={atmosphere} onValueChange={setAtmosphere}>
                     <SelectTrigger data-testid="select-atmosphere">
                       <SelectValue />
@@ -249,7 +323,7 @@ function PipelineInfo({
         <Icon className="h-3.5 w-3.5 text-muted-foreground" />
       </div>
       <div>
-        <p className="text-sm font-medium">{label}</p>
+        <p className="text-sm font-medium" data-testid={`text-pipeline-${label}`}>{label}</p>
         <p className="text-xs text-muted-foreground">{desc}</p>
       </div>
     </div>
