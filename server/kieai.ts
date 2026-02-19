@@ -1,0 +1,200 @@
+const KIE_API_BASE = "https://api.kie.ai/api/v1";
+
+function getApiKey(): string {
+  const key = process.env.KIEAI_API_KEY;
+  if (!key) throw new Error("KIEAI_API_KEY is not configured");
+  return key;
+}
+
+async function createTask(model: string, input: Record<string, any>): Promise<string> {
+  const response = await fetch(`${KIE_API_BASE}/jobs/createTask`, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${getApiKey()}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({ model, input }),
+  });
+
+  const result = await response.json();
+
+  if (result.code !== 200) {
+    throw new Error(`Kie.ai createTask error (${result.code}): ${result.msg}`);
+  }
+
+  return result.data.taskId;
+}
+
+interface TaskResult {
+  state: string;
+  resultUrls: string[];
+  failMsg?: string;
+}
+
+async function getTaskStatus(taskId: string): Promise<TaskResult> {
+  const response = await fetch(
+    `${KIE_API_BASE}/jobs/recordInfo?taskId=${taskId}`,
+    {
+      headers: { Authorization: `Bearer ${getApiKey()}` },
+    }
+  );
+
+  const result = await response.json();
+
+  if (result.code !== 200) {
+    throw new Error(`Kie.ai recordInfo error (${result.code}): ${result.msg || result.message}`);
+  }
+
+  const data = result.data;
+  let resultUrls: string[] = [];
+
+  if (data.state === "success" && data.resultJson) {
+    try {
+      const parsed = JSON.parse(data.resultJson);
+      resultUrls = parsed.resultUrls || [];
+    } catch {
+      console.warn("Failed to parse resultJson:", data.resultJson);
+    }
+  }
+
+  return {
+    state: data.state,
+    resultUrls,
+    failMsg: data.failMsg || undefined,
+  };
+}
+
+async function sleep(ms: number) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function pollUntilDone(taskId: string, maxWaitMs = 600000): Promise<string[]> {
+  const startTime = Date.now();
+  let interval = 3000;
+
+  while (Date.now() - startTime < maxWaitMs) {
+    const status = await getTaskStatus(taskId);
+
+    if (status.state === "success") {
+      return status.resultUrls;
+    }
+
+    if (status.state === "fail") {
+      throw new Error(`Task ${taskId} failed: ${status.failMsg || "unknown error"}`);
+    }
+
+    await sleep(interval);
+
+    if (Date.now() - startTime > 30000) interval = 5000;
+    if (Date.now() - startTime > 120000) interval = 10000;
+  }
+
+  throw new Error(`Task ${taskId} timed out after ${maxWaitMs / 1000}s`);
+}
+
+export async function generateImage(prompt: string, aspectRatio = "9:16"): Promise<string> {
+  const taskId = await createTask("google/nano-banana", {
+    prompt,
+    output_format: "png",
+    image_size: aspectRatio,
+  });
+
+  console.log(`[Kie.ai] Image task created: ${taskId}`);
+  const urls = await pollUntilDone(taskId, 300000);
+
+  if (urls.length === 0) {
+    throw new Error("No image URL returned");
+  }
+
+  return urls[0];
+}
+
+export async function generateVideo(
+  imageUrl: string,
+  prompt: string,
+  aspectRatio = "9:16",
+  duration = "5"
+): Promise<string> {
+  const taskId = await createTask("bytedance/seedance-1.5-pro", {
+    prompt,
+    input_urls: [imageUrl],
+    aspect_ratio: aspectRatio,
+    resolution: "720p",
+    duration,
+    fixed_lens: false,
+    generate_audio: false,
+  });
+
+  console.log(`[Kie.ai] Video task created: ${taskId}`);
+  const urls = await pollUntilDone(taskId, 600000);
+
+  if (urls.length === 0) {
+    throw new Error("No video URL returned");
+  }
+
+  return urls[0];
+}
+
+export async function generateVoiceover(
+  text: string,
+  voice = "Rachel",
+  speed = 1
+): Promise<string> {
+  const taskId = await createTask("elevenlabs/text-to-speech-turbo-2-5", {
+    text,
+    voice,
+    stability: 0.5,
+    similarity_boost: 0.75,
+    style: 0,
+    speed,
+    timestamps: false,
+    previous_text: "",
+    next_text: "",
+    language_code: "",
+  });
+
+  console.log(`[Kie.ai] Voice task created: ${taskId}`);
+  const urls = await pollUntilDone(taskId, 300000);
+
+  if (urls.length === 0) {
+    throw new Error("No voice URL returned");
+  }
+
+  return urls[0];
+}
+
+export async function checkCredits(): Promise<number> {
+  const response = await fetch(`${KIE_API_BASE}/chat/credit`, {
+    headers: { Authorization: `Bearer ${getApiKey()}` },
+  });
+
+  const result = await response.json();
+  if (result.code !== 200) {
+    throw new Error(`Failed to check credits: ${result.msg}`);
+  }
+
+  return result.data;
+}
+
+export async function runConcurrent<T>(
+  tasks: (() => Promise<T>)[],
+  concurrency: number
+): Promise<T[]> {
+  const results: T[] = new Array(tasks.length);
+  let nextIndex = 0;
+
+  async function worker() {
+    while (nextIndex < tasks.length) {
+      const index = nextIndex++;
+      results[index] = await tasks[index]();
+    }
+  }
+
+  const workers = Array.from(
+    { length: Math.min(concurrency, tasks.length) },
+    () => worker()
+  );
+  await Promise.all(workers);
+
+  return results;
+}

@@ -5,8 +5,15 @@ import Anthropic from "@anthropic-ai/sdk";
 import { CLAUDE_MASTER_SYSTEM_PROMPT } from "./claude-prompt";
 import { scenarioSchema } from "@shared/schema";
 import { z } from "zod";
+import {
+  generateImage,
+  generateVideo,
+  generateVoiceover,
+  checkCredits,
+  runConcurrent,
+} from "./kieai";
 
-const startProductionSchema = z.object({
+const projectIdSchema = z.object({
   projectId: z.union([z.string(), z.number()]).transform((val) => {
     const num = typeof val === "string" ? parseInt(val) : val;
     if (isNaN(num)) throw new Error("Invalid project ID");
@@ -268,6 +275,15 @@ export async function registerRoutes(
 
   app.get("/api/settings/status", async (_req, res) => {
     try {
+      const hasKieKey = !!process.env.KIEAI_API_KEY;
+      let credits: number | null = null;
+
+      if (hasKieKey) {
+        try {
+          credits = await checkCredits();
+        } catch {}
+      }
+
       const services = [
         {
           id: "claude",
@@ -278,35 +294,43 @@ export async function registerRoutes(
         },
         {
           id: "kieai",
-          name: "Kie.ai / Nano Banana",
+          name: "Kie.ai (Nano Banana)",
           description: "Генерация изображений",
-          configured: !!process.env.KIEAI_API_KEY,
+          configured: hasKieKey,
           envKey: "KIEAI_API_KEY",
         },
         {
           id: "seedance",
-          name: "Seedance (через Kie.ai)",
-          description: "Генерация видео-анимации",
-          configured: !!process.env.KIEAI_API_KEY,
+          name: "Kie.ai (Seedance)",
+          description: "Анимация видео",
+          configured: hasKieKey,
+          envKey: "KIEAI_API_KEY",
+        },
+        {
+          id: "elevenlabs",
+          name: "Kie.ai (ElevenLabs)",
+          description: "Озвучка",
+          configured: hasKieKey,
           envKey: "KIEAI_API_KEY",
         },
       ];
-      res.json(services);
+
+      res.json({ services, credits });
     } catch (error: any) {
       res.status(500).json({ message: error.message });
     }
   });
 
-  app.post("/api/start-production", async (req, res) => {
+  app.post("/api/generate-images", async (req, res) => {
     try {
-      const parsed = startProductionSchema.safeParse(req.body);
+      const parsed = projectIdSchema.safeParse(req.body);
       if (!parsed.success) {
         return res.status(400).json({ message: "Invalid request: projectId is required" });
       }
 
       const id = parsed.data.projectId;
-
       const project = await storage.getProject(id);
+
       if (!project) {
         return res.status(404).json({ message: "Project not found" });
       }
@@ -315,33 +339,78 @@ export async function registerRoutes(
         return res.status(400).json({ message: "Project has no scenario" });
       }
 
-      await storage.updateProject(id, { status: "production_started" });
+      if (!process.env.KIEAI_API_KEY) {
+        return res.status(400).json({ message: "KIEAI_API_KEY not configured" });
+      }
+
+      await storage.updateProject(id, { status: "images_generating" });
 
       const existing = await storage.getProductionStatus(id);
       if (existing) {
         await storage.updateProductionStatus(id, {
-          status: "in_progress",
+          status: "generating_images",
           progress: 0,
-          currentStep: "Подготовка...",
+          currentStep: "Подготовка к генерации изображений...",
           imagesGenerated: 0,
           imagesDone: false,
-          videosGenerated: 0,
-          videosDone: false,
-          voiceDone: false,
           error: null,
         });
       } else {
-        await storage.createProductionStatus({ projectId: id, status: "in_progress" });
-        await storage.updateProductionStatus(id, { currentStep: "Подготовка..." });
+        await storage.createProductionStatus({ projectId: id, status: "generating_images" });
+        await storage.updateProductionStatus(id, { currentStep: "Подготовка к генерации изображений..." });
       }
 
-      startProductionProcess(id).catch((err) => {
-        console.error("Production process error:", err);
+      generateImagesProcess(id).catch((err) => {
+        console.error("Image generation process error:", err);
       });
 
-      res.json({ success: true, message: "Production started" });
+      res.json({ success: true, message: "Image generation started" });
     } catch (error: any) {
-      console.error("Error starting production:", error);
+      console.error("Error starting image generation:", error);
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  app.post("/api/generate-videos", async (req, res) => {
+    try {
+      const parsed = projectIdSchema.safeParse(req.body);
+      if (!parsed.success) {
+        return res.status(400).json({ message: "Invalid request: projectId is required" });
+      }
+
+      const id = parsed.data.projectId;
+      const project = await storage.getProject(id);
+
+      if (!project) {
+        return res.status(404).json({ message: "Project not found" });
+      }
+
+      if (!project.images || project.images.length === 0) {
+        return res.status(400).json({ message: "Project has no images - generate images first" });
+      }
+
+      if (!process.env.KIEAI_API_KEY) {
+        return res.status(400).json({ message: "KIEAI_API_KEY not configured" });
+      }
+
+      await storage.updateProject(id, { status: "videos_generating" });
+
+      await storage.updateProductionStatus(id, {
+        status: "generating_videos",
+        progress: 0,
+        currentStep: "Подготовка к анимации видео...",
+        videosGenerated: 0,
+        videosDone: false,
+        error: null,
+      });
+
+      generateVideosProcess(id).catch((err) => {
+        console.error("Video generation process error:", err);
+      });
+
+      res.json({ success: true, message: "Video generation started" });
+    } catch (error: any) {
+      console.error("Error starting video generation:", error);
       res.status(500).json({ message: error.message });
     }
   });
@@ -391,11 +460,7 @@ export async function registerRoutes(
   return httpServer;
 }
 
-async function sleep(ms: number) {
-  return new Promise((resolve) => setTimeout(resolve, ms));
-}
-
-async function startProductionProcess(projectId: number) {
+async function generateImagesProcess(projectId: number) {
   try {
     const project = await storage.getProject(projectId);
     if (!project || !project.scenario) return;
@@ -405,172 +470,139 @@ async function startProductionProcess(projectId: number) {
     const totalScenes = scenes.length;
 
     await storage.updateProductionStatus(projectId, {
-      currentStep: "Генерация изображений...",
-      progress: 10,
-      estimatedTime: Math.ceil(totalScenes * 0.5),
+      currentStep: `Генерация изображений (0/${totalScenes})...`,
+      progress: 5,
+      estimatedTime: Math.ceil(totalScenes * 0.3),
     });
 
-    const hasKieAiKey = !!process.env.KIEAI_API_KEY;
-    const hasElevenLabsKey = !!process.env.ELEVENLABS_API_KEY;
+    const images: string[] = new Array(totalScenes).fill("");
+    let completedCount = 0;
 
-    const images: string[] = [];
-    for (let i = 0; i < totalScenes; i++) {
-      if (hasKieAiKey) {
-        try {
-          const img = await generateImage(scenes[i].image_prompt, i === 0 ? undefined : images[0]);
-          images.push(img.url || `placeholder_image_${i + 1}.png`);
-        } catch (err: any) {
-          console.error(`Image generation failed for scene ${i + 1}:`, err.message);
-          images.push(`placeholder_image_${i + 1}.png`);
-        }
-      } else {
-        images.push(`placeholder_image_${i + 1}.png`);
-        await sleep(300);
-      }
-
-      await storage.updateProductionStatus(projectId, {
-        imagesGenerated: i + 1,
-        progress: 10 + Math.floor(((i + 1) / totalScenes) * 35),
-      });
-    }
-
-    await storage.updateProductionStatus(projectId, {
-      imagesDone: true,
-      progress: 45,
-      currentStep: "Анимация видео клипов...",
-    });
-
-    const videos: string[] = [];
-    const hasVideoKey = !!process.env.KIEAI_API_KEY;
-    for (let i = 0; i < totalScenes; i++) {
-      if (hasVideoKey) {
-        try {
-          const video = await animateVideo(images[i], scenes[i].animation_prompt);
-          videos.push(video.url || `placeholder_video_${i + 1}.mp4`);
-        } catch (err: any) {
-          console.error(`Video generation failed for scene ${i + 1}:`, err.message);
-          videos.push(`placeholder_video_${i + 1}.mp4`);
-        }
-      } else {
-        videos.push(`placeholder_video_${i + 1}.mp4`);
-        await sleep(300);
-      }
-
-      await storage.updateProductionStatus(projectId, {
-        videosGenerated: i + 1,
-        progress: 45 + Math.floor(((i + 1) / totalScenes) * 40),
-      });
-    }
-
-    await storage.updateProductionStatus(projectId, {
-      videosDone: true,
-      progress: 85,
-      currentStep: "Создание озвучки...",
-    });
-
-    let voiceUrl = "placeholder_voice.mp3";
-    if (hasElevenLabsKey) {
+    const tasks = scenes.map((scene: any, i: number) => async () => {
       try {
-        const voiceText = scenes.map((s: any) => s.voiceover_ssml || s.voiceover_text).join("\n");
-        const voice = await generateVoice(voiceText);
-        voiceUrl = voice.url || voiceUrl;
+        const url = await generateImage(scene.image_prompt, "9:16");
+        images[i] = url;
+        console.log(`[Image ${i + 1}/${totalScenes}] Done: ${url.substring(0, 60)}...`);
       } catch (err: any) {
-        console.error("Voice generation failed:", err.message);
+        console.error(`[Image ${i + 1}/${totalScenes}] Failed:`, err.message);
+        images[i] = `error:${err.message}`;
       }
-    } else {
-      await sleep(500);
-    }
 
-    await storage.updateProductionStatus(projectId, {
-      voiceDone: true,
-      progress: 95,
-      currentStep: "Сохранение результатов...",
+      completedCount++;
+      const pct = Math.floor((completedCount / totalScenes) * 90) + 5;
+      await storage.updateProductionStatus(projectId, {
+        imagesGenerated: completedCount,
+        progress: pct,
+        currentStep: `Генерация изображений (${completedCount}/${totalScenes})...`,
+      });
     });
+
+    await runConcurrent(tasks, 3);
+
+    const successfulImages = images.filter((url) => !url.startsWith("error:") && url !== "");
+    const failedCount = totalScenes - successfulImages.length;
+
+    if (successfulImages.length === 0) {
+      throw new Error("All image generation tasks failed");
+    }
 
     await storage.updateProject(projectId, {
       images,
-      videos,
-      audio: voiceUrl,
-      status: "production_completed",
+      status: "images_ready",
     });
 
     await storage.updateProductionStatus(projectId, {
-      status: "completed",
+      imagesDone: true,
       progress: 100,
-      currentStep: "Готово!",
-      estimatedTime: 0,
+      currentStep: failedCount > 0
+        ? `Готово! ${successfulImages.length} из ${totalScenes} изображений (${failedCount} ошибок)`
+        : `Все ${totalScenes} изображений готовы!`,
+      status: "images_done",
     });
   } catch (error: any) {
-    console.error("Production process error:", error);
+    console.error("Image generation process error:", error);
     await storage.updateProductionStatus(projectId, {
       status: "failed",
-      error: error.message || "Unknown error",
-      currentStep: "Ошибка",
+      error: error.message || "Image generation failed",
+      currentStep: "Ошибка при генерации изображений",
     });
     await storage.updateProject(projectId, { status: "error" });
   }
 }
 
-async function generateImage(prompt: string, styleRef?: string) {
-  const apiKey = process.env.KIEAI_API_KEY;
-  const response = await fetch("https://api.kie.ai/api/v1/image/generate", {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${apiKey}`,
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify({
-      prompt,
-      model: "nano-banana-pro",
-      aspect_ratio: "9:16",
-      ...(styleRef && { style_reference: styleRef }),
-    }),
-  });
-  if (!response.ok) throw new Error(`Kie.ai error: ${response.status}`);
-  return response.json();
-}
+async function generateVideosProcess(projectId: number) {
+  try {
+    const project = await storage.getProject(projectId);
+    if (!project || !project.images) return;
 
-async function animateVideo(imageUrl: string, motionPrompt: string) {
-  const apiKey = process.env.KIEAI_API_KEY;
-  const response = await fetch("https://api.kie.ai/api/v1/video/generate", {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${apiKey}`,
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify({
-      image_url: imageUrl,
-      motion_prompt: motionPrompt,
-      model: "seedance",
-      duration: 4,
-    }),
-  });
-  if (!response.ok) throw new Error(`Seedance/Kie.ai error: ${response.status}`);
-  return response.json();
-}
+    const scenario = project.scenario as any;
+    const scenes = scenario.scenes || [];
+    const imageUrls = project.images || [];
+    const validPairs: { imageUrl: string; scene: any; index: number }[] = [];
 
-async function generateVoice(text: string) {
-  const apiKey = process.env.ELEVENLABS_API_KEY;
-  const voiceId = process.env.ELEVENLABS_VOICE_ID || "21m00Tcm4TlvDq8ikWAM";
-  const response = await fetch(
-    `https://api.elevenlabs.io/v1/text-to-speech/${voiceId}`,
-    {
-      method: "POST",
-      headers: {
-        "xi-api-key": apiKey || "",
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
-        text,
-        model_id: "eleven_multilingual_v3",
-        voice_settings: {
-          stability: 0.7,
-          similarity_boost: 0.75,
-          speed: 0.95,
-        },
-      }),
+    for (let i = 0; i < scenes.length; i++) {
+      const imgUrl = imageUrls[i];
+      if (imgUrl && !imgUrl.startsWith("error:") && imgUrl !== "") {
+        validPairs.push({ imageUrl: imgUrl, scene: scenes[i], index: i });
+      }
     }
-  );
-  if (!response.ok) throw new Error(`ElevenLabs error: ${response.status}`);
-  return { url: "generated_voice.mp3" };
+
+    const totalVideos = validPairs.length;
+
+    await storage.updateProductionStatus(projectId, {
+      currentStep: `Анимация видео (0/${totalVideos})...`,
+      progress: 5,
+      estimatedTime: Math.ceil(totalVideos * 0.8),
+    });
+
+    const videos: string[] = new Array(scenes.length).fill("");
+    let completedCount = 0;
+
+    const tasks = validPairs.map(({ imageUrl, scene, index }) => async () => {
+      try {
+        const url = await generateVideo(imageUrl, scene.animation_prompt, "9:16", "5");
+        videos[index] = url;
+        console.log(`[Video ${index + 1}/${totalVideos}] Done: ${url.substring(0, 60)}...`);
+      } catch (err: any) {
+        console.error(`[Video ${index + 1}/${totalVideos}] Failed:`, err.message);
+        videos[index] = `error:${err.message}`;
+      }
+
+      completedCount++;
+      const pct = Math.floor((completedCount / totalVideos) * 90) + 5;
+      await storage.updateProductionStatus(projectId, {
+        videosGenerated: completedCount,
+        progress: pct,
+        currentStep: `Анимация видео (${completedCount}/${totalVideos})...`,
+      });
+    });
+
+    await runConcurrent(tasks, 2);
+
+    const successfulVideos = videos.filter((url) => !url.startsWith("error:") && url !== "");
+
+    if (successfulVideos.length === 0) {
+      throw new Error("All video generation tasks failed");
+    }
+
+    await storage.updateProject(projectId, {
+      videos,
+      status: "videos_ready",
+    });
+
+    await storage.updateProductionStatus(projectId, {
+      videosDone: true,
+      progress: 100,
+      currentStep: `Все ${successfulVideos.length} видео готовы!`,
+      status: "videos_done",
+    });
+  } catch (error: any) {
+    console.error("Video generation process error:", error);
+    await storage.updateProductionStatus(projectId, {
+      status: "failed",
+      error: error.message || "Video generation failed",
+      currentStep: "Ошибка при анимации видео",
+    });
+    await storage.updateProject(projectId, { status: "error" });
+  }
 }

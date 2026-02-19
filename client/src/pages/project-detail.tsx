@@ -11,9 +11,12 @@ import {
   Mic,
   FileText,
   CheckCircle2,
-  Timer,
   ChevronDown,
   AlertCircle,
+  ImageIcon,
+  PlayCircle,
+  Eye,
+  EyeOff,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -26,61 +29,89 @@ import { Link } from "wouter";
 
 export default function ProjectDetail() {
   const [, params] = useRoute("/project/:id");
-  const [, navigate] = useLocation();
+  const [, setLocation] = useLocation();
   const { toast } = useToast();
-  const projectId = params?.id;
-  const pollingRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const projectId = params?.id ? parseInt(params.id) : null;
 
-  const { data: project, isLoading, refetch } = useQuery<Project>({
+  const { data: project, isLoading } = useQuery<Project>({
     queryKey: ["/api/projects", projectId],
+    queryFn: async () => {
+      const res = await fetch(`/api/projects/${projectId}`);
+      if (!res.ok) throw new Error("Failed to load project");
+      return res.json();
+    },
     enabled: !!projectId,
-  });
-
-  const { data: productionStatus, refetch: refetchStatus } = useQuery<any>({
-    queryKey: ["/api/production-status", projectId],
-    enabled: !!projectId,
-  });
-
-  const isProducing =
-    productionStatus?.status === "in_progress" ||
-    project?.status === "production_started";
-
-  useEffect(() => {
-    if (isProducing && !pollingRef.current) {
-      pollingRef.current = setInterval(() => {
-        refetchStatus();
-        refetch();
-      }, 2000);
-    }
-
-    if (!isProducing && pollingRef.current) {
-      clearInterval(pollingRef.current);
-      pollingRef.current = null;
-    }
-
-    return () => {
-      if (pollingRef.current) {
-        clearInterval(pollingRef.current);
-        pollingRef.current = null;
+    refetchInterval: (query) => {
+      const p = query.state.data;
+      if (
+        p?.status === "images_generating" ||
+        p?.status === "videos_generating"
+      ) {
+        return 3000;
       }
-    };
-  }, [isProducing, refetchStatus, refetch]);
+      return false;
+    },
+  });
 
-  const startProductionMutation = useMutation({
+  const { data: productionStatus } = useQuery<any>({
+    queryKey: ["/api/production-status", projectId],
+    queryFn: async () => {
+      const res = await fetch(`/api/production-status/${projectId}`);
+      if (!res.ok) throw new Error("Failed to load status");
+      return res.json();
+    },
+    enabled: !!projectId,
+    refetchInterval: (query) => {
+      const s = query.state.data;
+      if (
+        s?.status === "generating_images" ||
+        s?.status === "generating_videos"
+      ) {
+        return 2000;
+      }
+      return false;
+    },
+  });
+
+  const generateImagesMutation = useMutation({
     mutationFn: async () => {
-      const res = await apiRequest("POST", "/api/start-production", {
-        projectId: projectId,
+      const res = await apiRequest("POST", "/api/generate-images", {
+        projectId,
       });
       return res.json();
     },
     onSuccess: () => {
-      refetchStatus();
-      refetch();
+      queryClient.invalidateQueries({ queryKey: ["/api/projects", projectId] });
+      queryClient.invalidateQueries({
+        queryKey: ["/api/production-status", projectId],
+      });
     },
-    onError: (error: any) => {
+    onError: (err: any) => {
       toast({
         title: "Ошибка",
-        description: error.message || "Не удалось запустить создание видео",
+        description: err.message || "Не удалось запустить генерацию изображений",
+        variant: "destructive",
+      });
+    },
+  });
+
+  const generateVideosMutation = useMutation({
+    mutationFn: async () => {
+      const res = await apiRequest("POST", "/api/generate-videos", {
+        projectId,
+      });
+      return res.json();
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/projects", projectId] });
+      queryClient.invalidateQueries({
+        queryKey: ["/api/production-status", projectId],
+      });
+    },
+    onError: (err: any) => {
+      toast({
+        title: "Ошибка",
+        description: err.message || "Не удалось запустить генерацию видео",
         variant: "destructive",
       });
     },
@@ -88,54 +119,46 @@ export default function ProjectDetail() {
 
   if (isLoading) {
     return (
-      <div className="p-6 flex flex-col gap-4">
-        <Skeleton className="h-8 w-64" />
-        <Skeleton className="h-4 w-96" />
-        <div className="grid grid-cols-3 gap-4 mt-4">
-          {[1, 2, 3].map((i) => (
-            <Skeleton key={i} className="h-24" />
-          ))}
-        </div>
-        <Skeleton className="h-48 mt-4" />
+      <div className="p-6 max-w-3xl mx-auto">
+        <Skeleton className="h-8 w-64 mb-4" />
+        <Skeleton className="h-40 w-full mb-4" />
+        <Skeleton className="h-20 w-full" />
       </div>
     );
   }
 
   if (!project) {
     return (
-      <div className="flex flex-col items-center justify-center h-full gap-4">
-        <p className="text-muted-foreground">Проект не найден</p>
-        <Link href="/">
-          <Button variant="outline" data-testid="button-back-home">
-            <ArrowLeft className="h-4 w-4 mr-2" />
-            Назад к проектам
-          </Button>
-        </Link>
+      <div className="p-6 max-w-3xl mx-auto text-center">
+        <p className="text-muted-foreground" data-testid="text-not-found">
+          Проект не найден
+        </p>
+        <Button variant="outline" className="mt-4" onClick={() => setLocation("/")}>
+          <ArrowLeft className="h-4 w-4 mr-2" />
+          На главную
+        </Button>
       </div>
     );
   }
 
   const scenario = project.scenario as Scenario | null;
   const scenes = scenario?.scenes || [];
-  const isCompleted = project.status === "production_completed";
-  const isScenarioReady =
-    project.status === "scenario_ready" || project.status === "draft";
-  const isFailed = productionStatus?.status === "failed";
+  const status = project.status;
 
-  const downloadJSON = () => {
+  function handleDownloadJSON() {
     const blob = new Blob([JSON.stringify(scenario, null, 2)], {
       type: "application/json",
     });
     const link = document.createElement("a");
     link.href = URL.createObjectURL(blob);
-    link.download = `scenario_${projectId}.json`;
+    link.download = `scenario_${project!.id}.json`;
     link.click();
     URL.revokeObjectURL(link.href);
-  };
+  }
 
   return (
-    <div className="flex flex-col h-full overflow-auto">
-      <div className="flex items-center gap-3 flex-wrap p-6 pb-0">
+    <div className="p-6 max-w-3xl mx-auto flex flex-col gap-6">
+      <div className="flex items-center gap-3 flex-wrap">
         <Link href="/">
           <Button variant="ghost" size="icon" data-testid="button-back">
             <ArrowLeft className="h-4 w-4" />
@@ -148,323 +171,263 @@ export default function ProjectDetail() {
           >
             {project.topic}
           </h1>
-          {scenario && (
-            <div className="flex items-center gap-2 mt-1 flex-wrap">
-              <span className="text-sm text-muted-foreground" data-testid="text-scene-count">
+          <div className="flex items-center gap-3 flex-wrap mt-1">
+            {scenes.length > 0 && (
+              <span className="text-sm text-muted-foreground">
                 {scenes.length} сцен
               </span>
-              <span className="text-sm text-muted-foreground">·</span>
-              <span className="text-sm text-muted-foreground" data-testid="text-duration">
-                {scenario.total_duration || project.totalDuration}с
+            )}
+            {project.totalDuration ? (
+              <span className="text-sm text-muted-foreground">
+                {project.totalDuration}с
               </span>
-              <span className="text-sm text-muted-foreground">·</span>
-              <Badge variant="outline" className="text-xs" data-testid="badge-structure">
-                {scenario.structure === "HERO"
-                  ? "История героя"
-                  : "Шок-факты"}
-              </Badge>
-            </div>
-          )}
+            ) : null}
+            {scenario?.structure && (
+              <Badge variant="secondary">{scenario.structure}</Badge>
+            )}
+          </div>
         </div>
       </div>
 
-      <div className="flex-1 p-6 flex flex-col gap-6">
-        {scenario && isScenarioReady && !isProducing && (
-          <ScenarioReadySection
-            scenario={scenario}
-            scenesCount={scenes.length}
-            onStartProduction={() => startProductionMutation.mutate()}
-            isPending={startProductionMutation.isPending}
+      <StepProgress status={status} />
+
+      {status === "scenario_ready" && (
+        <ScenarioReadySection
+          scenesCount={scenes.length}
+          onGenerate={() => generateImagesMutation.mutate()}
+          isPending={generateImagesMutation.isPending}
+        />
+      )}
+
+      {status === "images_generating" && productionStatus && (
+        <GeneratingSection
+          title="Генерация изображений"
+          icon={<ImageIcon className="h-5 w-5 text-primary" />}
+          progress={productionStatus.progress || 0}
+          currentStep={productionStatus.currentStep || productionStatus.current_step || "Подготовка..."}
+          generated={productionStatus.imagesGenerated || productionStatus.images_generated || 0}
+          total={scenes.length}
+        />
+      )}
+
+      {status === "images_ready" && (
+        <ImagesReadySection
+          images={project.images || []}
+          scenesCount={scenes.length}
+          onGenerateVideos={() => generateVideosMutation.mutate()}
+          isPending={generateVideosMutation.isPending}
+        />
+      )}
+
+      {status === "videos_generating" && productionStatus && (
+        <>
+          <ImagesGalleryCollapsible images={project.images || []} />
+          <GeneratingSection
+            title="Анимация видео"
+            icon={<PlayCircle className="h-5 w-5 text-primary" />}
+            progress={productionStatus.progress || 0}
+            currentStep={productionStatus.currentStep || productionStatus.current_step || "Подготовка..."}
+            generated={productionStatus.videosGenerated || productionStatus.videos_generated || 0}
+            total={(project.images || []).filter((u: string) => u && !u.startsWith("error:")).length}
           />
-        )}
+        </>
+      )}
 
-        {isProducing && productionStatus && (
-          <ProductionProgressSection
-            productionStatus={productionStatus}
-            totalScenes={scenes.length}
-          />
-        )}
+      {status === "videos_ready" && (
+        <AllDoneSection
+          project={project}
+          scenesCount={scenes.length}
+          onDownloadJSON={handleDownloadJSON}
+        />
+      )}
 
-        {isFailed && !isProducing && (
-          <ProductionFailedSection
-            error={productionStatus?.error}
-            onRetry={() => startProductionMutation.mutate()}
-            isPending={startProductionMutation.isPending}
-          />
-        )}
+      {status === "error" && (
+        <ErrorSection
+          error={productionStatus?.error}
+          onRetryImages={() => generateImagesMutation.mutate()}
+          onRetryVideos={() => generateVideosMutation.mutate()}
+          hasImages={!!project.images && project.images.length > 0}
+          isPending={generateImagesMutation.isPending || generateVideosMutation.isPending}
+        />
+      )}
 
-        {isCompleted && (
-          <ProductionCompletedSection
-            project={project}
-            scenesCount={scenes.length}
-            onDownloadJSON={downloadJSON}
-          />
-        )}
+      {scenes.length > 0 && (
+        <ScenarioDetailsCollapsible scenes={scenes} />
+      )}
+    </div>
+  );
+}
 
-        {scenario && !isProducing && (
-          <ScenarioDetailsCollapsible scenes={scenes} />
-        )}
+function StepProgress({ status }: { status: string }) {
+  const steps = [
+    { key: "scenario", label: "Сценарий", done: true },
+    {
+      key: "images",
+      label: "Изображения",
+      done: ["images_ready", "videos_generating", "videos_ready"].includes(status),
+      active: status === "images_generating",
+    },
+    {
+      key: "videos",
+      label: "Видео",
+      done: status === "videos_ready",
+      active: status === "videos_generating",
+    },
+  ];
 
-        {!scenario && (
-          <Card>
-            <CardContent className="flex flex-col items-center justify-center py-16 gap-4">
-              <Sparkles className="h-10 w-10 text-muted-foreground" />
-              <p className="text-muted-foreground">
-                Сценарий для этого проекта ещё не сгенерирован.
-              </p>
-            </CardContent>
-          </Card>
-        )}
-      </div>
+  return (
+    <div className="flex items-center gap-2" data-testid="step-progress">
+      {steps.map((step, i) => (
+        <div key={step.key} className="flex items-center gap-2">
+          {i > 0 && (
+            <div
+              className={`h-0.5 w-8 ${
+                step.done ? "bg-green-500" : step.active ? "bg-primary" : "bg-muted"
+              }`}
+            />
+          )}
+          <div
+            className={`flex items-center gap-1.5 text-sm ${
+              step.done
+                ? "text-green-500 font-medium"
+                : step.active
+                ? "text-primary font-medium"
+                : "text-muted-foreground"
+            }`}
+            data-testid={`step-${step.key}`}
+          >
+            {step.done ? (
+              <CheckCircle2 className="h-4 w-4 shrink-0" />
+            ) : step.active ? (
+              <Loader2 className="h-4 w-4 shrink-0 animate-spin" />
+            ) : (
+              <div className="h-4 w-4 shrink-0 rounded-full border-2 border-muted-foreground/30" />
+            )}
+            <span className="hidden sm:inline">{step.label}</span>
+          </div>
+        </div>
+      ))}
     </div>
   );
 }
 
 function ScenarioReadySection({
-  scenario,
   scenesCount,
-  onStartProduction,
+  onGenerate,
   isPending,
 }: {
-  scenario: Scenario;
   scenesCount: number;
-  onStartProduction: () => void;
+  onGenerate: () => void;
   isPending: boolean;
-}) {
-  return (
-    <div className="flex flex-col gap-4">
-      <Card className="border-primary/30 bg-primary/5">
-        <CardContent className="p-6">
-          <div className="flex items-center gap-3 mb-4">
-            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-green-500/20">
-              <CheckCircle2 className="h-5 w-5 text-green-500" />
-            </div>
-            <div>
-              <h2 className="text-lg font-bold" data-testid="text-scenario-ready">
-                Сценарий готов
-              </h2>
-              <p className="text-sm text-muted-foreground">
-                Можно запускать создание видео
-              </p>
-            </div>
-          </div>
-
-          <Button
-            onClick={onStartProduction}
-            disabled={isPending}
-            className="w-full py-6 text-lg font-bold bg-gradient-to-r from-primary to-blue-600 border-0"
-            data-testid="button-start-production"
-          >
-            {isPending ? (
-              <Loader2 className="h-5 w-5 mr-2 animate-spin" />
-            ) : (
-              <Sparkles className="h-5 w-5 mr-2" />
-            )}
-            {isPending ? "Запускаем..." : "Создать видео"}
-          </Button>
-
-          <p className="text-center text-xs text-muted-foreground mt-3">
-            Автоматически сгенерирует изображения, анимацию и озвучку
-          </p>
-        </CardContent>
-      </Card>
-
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-        <Card>
-          <CardContent className="p-4 flex items-center gap-3">
-            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md bg-primary/10">
-              <Image className="h-4 w-4 text-primary" />
-            </div>
-            <div>
-              <p className="text-sm font-semibold" data-testid="text-images-count">
-                Изображения
-              </p>
-              <p className="text-xs text-muted-foreground">
-                {scenesCount} штук
-              </p>
-            </div>
-          </CardContent>
-        </Card>
-        <Card>
-          <CardContent className="p-4 flex items-center gap-3">
-            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md bg-primary/10">
-              <Video className="h-4 w-4 text-primary" />
-            </div>
-            <div>
-              <p className="text-sm font-semibold" data-testid="text-videos-count">
-                Видео клипы
-              </p>
-              <p className="text-xs text-muted-foreground">
-                {scenesCount} шт. x 4с
-              </p>
-            </div>
-          </CardContent>
-        </Card>
-        <Card>
-          <CardContent className="p-4 flex items-center gap-3">
-            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md bg-primary/10">
-              <Mic className="h-4 w-4 text-primary" />
-            </div>
-            <div>
-              <p className="text-sm font-semibold" data-testid="text-voice-info">
-                Озвучка
-              </p>
-              <p className="text-xs text-muted-foreground">
-                {scenario.total_duration}с
-              </p>
-            </div>
-          </CardContent>
-        </Card>
-      </div>
-    </div>
-  );
-}
-
-function ProductionProgressSection({
-  productionStatus,
-  totalScenes,
-}: {
-  productionStatus: any;
-  totalScenes: number;
 }) {
   return (
     <Card>
-      <CardContent className="p-6">
-        <div className="flex items-center gap-3 mb-6">
-          <Loader2 className="h-5 w-5 text-primary animate-spin" />
-          <h2 className="text-lg font-bold" data-testid="text-producing">
-            Создаём ваше видео...
-          </h2>
-        </div>
-
-        <div className="mb-6">
-          <div className="flex justify-between items-center gap-2 mb-2">
-            <span className="text-sm text-muted-foreground" data-testid="text-current-step">
-              {productionStatus.currentStep || productionStatus.current_step || "Обработка..."}
-            </span>
-            <span className="text-sm font-bold text-primary" data-testid="text-progress-pct">
-              {productionStatus.progress || 0}%
-            </span>
-          </div>
-          <div className="relative w-full h-3 bg-muted rounded-full overflow-hidden">
-            <div
-              className="h-full bg-gradient-to-r from-primary to-blue-600 transition-all duration-500 rounded-full"
-              style={{ width: `${productionStatus.progress || 0}%` }}
-              data-testid="progress-bar"
-            />
-            <div className="absolute inset-0 bg-gradient-to-r from-transparent via-white/20 to-transparent animate-shimmer" />
-          </div>
-        </div>
-
-        <div className="flex flex-col gap-3">
-          <ProductionStatusItem
-            done={productionStatus.imagesDone || productionStatus.images_done}
-            label={`Изображения: ${productionStatus.imagesGenerated || productionStatus.images_generated || 0}/${totalScenes}`}
-            testId="status-images"
-          />
-          <ProductionStatusItem
-            done={productionStatus.videosDone || productionStatus.videos_done}
-            label={`Видео: ${productionStatus.videosGenerated || productionStatus.videos_generated || 0}/${totalScenes}`}
-            testId="status-videos"
-          />
-          <ProductionStatusItem
-            done={productionStatus.voiceDone || productionStatus.voice_done}
-            label="Озвучка"
-            testId="status-voice"
-          />
-        </div>
-
-        {(productionStatus.estimatedTime || productionStatus.estimated_time) && (productionStatus.estimatedTime || productionStatus.estimated_time) > 0 && (
-          <div className="mt-4 flex items-center gap-2 text-sm text-muted-foreground">
-            <Timer className="h-3.5 w-3.5" />
-            <span data-testid="text-estimated-time">
-              Примерно {productionStatus.estimatedTime || productionStatus.estimated_time} мин. осталось
-            </span>
-          </div>
-        )}
-      </CardContent>
-    </Card>
-  );
-}
-
-function ProductionStatusItem({
-  done,
-  label,
-  testId,
-}: {
-  done: boolean;
-  label: string;
-  testId: string;
-}) {
-  return (
-    <div
-      className={`flex items-center gap-3 ${done ? "text-green-500" : "text-muted-foreground"}`}
-      data-testid={testId}
-    >
-      {done ? (
-        <CheckCircle2 className="h-4 w-4 shrink-0" />
-      ) : (
-        <Loader2 className="h-4 w-4 shrink-0 animate-spin" />
-      )}
-      <span className="text-sm">{label}</span>
-    </div>
-  );
-}
-
-function ProductionFailedSection({
-  error,
-  onRetry,
-  isPending,
-}: {
-  error?: string;
-  onRetry: () => void;
-  isPending: boolean;
-}) {
-  return (
-    <Card className="border-destructive/30 bg-destructive/5">
-      <CardContent className="p-6">
-        <div className="flex items-center gap-3 mb-4">
-          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-destructive/20">
-            <AlertCircle className="h-5 w-5 text-destructive" />
+      <CardContent className="p-6 flex flex-col gap-4">
+        <div className="flex items-center gap-3">
+          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-green-500/20">
+            <CheckCircle2 className="h-5 w-5 text-green-500" />
           </div>
           <div>
-            <h2 className="text-lg font-bold" data-testid="text-production-failed">
-              Ошибка при создании
+            <h2 className="text-lg font-bold" data-testid="text-scenario-ready">
+              Сценарий готов
             </h2>
             <p className="text-sm text-muted-foreground">
-              {error || "Произошла ошибка при создании видео"}
+              {scenesCount} сцен готовы к генерации
             </p>
           </div>
         </div>
 
         <Button
-          onClick={onRetry}
+          onClick={onGenerate}
           disabled={isPending}
-          variant="outline"
           className="w-full"
-          data-testid="button-retry-production"
+          data-testid="button-generate-images"
         >
           {isPending ? (
             <Loader2 className="h-4 w-4 mr-2 animate-spin" />
           ) : (
-            <Sparkles className="h-4 w-4 mr-2" />
+            <ImageIcon className="h-4 w-4 mr-2" />
           )}
-          Попробовать снова
+          Сгенерировать изображения
         </Button>
+
+        <div className="text-sm text-muted-foreground flex flex-col gap-1">
+          <span>{scenesCount} изображений (9:16)</span>
+          <span>Единый визуальный стиль</span>
+          <span>~3-5 минут генерации</span>
+        </div>
       </CardContent>
     </Card>
   );
 }
 
-function ProductionCompletedSection({
-  project,
-  scenesCount,
-  onDownloadJSON,
+function GeneratingSection({
+  title,
+  icon,
+  progress,
+  currentStep,
+  generated,
+  total,
 }: {
-  project: Project;
-  scenesCount: number;
-  onDownloadJSON: () => void;
+  title: string;
+  icon: React.ReactNode;
+  progress: number;
+  currentStep: string;
+  generated: number;
+  total: number;
 }) {
+  return (
+    <Card>
+      <CardContent className="p-6 flex flex-col gap-4">
+        <div className="flex items-center gap-3">
+          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-primary/20">
+            <Loader2 className="h-5 w-5 text-primary animate-spin" />
+          </div>
+          <div>
+            <h2 className="text-lg font-bold" data-testid="text-generating">
+              {title}...
+            </h2>
+            <p className="text-sm text-muted-foreground" data-testid="text-current-step">
+              {currentStep}
+            </p>
+          </div>
+        </div>
+
+        <div>
+          <div className="flex items-center justify-between text-sm mb-2">
+            <span className="text-muted-foreground">
+              {generated}/{total}
+            </span>
+            <span className="font-medium" data-testid="text-progress-pct">
+              {progress}%
+            </span>
+          </div>
+          <div className="h-2 rounded-full bg-muted overflow-hidden" data-testid="progress-bar">
+            <div
+              className="h-full bg-primary rounded-full transition-all duration-500"
+              style={{ width: `${progress}%` }}
+            />
+          </div>
+        </div>
+      </CardContent>
+    </Card>
+  );
+}
+
+function ImagesReadySection({
+  images,
+  scenesCount,
+  onGenerateVideos,
+  isPending,
+}: {
+  images: string[];
+  scenesCount: number;
+  onGenerateVideos: () => void;
+  isPending: boolean;
+}) {
+  const validImages = images.filter((u) => u && !u.startsWith("error:"));
+  const failedCount = images.length - validImages.length;
+
   return (
     <div className="flex flex-col gap-4">
       <Card className="border-green-500/30 bg-green-500/5">
@@ -474,27 +437,168 @@ function ProductionCompletedSection({
               <CheckCircle2 className="h-5 w-5 text-green-500" />
             </div>
             <div>
-              <h2 className="text-lg font-bold" data-testid="text-production-complete">
-                Видео готово!
+              <h2 className="text-lg font-bold" data-testid="text-images-ready">
+                Изображения готовы ({validImages.length})
+              </h2>
+              {failedCount > 0 && (
+                <p className="text-sm text-muted-foreground">
+                  {failedCount} изображений не удалось сгенерировать
+                </p>
+              )}
+            </div>
+          </div>
+        </CardContent>
+      </Card>
+
+      <ImagesGalleryCollapsible images={images} />
+
+      <Button
+        onClick={onGenerateVideos}
+        disabled={isPending}
+        className="w-full"
+        data-testid="button-generate-videos"
+      >
+        {isPending ? (
+          <Loader2 className="h-4 w-4 mr-2 animate-spin" />
+        ) : (
+          <PlayCircle className="h-4 w-4 mr-2" />
+        )}
+        Сгенерировать видео
+      </Button>
+    </div>
+  );
+}
+
+function ImagesGalleryCollapsible({ images }: { images: string[] }) {
+  const [open, setOpen] = useState(false);
+  const validImages = images.filter((u) => u && !u.startsWith("error:"));
+
+  if (validImages.length === 0) return null;
+
+  return (
+    <div>
+      <button
+        onClick={() => setOpen(!open)}
+        className="flex items-center gap-2 text-sm text-muted-foreground transition-colors"
+        data-testid="button-toggle-gallery"
+      >
+        {open ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+        {open ? "Скрыть галерею" : `Показать галерею (${validImages.length})`}
+      </button>
+
+      {open && (
+        <div className="mt-3 grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 gap-2">
+          {validImages.map((url, i) => (
+            <a
+              key={i}
+              href={url}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="block aspect-[9/16] rounded-md overflow-hidden bg-muted hover-elevate"
+              data-testid={`gallery-image-${i}`}
+            >
+              <img
+                src={url}
+                alt={`Scene ${i + 1}`}
+                className="w-full h-full object-cover"
+                loading="lazy"
+              />
+            </a>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function VideosGalleryCollapsible({ videos }: { videos: string[] }) {
+  const [open, setOpen] = useState(false);
+  const validVideos = videos.filter((u) => u && !u.startsWith("error:"));
+
+  if (validVideos.length === 0) return null;
+
+  return (
+    <div>
+      <button
+        onClick={() => setOpen(!open)}
+        className="flex items-center gap-2 text-sm text-muted-foreground transition-colors"
+        data-testid="button-toggle-video-gallery"
+      >
+        {open ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+        {open ? "Скрыть видео" : `Показать видео (${validVideos.length})`}
+      </button>
+
+      {open && (
+        <div className="mt-3 grid grid-cols-2 sm:grid-cols-3 gap-3">
+          {validVideos.map((url, i) => (
+            <div
+              key={i}
+              className="aspect-[9/16] rounded-md overflow-hidden bg-muted"
+              data-testid={`gallery-video-${i}`}
+            >
+              <video
+                src={url}
+                controls
+                className="w-full h-full object-cover"
+                preload="metadata"
+              />
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function AllDoneSection({
+  project,
+  scenesCount,
+  onDownloadJSON,
+}: {
+  project: Project;
+  scenesCount: number;
+  onDownloadJSON: () => void;
+}) {
+  const validImages = (project.images || []).filter(
+    (u: string) => u && !u.startsWith("error:")
+  );
+  const validVideos = (project.videos || []).filter(
+    (u: string) => u && !u.startsWith("error:")
+  );
+
+  return (
+    <div className="flex flex-col gap-4">
+      <Card className="border-green-500/30 bg-green-500/5">
+        <CardContent className="p-6">
+          <div className="flex items-center gap-3">
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-green-500/20">
+              <CheckCircle2 className="h-5 w-5 text-green-500" />
+            </div>
+            <div>
+              <h2 className="text-lg font-bold" data-testid="text-all-done">
+                Всё готово!
               </h2>
               <p className="text-sm text-muted-foreground">
-                Все файлы сгенерированы и готовы к скачиванию
+                {validImages.length} изображений, {validVideos.length} видео
               </p>
             </div>
           </div>
         </CardContent>
       </Card>
 
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+      <ImagesGalleryCollapsible images={project.images || []} />
+      <VideosGalleryCollapsible videos={project.videos || []} />
+
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
         <DownloadCard
           icon={Image}
           title="Изображения"
-          subtitle={`${project.images?.length || scenesCount} файлов`}
-          buttonText="Скачать все"
+          subtitle={`${validImages.length} файлов`}
+          buttonText="Скачать ссылки"
           testId="download-images"
           onClick={() => {
-            if (project.images && project.images.length > 0) {
-              const text = project.images.join("\n");
+            if (validImages.length > 0) {
+              const text = validImages.join("\n");
               const blob = new Blob([text], { type: "text/plain" });
               const link = document.createElement("a");
               link.href = URL.createObjectURL(blob);
@@ -506,13 +610,13 @@ function ProductionCompletedSection({
         />
         <DownloadCard
           icon={Video}
-          title="Видео клипы"
-          subtitle={`${project.videos?.length || scenesCount} файлов`}
-          buttonText="Скачать все"
+          title="Видео"
+          subtitle={`${validVideos.length} файлов`}
+          buttonText="Скачать ссылки"
           testId="download-videos"
           onClick={() => {
-            if (project.videos && project.videos.length > 0) {
-              const text = project.videos.join("\n");
+            if (validVideos.length > 0) {
+              const text = validVideos.join("\n");
               const blob = new Blob([text], { type: "text/plain" });
               const link = document.createElement("a");
               link.href = URL.createObjectURL(blob);
@@ -523,24 +627,9 @@ function ProductionCompletedSection({
           }}
         />
         <DownloadCard
-          icon={Mic}
-          title="Озвучка"
-          subtitle="1 файл MP3"
-          buttonText="Скачать MP3"
-          testId="download-voice"
-          onClick={() => {
-            if (project.audio) {
-              const link = document.createElement("a");
-              link.href = project.audio;
-              link.download = `voice_${project.id}.mp3`;
-              link.click();
-            }
-          }}
-        />
-        <DownloadCard
           icon={FileText}
-          title="Сценарий JSON"
-          subtitle="Полные данные"
+          title="Сценарий"
+          subtitle="JSON файл"
           buttonText="Скачать JSON"
           testId="download-json"
           onClick={onDownloadJSON}
@@ -586,6 +675,74 @@ function DownloadCard({
           <Download className="h-4 w-4 mr-2" />
           {buttonText}
         </Button>
+      </CardContent>
+    </Card>
+  );
+}
+
+function ErrorSection({
+  error,
+  onRetryImages,
+  onRetryVideos,
+  hasImages,
+  isPending,
+}: {
+  error?: string;
+  onRetryImages: () => void;
+  onRetryVideos: () => void;
+  hasImages: boolean;
+  isPending: boolean;
+}) {
+  return (
+    <Card className="border-destructive/30 bg-destructive/5">
+      <CardContent className="p-6">
+        <div className="flex items-center gap-3 mb-4">
+          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-destructive/20">
+            <AlertCircle className="h-5 w-5 text-destructive" />
+          </div>
+          <div>
+            <h2 className="text-lg font-bold" data-testid="text-error">
+              Ошибка
+            </h2>
+            <p className="text-sm text-muted-foreground">
+              {error || "Произошла ошибка при генерации"}
+            </p>
+          </div>
+        </div>
+
+        <div className="flex flex-col gap-2">
+          {hasImages ? (
+            <Button
+              onClick={onRetryVideos}
+              disabled={isPending}
+              variant="outline"
+              className="w-full"
+              data-testid="button-retry-videos"
+            >
+              {isPending ? (
+                <Loader2 className="h-4 w-4 mr-2 animate-spin" />
+              ) : (
+                <PlayCircle className="h-4 w-4 mr-2" />
+              )}
+              Повторить генерацию видео
+            </Button>
+          ) : (
+            <Button
+              onClick={onRetryImages}
+              disabled={isPending}
+              variant="outline"
+              className="w-full"
+              data-testid="button-retry-images"
+            >
+              {isPending ? (
+                <Loader2 className="h-4 w-4 mr-2 animate-spin" />
+              ) : (
+                <ImageIcon className="h-4 w-4 mr-2" />
+              )}
+              Повторить генерацию изображений
+            </Button>
+          )}
+        </div>
       </CardContent>
     </Card>
   );
