@@ -1,0 +1,84 @@
+API Endpoints
+Get Started
+Things You Should Know
+Authentication
+All APIs require authentication via Bearer Token.
+
+Authorization: Bearer YOUR_API_KEY
+
+Get API Key:
+
+API Key Management
+🔒 Keep your API Key secure
+
+🚫 Do not share it with others
+
+⚡ Reset immediately if compromised
+
+GET
+/api/v1/jobs/recordInfo
+Query Task
+Query task status and results by task ID
+
+Request Example
+
+cURL
+
+JavaScript
+
+Python
+curl -X GET "https://api.kie.ai/api/v1/jobs/recordInfo?taskId=task_12345678" \
+  -H "Authorization: Bearer YOUR_API_KEY"
+Response Example
+{
+  "code": 200,
+  "message": "success",
+  "data": {
+    "taskId": "task_12345678",
+    "model": "bytedance/seedance-1.5-pro",
+    "state": "success",
+    "param": "{\"model\":\"bytedance/seedance-1.5-pro\",\"callBackUrl\":\"https://your-domain.com/api/callback\",\"input\":{\"prompt\":\"Medium shot, premium cinematic realism. Inside a lively Portuguese tavern, a middle-aged bartender warmly greets customers in English: \\\"Welcome, friends! What can I get for you?\\\" The customers reply, \\\"We want a jug of beer and some snacks. And don't forget the olives, please!\\\" The bartender nods, \\\"Absolutely, right away!\\\"\",\"input_urls\":[\"https://static.aiquickdraw.com/tools/example/1769406035762_2pO5HHYO.png\"],\"aspect_ratio\":\"16:9\",\"resolution\":\"720p\",\"duration\":\"8\"}}",
+    "resultJson": "{\"resultUrls\":[\"https://example.com/generated-image.jpg\"]}",
+    "failCode": "",
+    "failMsg": "",
+    "costTime": 0,
+    "completeTime": 1698765432000,
+    "createTime": 1698765400000
+  }
+}
+Response Fields
+code
+Status code, 200 for success, others for failure
+message
+Response message, error description when failed
+data.taskId
+Task ID
+data.model
+Model used for generation
+data.state
+Generation state
+data.param
+Complete Create Task request parameters as JSON string (includes model, callBackUrl, input and all other parameters)
+data.resultJson
+Result JSON string containing generated media URLs
+data.failCode
+Error code (when generation failed)
+data.failMsg
+Error message (when generation failed)
+data.completeTime
+Completion timestamp
+data.createTime
+Creation timestamp
+data.costTime
+Cost time in milliseconds
+State Values
+waiting
+Waiting for generation
+queuing
+In queue
+generating
+Generating
+success
+Generation successful
+fail
+Generation failed
