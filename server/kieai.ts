@@ -194,7 +194,8 @@ export async function checkCredits(): Promise<number> {
 
 export async function runConcurrent<T>(
   tasks: (() => Promise<T>)[],
-  concurrency: number
+  concurrency: number,
+  delayBetweenMs = 2000
 ): Promise<T[]> {
   const results: T[] = new Array(tasks.length);
   let nextIndex = 0;
@@ -202,6 +203,9 @@ export async function runConcurrent<T>(
   async function worker() {
     while (nextIndex < tasks.length) {
       const index = nextIndex++;
+      if (index > 0) {
+        await sleep(delayBetweenMs);
+      }
       results[index] = await tasks[index]();
     }
   }
