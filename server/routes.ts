@@ -9,6 +9,38 @@ const anthropic = new Anthropic({
   apiKey: process.env.CLAUDE_API_KEY,
 });
 
+function getFallbackTopics() {
+  return [
+    {
+      title: "Отряд 731 — Японская фабрика смерти",
+      description: "3000 учёных проводили эксперименты над живыми людьми в Маньчжурии (1937-1945). США дали им иммунитет за данные.",
+      key_facts: ["3000 учёных", "Маньчжурия 1937-1945", "10 000+ жертв", "США дали иммунитет"],
+      viral_potential: 5,
+      structure_type: "shock",
+      atmosphere: "dark",
+      why_viral: "Шокирующие факты + моральная дилемма США",
+    },
+    {
+      title: "Охота на Эйхмана — 15 лет погони",
+      description: "Адольф Эйхман координировал депортацию миллионов в лагеря смерти. После войны скрывался в Аргентине. 11 мая 1960 Моссад похитил его и тайно вывез на суд.",
+      key_facts: ["Координатор Холокоста", "15 лет в Аргентине", "11 мая 1960 — похищение", "Единственная казнь в Израиле"],
+      viral_potential: 5,
+      structure_type: "hero",
+      atmosphere: "dramatic",
+      why_viral: "Драматичная погоня + справедливость настигла",
+    },
+    {
+      title: "Остров Назино — Сталинский ад",
+      description: "Май 1933 года. 6000 ссыльных высадили на необитаемый остров без еды. Через 3 дня начался каннибализм. Выжило меньше 2000 человек.",
+      key_facts: ["Май 1933, Западная Сибирь", "6000 ссыльных", "Каннибализм через 3 дня", "Выжило меньше трети"],
+      viral_potential: 5,
+      structure_type: "shock",
+      atmosphere: "dark",
+      why_viral: "Ужас + как далеко может зайти человек",
+    },
+  ];
+}
+
 export async function registerRoutes(
   httpServer: Server,
   app: Express
@@ -137,37 +169,64 @@ export async function registerRoutes(
     try {
       const { category = "mixed" } = req.body;
 
-      const categoryPrompts: Record<string, string> = {
-        history: "исторические шокирующие факты, забытые эпизоды истории, секретные операции, малоизвестные трагедии",
-        science: "шокирующие научные открытия, тёмные эксперименты, космические загадки, технологические катастрофы",
-        crime: "загадочные преступления, серийные убийцы, ограбления века, нераскрытые дела",
-        nature: "опасные явления природы, шокирующие факты о животных, загадки океана, катастрофы",
-        mixed: "любые шокирующие темы: история, наука, криминал, природа, мистика, конспирология",
-      };
+      const validCategories = ["mixed", "history", "science", "crime", "nature"];
+      const safeCategory = validCategories.includes(category) ? category : "mixed";
+
+      const TOPIC_GENERATION_PROMPT = `Ты — эксперт по вирусному историческому контенту для Reels/Shorts/TikTok.
+
+ЗАДАЧА: Сгенерируй 10 тем для коротких видео (60-90 секунд)
+
+КРИТИЧНО — ТОЛЬКО РЕАЛЬНЫЕ СОБЫТИЯ:
+- Темы должны быть РЕАЛЬНЫМИ историческими событиями
+- НЕ выдумывай! Только проверенные факты
+- Конкретные цифры, даты, места
+- Каждая тема = заголовок + 2-3 КОНКРЕТНЫХ факта
+
+ПЛОХИЕ ПРИМЕРЫ (абстрактно):
+- "Секретная операция в неизвестной стране"
+- "Загадочный эксперимент без деталей"
+
+ХОРОШИЕ ПРИМЕРЫ (конкретика):
+- "Отряд 731 — 3000 японских учёных проводили эксперименты над живыми людьми в Маньчжурии (1937-1945). США дали им иммунитет за данные."
+- "Охота на Эйхмана — Моссад выследил нациста в Аргентине через 15 лет. 11 мая 1960 его похитили."
+
+КАТЕГОРИИ: ${safeCategory === "history" ? "Исторические трагедии, секретные операции, военные преступления" : safeCategory === "science" ? "Научные эксперименты, катастрофы, открытия" : safeCategory === "crime" ? "Преступления, побеги, расследования" : safeCategory === "nature" ? "Катастрофы, загадки природы, опасные явления" : "Любые: история, наука, криминал, природа, мистика"}
+
+ФОРМАТ — JSON объект с массивом topics:
+{
+  "topics": [
+    {
+      "title": "Отряд 731 — Японская фабрика смерти",
+      "description": "3000 японских учёных проводили эксперименты над живыми людьми в Маньчжурии с 1937 по 1945 год. Более 10 000 погибших. США дали учёным иммунитет за секретные данные.",
+      "key_facts": ["3000 учёных-преступников", "Маньчжурия, 1937-1945", "10 000+ жертв", "США дали иммунитет"],
+      "viral_potential": 5,
+      "structure_type": "shock",
+      "atmosphere": "dark",
+      "why_viral": "Шокирующие факты + моральная дилемма США"
+    }
+  ]
+}
+
+ПРАВИЛА:
+1. Все цифры РЕАЛЬНЫЕ (не выдумывай)
+2. Все даты РЕАЛЬНЫЕ
+3. Все места РЕАЛЬНЫЕ (конкретные города, страны)
+4. viral_potential — оценка шок-фактора (1-5)
+5. structure_type: "shock" для шоковых фактов, "hero" для историй героев
+6. why_viral — почему это зацепит зрителя
+7. Сгенерируй ровно 10 тем
+8. Разнообразие: разные эпохи, страны, типы событий
+
+Верни ТОЛЬКО JSON, без markdown блоков и комментариев.`;
 
       const response = await anthropic.messages.create({
         model: "claude-sonnet-4-5",
-        max_tokens: 2048,
-        temperature: 0.9,
+        max_tokens: 4096,
+        temperature: 0.8,
         messages: [
           {
             role: "user",
-            content: `Ты — эксперт по вирусному контенту для коротких видео (Instagram Reels, YouTube Shorts, TikTok).
-
-Сгенерируй 8 захватывающих тем для вирусных видео.
-
-Категория: ${categoryPrompts[category] || categoryPrompts.mixed}
-
-ТРЕБОВАНИЯ к темам:
-- Каждая тема должна быть конкретной (не размытой)
-- Тема должна вызывать мгновенное любопытство — "Я ОБЯЗАН досмотреть"
-- Используй формулу: [Конкретное событие/факт] — [интригующий подзаголовок]
-- Темы на русском языке
-- Разнообразие: не повторяй один шаблон
-
-Верни JSON-массив строк, каждая строка — одна тема.
-Формат ответа — ТОЛЬКО JSON-массив, без объяснений:
-["тема 1", "тема 2", ...]`,
+            content: TOPIC_GENERATION_PROMPT,
           },
         ],
       });
@@ -175,26 +234,26 @@ export async function registerRoutes(
       const content =
         response.content[0].type === "text" ? response.content[0].text : "";
 
-      const jsonMatch = content.match(/\[[\s\S]*\]/);
+      const jsonMatch = content.match(/\{[\s\S]*\}/);
       if (!jsonMatch) {
-        return res.status(500).json({ message: "AI did not return valid JSON" });
+        return res.status(500).json({ success: false, message: "AI did not return valid JSON", topics: getFallbackTopics() });
       }
 
-      let topics: string[];
+      let data: any;
       try {
-        topics = JSON.parse(jsonMatch[0]);
+        data = JSON.parse(jsonMatch[0]);
       } catch {
-        return res.status(500).json({ message: "Failed to parse AI response" });
+        return res.status(500).json({ success: false, message: "Failed to parse AI response", topics: getFallbackTopics() });
       }
 
-      if (!Array.isArray(topics) || topics.length === 0) {
-        return res.status(500).json({ message: "Invalid topics response" });
+      if (!data.topics || !Array.isArray(data.topics) || data.topics.length === 0) {
+        return res.status(500).json({ success: false, message: "Invalid topics structure", topics: getFallbackTopics() });
       }
 
-      res.json({ topics });
+      res.json({ success: true, topics: data.topics });
     } catch (error: any) {
       console.error("Error generating topics:", error);
-      res.status(500).json({ message: error.message || "Failed to generate topics" });
+      res.json({ success: false, message: error.message || "Failed to generate topics", topics: getFallbackTopics() });
     }
   });
 
