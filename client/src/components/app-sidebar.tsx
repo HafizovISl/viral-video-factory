@@ -17,6 +17,7 @@ import { Badge } from "@/components/ui/badge";
 const menuItems = [
   { title: "Новый проект", url: "/new", icon: Plus },
   { title: "Проекты", url: "/", icon: FolderOpen },
+  { title: "Настройки", url: "/settings", icon: Settings },
 ];
 
 export function AppSidebar() {
@@ -49,7 +50,7 @@ export function AppSidebar() {
                   <SidebarMenuButton
                     asChild
                     data-active={location === item.url}
-                    data-testid={`nav-${item.url === "/new" ? "new-project" : "projects"}`}
+                    data-testid={`nav-${item.url === "/new" ? "new-project" : item.url === "/settings" ? "settings" : "projects"}`}
                   >
                     <Link href={item.url}>
                       <item.icon className="h-4 w-4" />

@@ -6,8 +6,7 @@ import { CLAUDE_MASTER_SYSTEM_PROMPT } from "./claude-prompt";
 import { scenarioSchema } from "@shared/schema";
 
 const anthropic = new Anthropic({
-  apiKey: process.env.AI_INTEGRATIONS_ANTHROPIC_API_KEY,
-  baseURL: process.env.AI_INTEGRATIONS_ANTHROPIC_BASE_URL,
+  apiKey: process.env.CLAUDE_API_KEY,
 });
 
 export async function registerRoutes(
@@ -69,12 +68,12 @@ export async function registerRoutes(
         messages: [
           {
             role: "user",
-            content: `Create a viral video script on the topic: "${topic}".
+            content: `Создай вирусный ролик на тему: "${topic}".
 
-Duration: ${duration} seconds
-Atmosphere: ${atmosphereMap[atmosphere] || atmosphere}
+Длина: ${duration} секунд
+Атмосфера: ${atmosphereMap[atmosphere] || atmosphere}
 
-Return the complete JSON with all scenes.`,
+Верни полный JSON со всеми кадрами.`,
           },
         ],
       });
@@ -131,6 +130,37 @@ Return the complete JSON with all scenes.`,
       res
         .status(500)
         .json({ message: error.message || "Failed to generate scenario" });
+    }
+  });
+
+  app.get("/api/settings/status", async (_req, res) => {
+    try {
+      const services = [
+        {
+          id: "claude",
+          name: "Claude AI",
+          description: "Генерация сценариев",
+          configured: !!process.env.CLAUDE_API_KEY,
+          envKey: "CLAUDE_API_KEY",
+        },
+        {
+          id: "kieai",
+          name: "Kie.ai / Nano Banana",
+          description: "Генерация изображений",
+          configured: !!process.env.KIEAI_API_KEY,
+          envKey: "KIEAI_API_KEY",
+        },
+        {
+          id: "seedance",
+          name: "Seedance (через Kie.ai)",
+          description: "Генерация видео-анимации",
+          configured: !!process.env.KIEAI_API_KEY,
+          envKey: "KIEAI_API_KEY",
+        },
+      ];
+      res.json(services);
+    } catch (error: any) {
+      res.status(500).json({ message: error.message });
     }
   });
 
