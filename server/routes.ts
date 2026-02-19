@@ -558,9 +558,12 @@ async function generateVideosProcess(projectId: number) {
     const videos: string[] = new Array(scenes.length).fill("");
     let completedCount = 0;
 
-    const tasks = validPairs.map(({ imageUrl, scene, index }) => async () => {
+    const tasks = validPairs.map(({ imageUrl, scene, index }, pairIdx) => async () => {
       try {
-        const url = await generateVideo(imageUrl, scene.animation_prompt, "9:16", "5");
+        const nextPair = validPairs[pairIdx + 1];
+        const endFrameUrl = nextPair ? nextPair.imageUrl : undefined;
+
+        const url = await generateVideo(imageUrl, scene.animation_prompt, "9:16", "8", endFrameUrl);
         videos[index] = url;
         console.log(`[Video ${index + 1}/${totalVideos}] Done: ${url.substring(0, 60)}...`);
       } catch (err: any) {

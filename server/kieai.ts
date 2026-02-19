@@ -7,21 +7,26 @@ function getApiKey(): string {
 }
 
 async function createTask(model: string, input: Record<string, any>): Promise<string> {
+  const body = JSON.stringify({ model, input });
+  console.log(`[Kie.ai] createTask request: model=${model}, input keys=${Object.keys(input).join(",")}`);
+
   const response = await fetch(`${KIE_API_BASE}/jobs/createTask`, {
     method: "POST",
     headers: {
       Authorization: `Bearer ${getApiKey()}`,
       "Content-Type": "application/json",
     },
-    body: JSON.stringify({ model, input }),
+    body,
   });
 
   const result = await response.json();
 
   if (result.code !== 200) {
-    throw new Error(`Kie.ai createTask error (${result.code}): ${result.msg}`);
+    console.error(`[Kie.ai] createTask error:`, JSON.stringify(result));
+    throw new Error(`Kie.ai createTask error (${result.code}): ${result.msg || JSON.stringify(result)}`);
   }
 
+  console.log(`[Kie.ai] Task created: ${result.data.taskId}`);
   return result.data.taskId;
 }
 
@@ -29,6 +34,7 @@ interface TaskResult {
   state: string;
   resultUrls: string[];
   failMsg?: string;
+  failCode?: string;
 }
 
 async function getTaskStatus(taskId: string): Promise<TaskResult> {
@@ -50,10 +56,10 @@ async function getTaskStatus(taskId: string): Promise<TaskResult> {
 
   if (data.state === "success" && data.resultJson) {
     try {
-      const parsed = JSON.parse(data.resultJson);
+      const parsed = typeof data.resultJson === "string" ? JSON.parse(data.resultJson) : data.resultJson;
       resultUrls = parsed.resultUrls || [];
     } catch {
-      console.warn("Failed to parse resultJson:", data.resultJson);
+      console.warn("[Kie.ai] Failed to parse resultJson:", data.resultJson);
     }
   }
 
@@ -61,6 +67,7 @@ async function getTaskStatus(taskId: string): Promise<TaskResult> {
     state: data.state,
     resultUrls,
     failMsg: data.failMsg || undefined,
+    failCode: data.failCode || undefined,
   };
 }
 
@@ -80,9 +87,10 @@ async function pollUntilDone(taskId: string, maxWaitMs = 600000): Promise<string
     }
 
     if (status.state === "fail") {
-      throw new Error(`Task ${taskId} failed: ${status.failMsg || "unknown error"}`);
+      throw new Error(`Task ${taskId} failed: ${status.failMsg || status.failCode || "unknown error"}`);
     }
 
+    console.log(`[Kie.ai] Task ${taskId} state: ${status.state}, elapsed: ${Math.round((Date.now() - startTime) / 1000)}s`);
     await sleep(interval);
 
     if (Date.now() - startTime > 30000) interval = 5000;
@@ -93,10 +101,12 @@ async function pollUntilDone(taskId: string, maxWaitMs = 600000): Promise<string
 }
 
 export async function generateImage(prompt: string, aspectRatio = "9:16"): Promise<string> {
-  const taskId = await createTask("google/nano-banana", {
+  const taskId = await createTask("nano-banana-pro", {
     prompt,
+    image_input: [],
+    aspect_ratio: aspectRatio,
+    resolution: "1K",
     output_format: "png",
-    image_size: aspectRatio,
   });
 
   console.log(`[Kie.ai] Image task created: ${taskId}`);
@@ -113,11 +123,17 @@ export async function generateVideo(
   imageUrl: string,
   prompt: string,
   aspectRatio = "9:16",
-  duration = "5"
+  duration = "8",
+  endFrameUrl?: string
 ): Promise<string> {
+  const inputUrls: string[] = [imageUrl];
+  if (endFrameUrl) {
+    inputUrls.push(endFrameUrl);
+  }
+
   const taskId = await createTask("bytedance/seedance-1.5-pro", {
     prompt,
-    input_urls: [imageUrl],
+    input_urls: inputUrls,
     aspect_ratio: aspectRatio,
     resolution: "720p",
     duration,
@@ -125,7 +141,7 @@ export async function generateVideo(
     generate_audio: false,
   });
 
-  console.log(`[Kie.ai] Video task created: ${taskId}`);
+  console.log(`[Kie.ai] Video task created: ${taskId}, images: ${inputUrls.length}`);
   const urls = await pollUntilDone(taskId, 600000);
 
   if (urls.length === 0) {
