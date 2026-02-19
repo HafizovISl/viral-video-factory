@@ -148,32 +148,39 @@ export async function generateVideo(
   imageUrl: string,
   prompt: string,
   aspectRatio = "9:16",
-  duration = "8",
-  endFrameUrl?: string
+  duration = "4"
 ): Promise<string> {
-  const inputUrls: string[] = [imageUrl];
-  if (endFrameUrl) {
-    inputUrls.push(endFrameUrl);
-  }
-
-  const taskId = await createTask("bytedance/seedance-1.5-pro", {
+  const input = {
     prompt,
-    input_urls: inputUrls,
+    input_urls: [imageUrl],
     aspect_ratio: aspectRatio,
     resolution: "720p",
     duration,
     fixed_lens: false,
     generate_audio: false,
-  });
+  };
 
-  console.log(`[Kie.ai] Video task created: ${taskId}, images: ${inputUrls.length}`);
-  const urls = await pollUntilDone(taskId, 600000);
+  for (let attempt = 1; attempt <= 2; attempt++) {
+    const taskId = await createTask("bytedance/seedance-1.5-pro", input);
+    console.log(`[Kie.ai] Video task created: ${taskId} (attempt ${attempt})`);
 
-  if (urls.length === 0) {
-    throw new Error("No video URL returned");
+    try {
+      const urls = await pollUntilDone(taskId, 600000);
+      if (urls.length === 0) {
+        throw new Error("No video URL returned");
+      }
+      return urls[0];
+    } catch (err: any) {
+      if (attempt < 2 && err.message?.includes("internal error")) {
+        console.warn(`[Kie.ai] Video task failed with internal error, retrying...`);
+        await sleep(5000);
+        continue;
+      }
+      throw err;
+    }
   }
 
-  return urls[0];
+  throw new Error("Video generation failed after retries");
 }
 
 export async function generateVoiceover(
