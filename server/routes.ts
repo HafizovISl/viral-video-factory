@@ -560,7 +560,7 @@ async function generateVideosProcess(projectId: number) {
 
     const tasks = validPairs.map(({ imageUrl, scene, index }) => async () => {
       try {
-        const url = await generateVideo(imageUrl, scene.animation_prompt, "9:16", "8");
+        const url = await generateVideo(imageUrl, scene.animation_prompt, "9:16", "4");
         videos[index] = url;
         console.log(`[Video ${index + 1}/${totalVideos}] Done: ${url.substring(0, 60)}...`);
       } catch (err: any) {
