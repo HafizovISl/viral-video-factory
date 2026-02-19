@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import { pgTable, text, varchar, serial, jsonb, timestamp, integer } from "drizzle-orm/pg-core";
+import { pgTable, text, varchar, serial, jsonb, timestamp, integer, boolean } from "drizzle-orm/pg-core";
 import { createInsertSchema } from "drizzle-zod";
 import { z } from "zod";
 
@@ -58,3 +58,29 @@ export const scenarioSchema = z.object({
 
 export type Scene = z.infer<typeof sceneSchema>;
 export type Scenario = z.infer<typeof scenarioSchema>;
+
+export const productionStatus = pgTable("production_status", {
+  id: serial("id").primaryKey(),
+  projectId: integer("project_id").notNull(),
+  status: text("status").notNull().default("pending"),
+  progress: integer("progress").default(0),
+  currentStep: text("current_step"),
+  imagesGenerated: integer("images_generated").default(0),
+  imagesDone: boolean("images_done").default(false),
+  videosGenerated: integer("videos_generated").default(0),
+  videosDone: boolean("videos_done").default(false),
+  voiceDone: boolean("voice_done").default(false),
+  estimatedTime: integer("estimated_time"),
+  error: text("error"),
+  createdAt: timestamp("created_at").default(sql`CURRENT_TIMESTAMP`).notNull(),
+  updatedAt: timestamp("updated_at").default(sql`CURRENT_TIMESTAMP`).notNull(),
+});
+
+export const insertProductionStatusSchema = createInsertSchema(productionStatus).omit({
+  id: true,
+  createdAt: true,
+  updatedAt: true,
+});
+
+export type InsertProductionStatus = z.infer<typeof insertProductionStatusSchema>;
+export type ProductionStatus = typeof productionStatus.$inferSelect;

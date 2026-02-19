@@ -1,5 +1,5 @@
 import { db } from "./db";
-import { projects, type Project } from "@shared/schema";
+import { projects, productionStatus, type Project, type ProductionStatus } from "@shared/schema";
 import { eq, desc } from "drizzle-orm";
 
 export interface IStorage {
@@ -8,6 +8,9 @@ export interface IStorage {
   createProject(data: { topic: string; status?: string }): Promise<Project>;
   updateProject(id: number, data: Record<string, any>): Promise<Project | undefined>;
   deleteProject(id: number): Promise<void>;
+  getProductionStatus(projectId: number): Promise<ProductionStatus | undefined>;
+  createProductionStatus(data: { projectId: number; status: string }): Promise<ProductionStatus>;
+  updateProductionStatus(projectId: number, data: Record<string, any>): Promise<ProductionStatus | undefined>;
 }
 
 export class DatabaseStorage implements IStorage {
@@ -39,6 +42,34 @@ export class DatabaseStorage implements IStorage {
 
   async deleteProject(id: number): Promise<void> {
     await db.delete(projects).where(eq(projects.id, id));
+  }
+
+  async getProductionStatus(projectId: number): Promise<ProductionStatus | undefined> {
+    const [status] = await db.select().from(productionStatus).where(eq(productionStatus.projectId, projectId));
+    return status;
+  }
+
+  async createProductionStatus(data: { projectId: number; status: string }): Promise<ProductionStatus> {
+    const [created] = await db.insert(productionStatus).values({
+      projectId: data.projectId,
+      status: data.status,
+      progress: 0,
+      imagesGenerated: 0,
+      imagesDone: false,
+      videosGenerated: 0,
+      videosDone: false,
+      voiceDone: false,
+    }).returning();
+    return created;
+  }
+
+  async updateProductionStatus(projectId: number, data: Record<string, any>): Promise<ProductionStatus | undefined> {
+    const [updated] = await db
+      .update(productionStatus)
+      .set({ ...data, updatedAt: new Date() })
+      .where(eq(productionStatus.projectId, projectId))
+      .returning();
+    return updated;
   }
 }
 
