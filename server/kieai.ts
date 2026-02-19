@@ -6,28 +6,53 @@ function getApiKey(): string {
   return key;
 }
 
-async function createTask(model: string, input: Record<string, any>): Promise<string> {
+async function createTask(model: string, input: Record<string, any>, maxRetries = 3): Promise<string> {
   const body = JSON.stringify({ model, input });
   console.log(`[Kie.ai] createTask request: model=${model}, input keys=${Object.keys(input).join(",")}`);
 
-  const response = await fetch(`${KIE_API_BASE}/jobs/createTask`, {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${getApiKey()}`,
-      "Content-Type": "application/json",
-    },
-    body,
-  });
+  for (let attempt = 1; attempt <= maxRetries; attempt++) {
+    try {
+      const response = await fetch(`${KIE_API_BASE}/jobs/createTask`, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${getApiKey()}`,
+          "Content-Type": "application/json",
+        },
+        body,
+      });
 
-  const result = await response.json();
+      const result = await response.json();
 
-  if (result.code !== 200) {
-    console.error(`[Kie.ai] createTask error:`, JSON.stringify(result));
-    throw new Error(`Kie.ai createTask error (${result.code}): ${result.msg || JSON.stringify(result)}`);
+      if (result.code === 200) {
+        console.log(`[Kie.ai] Task created: ${result.data.taskId}`);
+        return result.data.taskId;
+      }
+
+      if (result.code === 500 || result.code === 429) {
+        const waitTime = result.code === 429 ? 10000 : 5000;
+        console.warn(`[Kie.ai] createTask error (${result.code}), attempt ${attempt}/${maxRetries}, retrying in ${waitTime / 1000}s...`);
+        if (attempt < maxRetries) {
+          await sleep(waitTime * attempt);
+          continue;
+        }
+      }
+
+      console.error(`[Kie.ai] createTask error:`, JSON.stringify(result));
+      throw new Error(`Kie.ai createTask error (${result.code}): ${result.msg || JSON.stringify(result)}`);
+    } catch (err: any) {
+      if (err.message?.includes("Kie.ai createTask error") && attempt === maxRetries) {
+        throw err;
+      }
+      if (attempt < maxRetries && !err.message?.includes("Kie.ai createTask error")) {
+        console.warn(`[Kie.ai] Network error attempt ${attempt}/${maxRetries}:`, err.message);
+        await sleep(5000 * attempt);
+        continue;
+      }
+      throw err;
+    }
   }
 
-  console.log(`[Kie.ai] Task created: ${result.data.taskId}`);
-  return result.data.taskId;
+  throw new Error("createTask: max retries exceeded");
 }
 
 interface TaskResult {
