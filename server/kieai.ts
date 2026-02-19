@@ -145,23 +145,24 @@ export async function generateImage(prompt: string, aspectRatio = "9:16"): Promi
 }
 
 export async function generateVideo(
-  imageUrl: string,
+  imageUrls: string[],
   prompt: string,
-  aspectRatio = "9:16",
-  duration = "4"
+  duration: number = 3,
+  mode: string = "std"
 ): Promise<string> {
-  const input = {
+  const input: Record<string, any> = {
     prompt,
-    input_urls: [imageUrl],
-    aspect_ratio: aspectRatio,
-    resolution: "720p",
+    image_urls: imageUrls,
     duration,
-    fixed_lens: false,
-    generate_audio: false,
+    mode,
+    multi_shots: false,
+    sound: false,
   };
 
-  for (let attempt = 1; attempt <= 2; attempt++) {
-    const taskId = await createTask("bytedance/seedance-1.5-pro", input);
+  console.log(`[Kie.ai] Kling 3.0 video: ${imageUrls.length} image(s), ${duration}s, mode=${mode}`);
+
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    const taskId = await createTask("kling-3.0/video", input);
     console.log(`[Kie.ai] Video task created: ${taskId} (attempt ${attempt})`);
 
     try {
@@ -171,9 +172,10 @@ export async function generateVideo(
       }
       return urls[0];
     } catch (err: any) {
-      if (attempt < 2 && err.message?.includes("internal error")) {
-        console.warn(`[Kie.ai] Video task failed with internal error, retrying...`);
-        await sleep(5000);
+      const isRetryable = err.message?.includes("internal error") || err.message?.includes("timeout");
+      if (attempt < 3 && isRetryable) {
+        console.warn(`[Kie.ai] Video task failed (${err.message}), retrying in ${5 * attempt}s...`);
+        await sleep(5000 * attempt);
         continue;
       }
       throw err;
