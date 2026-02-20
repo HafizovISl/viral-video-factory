@@ -17,6 +17,7 @@ import {
   PlayCircle,
   Eye,
   EyeOff,
+  XCircle,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -119,6 +120,32 @@ export default function ProjectDetail() {
     },
   });
 
+  const cancelGenerationMutation = useMutation({
+    mutationFn: async () => {
+      const res = await apiRequest("POST", "/api/cancel-generation", {
+        projectId,
+      });
+      return res.json();
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/projects", projectId] });
+      queryClient.invalidateQueries({
+        queryKey: ["/api/production-status", projectId],
+      });
+      toast({
+        title: "Отменено",
+        description: "Генерация остановлена",
+      });
+    },
+    onError: (err: any) => {
+      toast({
+        title: "Ошибка",
+        description: err.message || "Не удалось отменить генерацию",
+        variant: "destructive",
+      });
+    },
+  });
+
   if (isLoading) {
     return (
       <div className="p-6 max-w-3xl mx-auto">
@@ -209,6 +236,8 @@ export default function ProjectDetail() {
           currentStep={productionStatus.currentStep || productionStatus.current_step || "Подготовка..."}
           generated={productionStatus.imagesGenerated || productionStatus.images_generated || 0}
           total={scenes.length}
+          onCancel={() => cancelGenerationMutation.mutate()}
+          isCancelling={cancelGenerationMutation.isPending}
         />
       )}
 
@@ -233,6 +262,8 @@ export default function ProjectDetail() {
             currentStep={productionStatus.currentStep || productionStatus.current_step || "Подготовка..."}
             generated={productionStatus.videosGenerated || productionStatus.videos_generated || 0}
             total={(project.images || []).filter((u: string) => u && !u.startsWith("error:")).length}
+            onCancel={() => cancelGenerationMutation.mutate()}
+            isCancelling={cancelGenerationMutation.isPending}
           />
         </>
       )}
@@ -372,6 +403,8 @@ function GeneratingSection({
   currentStep,
   generated,
   total,
+  onCancel,
+  isCancelling,
 }: {
   title: string;
   icon: React.ReactNode;
@@ -379,6 +412,8 @@ function GeneratingSection({
   currentStep: string;
   generated: number;
   total: number;
+  onCancel?: () => void;
+  isCancelling?: boolean;
 }) {
   return (
     <Card>
@@ -387,7 +422,7 @@ function GeneratingSection({
           <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-primary/20">
             <Loader2 className="h-5 w-5 text-primary animate-spin" />
           </div>
-          <div>
+          <div className="flex-1">
             <h2 className="text-lg font-bold" data-testid="text-generating">
               {title}...
             </h2>
@@ -413,6 +448,24 @@ function GeneratingSection({
             />
           </div>
         </div>
+
+        {onCancel && (
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={onCancel}
+            disabled={isCancelling}
+            className="self-center text-destructive hover:text-destructive border-destructive/30 hover:border-destructive/50 hover:bg-destructive/5"
+            data-testid="button-cancel-generation"
+          >
+            {isCancelling ? (
+              <Loader2 className="h-4 w-4 mr-2 animate-spin" />
+            ) : (
+              <XCircle className="h-4 w-4 mr-2" />
+            )}
+            Отменить генерацию
+          </Button>
+        )}
       </CardContent>
     </Card>
   );

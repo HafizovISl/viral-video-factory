@@ -247,16 +247,25 @@ export async function checkCredits(): Promise<number> {
 export async function runConcurrent<T>(
   tasks: (() => Promise<T>)[],
   concurrency: number,
-  delayBetweenMs = 30000
+  delayBetweenMs = 30000,
+  isCancelled?: () => boolean
 ): Promise<T[]> {
   const results: T[] = new Array(tasks.length);
   let nextIndex = 0;
 
   async function worker() {
     while (nextIndex < tasks.length) {
+      if (isCancelled?.()) {
+        console.log("[runConcurrent] Cancelled, stopping worker");
+        return;
+      }
       const index = nextIndex++;
       if (index > 0) {
         await sleep(delayBetweenMs);
+      }
+      if (isCancelled?.()) {
+        console.log("[runConcurrent] Cancelled after delay, stopping worker");
+        return;
       }
       results[index] = await tasks[index]();
     }

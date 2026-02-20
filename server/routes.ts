@@ -14,6 +14,8 @@ import {
   type VideoModel,
 } from "./kieai";
 
+const cancelledProjects = new Set<number>();
+
 const projectIdSchema = z.object({
   projectId: z.union([z.string(), z.number()]).transform((val) => {
     const num = typeof val === "string" ? parseInt(val) : val;
@@ -543,6 +545,43 @@ ${usedTopicsBlock}
     }
   });
 
+  app.post("/api/cancel-generation", async (req, res) => {
+    try {
+      const parsed = projectIdSchema.safeParse(req.body);
+      if (!parsed.success) {
+        return res.status(400).json({ message: "Invalid request: projectId is required" });
+      }
+
+      const id = parsed.data.projectId;
+      const project = await storage.getProject(id);
+      if (!project) {
+        return res.status(404).json({ message: "Project not found" });
+      }
+
+      cancelledProjects.add(id);
+
+      const previousStatus = project.status;
+      let newStatus = "scenario_ready";
+      if (previousStatus === "videos_generating" && project.images && project.images.length > 0) {
+        newStatus = "images_ready";
+      }
+
+      await storage.updateProject(id, { status: newStatus });
+      await storage.updateProductionStatus(id, {
+        status: "cancelled",
+        currentStep: "Генерация отменена",
+        progress: 0,
+        error: null,
+      });
+
+      console.log(`[Cancel] Project ${id} generation cancelled, status set to ${newStatus}`);
+      res.json({ success: true, message: "Generation cancelled", newStatus });
+    } catch (error: any) {
+      console.error("Error cancelling generation:", error);
+      res.status(500).json({ message: error.message });
+    }
+  });
+
   app.delete("/api/projects/:id", async (req, res) => {
     try {
       const id = parseInt(req.params.id);
@@ -562,6 +601,8 @@ ${usedTopicsBlock}
 
 async function generateImagesProcess(projectId: number) {
   try {
+    cancelledProjects.delete(projectId);
+
     const project = await storage.getProject(projectId);
     if (!project || !project.scenario) return;
 
@@ -578,7 +619,10 @@ async function generateImagesProcess(projectId: number) {
     const images: string[] = new Array(totalScenes).fill("");
     let completedCount = 0;
 
+    const isCancelled = () => cancelledProjects.has(projectId);
+
     const tasks = scenes.map((scene: any, i: number) => async () => {
+      if (isCancelled()) return;
       try {
         const url = await generateImage(scene.image_prompt, "9:16");
         images[i] = url;
@@ -589,15 +633,27 @@ async function generateImagesProcess(projectId: number) {
       }
 
       completedCount++;
-      const pct = Math.floor((completedCount / totalScenes) * 90) + 5;
-      await storage.updateProductionStatus(projectId, {
-        imagesGenerated: completedCount,
-        progress: pct,
-        currentStep: `Генерация изображений (${completedCount}/${totalScenes})...`,
-      });
+      if (!isCancelled()) {
+        const pct = Math.floor((completedCount / totalScenes) * 90) + 5;
+        await storage.updateProductionStatus(projectId, {
+          imagesGenerated: completedCount,
+          progress: pct,
+          currentStep: `Генерация изображений (${completedCount}/${totalScenes})...`,
+        });
+      }
     });
 
-    await runConcurrent(tasks, 3);
+    await runConcurrent(tasks, 3, 30000, isCancelled);
+
+    if (isCancelled()) {
+      console.log(`[Images] Project ${projectId} was cancelled, saving partial results`);
+      const partialImages = images.filter((url) => url && !url.startsWith("error:"));
+      if (partialImages.length > 0) {
+        await storage.updateProject(projectId, { images });
+      }
+      cancelledProjects.delete(projectId);
+      return;
+    }
 
     const successfulImages = images.filter((url) => !url.startsWith("error:") && url !== "");
     const failedCount = totalScenes - successfulImages.length;
@@ -632,6 +688,8 @@ async function generateImagesProcess(projectId: number) {
 
 async function generateVideosProcess(projectId: number, videoModel: VideoModel = "kling") {
   try {
+    cancelledProjects.delete(projectId);
+
     const project = await storage.getProject(projectId);
     if (!project || !project.images) return;
 
@@ -661,7 +719,10 @@ async function generateVideosProcess(projectId: number, videoModel: VideoModel =
     const videos: string[] = new Array(scenes.length).fill("");
     let completedCount = 0;
 
+    const isCancelled = () => cancelledProjects.has(projectId);
+
     const tasks = validPairs.map(({ imageUrl, scene, index }) => async () => {
+      if (isCancelled()) return;
       try {
         const url = await generateVideo([imageUrl], scene.animation_prompt, videoModel, videoDuration, videoMode);
         videos[index] = url;
@@ -672,15 +733,27 @@ async function generateVideosProcess(projectId: number, videoModel: VideoModel =
       }
 
       completedCount++;
-      const pct = Math.floor((completedCount / totalVideos) * 90) + 5;
-      await storage.updateProductionStatus(projectId, {
-        videosGenerated: completedCount,
-        progress: pct,
-        currentStep: `Анимация видео — ${modelLabel} (${completedCount}/${totalVideos})...`,
-      });
+      if (!isCancelled()) {
+        const pct = Math.floor((completedCount / totalVideos) * 90) + 5;
+        await storage.updateProductionStatus(projectId, {
+          videosGenerated: completedCount,
+          progress: pct,
+          currentStep: `Анимация видео — ${modelLabel} (${completedCount}/${totalVideos})...`,
+        });
+      }
     });
 
-    await runConcurrent(tasks, 2);
+    await runConcurrent(tasks, 2, 30000, isCancelled);
+
+    if (isCancelled()) {
+      console.log(`[Videos] Project ${projectId} was cancelled, saving partial results`);
+      const partialVideos = videos.filter((url) => url && !url.startsWith("error:"));
+      if (partialVideos.length > 0) {
+        await storage.updateProject(projectId, { videos });
+      }
+      cancelledProjects.delete(projectId);
+      return;
+    }
 
     const successfulVideos = videos.filter((url) => !url.startsWith("error:") && url !== "");
 
