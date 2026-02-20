@@ -474,8 +474,8 @@ function ImagesReadySection({
               data-testid="button-select-kling"
             >
               <Video className="h-5 w-5" />
-              <span className="text-sm font-semibold">Kling 3.0</span>
-              <span className="text-xs text-muted-foreground text-center">5с на кадр, Pro режим</span>
+              <span className="text-sm font-semibold">Kling 2.6</span>
+              <span className="text-xs text-muted-foreground text-center">5с на кадр, экономичный</span>
             </button>
             <button
               onClick={() => onVideoModelChange("seedance")}
@@ -505,7 +505,7 @@ function ImagesReadySection({
         ) : (
           <PlayCircle className="h-4 w-4 mr-2" />
         )}
-        Сгенерировать видео ({videoModel === "kling" ? "Kling 3.0" : "Seedance 1.5"})
+        Сгенерировать видео ({videoModel === "kling" ? "Kling 2.6" : "Seedance 1.5"})
       </Button>
     </div>
   );

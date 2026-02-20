@@ -151,22 +151,20 @@ export async function generateVideo(
   prompt: string,
   videoModel: VideoModel = "kling",
   duration: number = 5,
-  mode: string = "pro"
+  mode: string = "std"
 ): Promise<string> {
   let model: string;
   let input: Record<string, any>;
 
   if (videoModel === "kling") {
-    model = "kling-3.0/video";
+    model = "kling-2.6/image-to-video";
     input = {
       prompt,
       image_urls: imageUrls,
       duration,
       mode,
-      multi_shots: false,
-      sound: false,
     };
-    console.log(`[Kie.ai] Kling 3.0: ${imageUrls.length} image(s), ${duration}s, mode=${mode}`);
+    console.log(`[Kie.ai] Kling 2.6: ${imageUrls.length} image(s), ${duration}s, mode=${mode}`);
   } else {
     model = "bytedance/seedance-1.5-pro";
     input = {
@@ -249,7 +247,7 @@ export async function checkCredits(): Promise<number> {
 export async function runConcurrent<T>(
   tasks: (() => Promise<T>)[],
   concurrency: number,
-  delayBetweenMs = 2000
+  delayBetweenMs = 30000
 ): Promise<T[]> {
   const results: T[] = new Array(tasks.length);
   let nextIndex = 0;

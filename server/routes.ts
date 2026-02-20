@@ -327,7 +327,7 @@ export async function registerRoutes(
         },
         {
           id: "kling",
-          name: "Kie.ai (Kling 3.0)",
+          name: "Kie.ai (Kling 2.6)",
           description: "Анимация видео — высокое качество",
           configured: hasKieKey,
           envKey: "KIEAI_API_KEY",
@@ -427,7 +427,7 @@ export async function registerRoutes(
         return res.status(400).json({ message: "KIEAI_API_KEY not configured" });
       }
 
-      const modelLabel = videoModel === "kling" ? "Kling 3.0" : "Seedance 1.5";
+      const modelLabel = videoModel === "kling" ? "Kling 2.6" : "Seedance 1.5";
       await storage.updateProject(id, { status: "videos_generating" });
 
       await storage.updateProductionStatus(id, {
@@ -583,9 +583,9 @@ async function generateVideosProcess(projectId: number, videoModel: VideoModel =
     }
 
     const totalVideos = validPairs.length;
-    const modelLabel = videoModel === "kling" ? "Kling 3.0" : "Seedance 1.5";
+    const modelLabel = videoModel === "kling" ? "Kling 2.6" : "Seedance 1.5";
     const videoDuration = 5;
-    const videoMode = videoModel === "kling" ? "pro" : "std";
+    const videoMode = videoModel === "kling" ? "std" : "std";
 
     await storage.updateProductionStatus(projectId, {
       currentStep: `Анимация видео — ${modelLabel} (0/${totalVideos})...`,

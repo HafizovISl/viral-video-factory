@@ -1,7 +1,7 @@
 # Viral Video Factory
 
 ## Overview
-AI-powered pipeline for creating viral video scripts for Instagram Reels / YouTube Shorts / TikTok. Uses Claude AI to generate complete scenarios based on viral formulas (SHOCK FACTS or HERO STORY), breaking them into 22-25 scenes with detailed prompts for image generation (Kie.ai/Nano Banana Pro), animation (Kie.ai/Kling 3.0 or Seedance 1.5 — user selectable), and voiceover (Kie.ai/ElevenLabs). Target video duration: 70-85 seconds. Interface fully in Russian.
+AI-powered pipeline for creating viral video scripts for Instagram Reels / YouTube Shorts / TikTok. Uses Claude AI to generate complete scenarios based on viral formulas (SHOCK FACTS or HERO STORY), breaking them into 30 scenes with detailed prompts for image generation (Kie.ai/Nano Banana Pro), animation (Kie.ai/Kling 2.6 or Seedance 1.5 — user selectable), and voiceover (Kie.ai/ElevenLabs). Target video duration: 70-90 seconds. Interface fully in Russian.
 
 ## Tech Stack
 - **Frontend**: React + Vite + Tailwind CSS + shadcn/ui + wouter routing
@@ -14,7 +14,7 @@ AI-powered pipeline for creating viral video scripts for Instagram Reels / YouTu
 - `client/src/pages/` — Dashboard, NewProject (3-step flow), ProjectDetail (step-by-step production UI), Settings
 - `client/src/components/` — AppSidebar, ThemeToggle, TopicSelector, UI components
 - `server/routes.ts` — API endpoints (step-by-step generation routes)
-- `server/kieai.ts` — Kie.ai API service: unified createTask/pollTask for Nano Banana, Kling 3.0, Seedance 1.5, ElevenLabs
+- `server/kieai.ts` — Kie.ai API service: unified createTask/pollTask for Nano Banana, Kling 2.6, Seedance 1.5, ElevenLabs
 - `server/storage.ts` — Database CRUD operations (projects + production status)
 - `server/claude-prompt.ts` — Claude system prompt (megaprompt v2) for scenario generation
 - `server/seed.ts` — Seed data
@@ -41,11 +41,11 @@ All 3 services use the same unified Kie.ai Market API:
 - **Models used**:
   - Images: `nano-banana-pro` (text-to-image, 9:16 aspect ratio)
   - Videos (user selectable):
-    - `kling-3.0/video` — Kling 3.0 (image_urls, duration number, mode std/pro, multi_shots, sound)
+    - `kling-2.6/image-to-video` — Kling 2.6 (image_urls, duration number, mode std)
     - `bytedance/seedance-1.5-pro` — Seedance 1.5 (input_urls, duration string, aspect_ratio, resolution)
   - Voice: `elevenlabs/text-to-speech-turbo-2-5`
-- **Video model selection**: User picks Kling 3.0 or Seedance 1.5 before generating videos (UI toggle on project detail page)
-- **Concurrency**: Images up to 3 parallel, Videos up to 2 parallel
+- **Video model selection**: User picks Kling 2.6 or Seedance 1.5 before generating videos (UI toggle on project detail page)
+- **Concurrency**: Images up to 3 parallel, Videos up to 2 parallel, 30s delay between task submissions
 
 ## Database Schema
 - `projects` table: id, topic, status, scenario (JSONB), images, videos, audio, totalScenes, totalDuration, timestamps
@@ -77,9 +77,9 @@ All 3 services use the same unified Kie.ai Market API:
 1. User opens `/project/[id]` with scenario_ready status
 2. Clicks "Сгенерировать изображения" → backend sends tasks to Kie.ai Nano Banana
 3. Progress shown: "Генерация изображений (5/30)..." with progress bar
-4. Images done → gallery collapsible + video model selector (Kling 3.0 / Seedance 1.5) + "Сгенерировать видео" button
-5. User selects video model → clicks generate → backend sends tasks to Kie.ai (Kling 3.0 or Seedance 1.5)
-6. Progress shown: "Анимация видео — Kling 3.0 (3/30)..." with progress bar
+4. Images done → gallery collapsible + video model selector (Kling 2.6 / Seedance 1.5) + "Сгенерировать видео" button
+5. User selects video model → clicks generate → backend sends tasks to Kie.ai (Kling 2.6 or Seedance 1.5)
+6. Progress shown: "Анимация видео — Kling 2.6 (3/30)..." with progress bar
 7. Videos done → "Всё готово!" + galleries + download cards
 
 ## User Preferences
