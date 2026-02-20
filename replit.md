@@ -64,7 +64,7 @@ All 3 services use the same unified Kie.ai Market API:
 - Dark/light theme toggle
 - **3-step new project flow**: Topic selection (AI or manual) → Settings → Generation with progress
 - AI topic generation with rich metadata (key_facts, viral_potential, structure_type, atmosphere)
-- Scenario generation with Claude AI (two structures: SHOCK facts or HERO story)
+- Scenario generation with Claude AI (two structures: SHOCK facts or HERO story, always 30 frames)
 - **Step-by-step production**: scenario → images → videos → download
 - **Real Kie.ai API**: Async task creation + polling with concurrent execution
 - **Real-time progress**: Polling-based progress updates during each step
@@ -76,10 +76,10 @@ All 3 services use the same unified Kie.ai Market API:
 ## Step-by-Step Production Flow
 1. User opens `/project/[id]` with scenario_ready status
 2. Clicks "Сгенерировать изображения" → backend sends tasks to Kie.ai Nano Banana
-3. Progress shown: "Генерация изображений (5/23)..." with progress bar
-4. Images done → gallery collapsible + "Сгенерировать видео" button
-5. Clicks "Сгенерировать видео" → backend sends tasks to Kie.ai Seedance
-6. Progress shown: "Анимация видео (3/23)..." with progress bar
+3. Progress shown: "Генерация изображений (5/30)..." with progress bar
+4. Images done → gallery collapsible + video model selector (Kling 3.0 / Seedance 1.5) + "Сгенерировать видео" button
+5. User selects video model → clicks generate → backend sends tasks to Kie.ai (Kling 3.0 or Seedance 1.5)
+6. Progress shown: "Анимация видео — Kling 3.0 (3/30)..." with progress bar
 7. Videos done → "Всё готово!" + galleries + download cards
 
 ## User Preferences

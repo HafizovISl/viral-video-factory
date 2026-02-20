@@ -150,8 +150,8 @@ export async function generateVideo(
   imageUrls: string[],
   prompt: string,
   videoModel: VideoModel = "kling",
-  duration: number = 3,
-  mode: string = "std"
+  duration: number = 5,
+  mode: string = "pro"
 ): Promise<string> {
   let model: string;
   let input: Record<string, any>;

@@ -559,7 +559,8 @@ async function generateVideosProcess(projectId: number, videoModel: VideoModel =
 
     const totalVideos = validPairs.length;
     const modelLabel = videoModel === "kling" ? "Kling 3.0" : "Seedance 1.5";
-    const videoDuration = videoModel === "kling" ? 3 : 4;
+    const videoDuration = 5;
+    const videoMode = videoModel === "kling" ? "pro" : "std";
 
     await storage.updateProductionStatus(projectId, {
       currentStep: `Анимация видео — ${modelLabel} (0/${totalVideos})...`,
@@ -572,7 +573,7 @@ async function generateVideosProcess(projectId: number, videoModel: VideoModel =
 
     const tasks = validPairs.map(({ imageUrl, scene, index }) => async () => {
       try {
-        const url = await generateVideo([imageUrl], scene.animation_prompt, videoModel, videoDuration);
+        const url = await generateVideo([imageUrl], scene.animation_prompt, videoModel, videoDuration, videoMode);
         videos[index] = url;
         console.log(`[Video ${index + 1}/${totalVideos}] Done (${modelLabel}): ${url.substring(0, 60)}...`);
       } catch (err: any) {

@@ -475,7 +475,7 @@ function ImagesReadySection({
             >
               <Video className="h-5 w-5" />
               <span className="text-sm font-semibold">Kling 3.0</span>
-              <span className="text-xs text-muted-foreground text-center">3с на кадр, высокое качество</span>
+              <span className="text-xs text-muted-foreground text-center">5с на кадр, Pro режим</span>
             </button>
             <button
               onClick={() => onVideoModelChange("seedance")}
@@ -488,7 +488,7 @@ function ImagesReadySection({
             >
               <Video className="h-5 w-5" />
               <span className="text-sm font-semibold">Seedance 1.5</span>
-              <span className="text-xs text-muted-foreground text-center">4с на кадр, плавная анимация</span>
+              <span className="text-xs text-muted-foreground text-center">5с на кадр, плавная анимация</span>
             </button>
           </div>
         </CardContent>

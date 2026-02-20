@@ -41,19 +41,23 @@ export const sceneSchema = z.object({
 
 export const scenarioSchema = z.object({
   topic: z.string(),
-  structure: z.enum(["SHOCK", "HERO"]),
+  structure: z.string(),
+  structure_type: z.string().optional(),
   total_duration: z.number(),
   total_scenes: z.number(),
-  color_palette: z.string(),
+  color_palette: z.string().optional(),
+  color_accent: z.string().optional(),
   visual_style: z.string(),
+  texture: z.string().optional(),
   voice_style: z.string().optional(),
   use_style_reference: z.boolean().optional(),
   character: z.object({
     name: z.string(),
     description: z.string(),
     first_appearance_scene_id: z.number(),
-  }).optional(),
+  }).nullable().optional(),
   scenes: z.array(sceneSchema),
+  final_cta: z.string().optional(),
 });
 
 export type Scene = z.infer<typeof sceneSchema>;
