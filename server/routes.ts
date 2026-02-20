@@ -111,7 +111,7 @@ export async function registerRoutes(
 
       const response = await anthropic.messages.create({
         model: "claude-sonnet-4-5",
-        max_tokens: 8192,
+        max_tokens: 16384,
         temperature: 0.7,
         system: CLAUDE_MASTER_SYSTEM_PROMPT,
         messages: [
@@ -122,7 +122,7 @@ export async function registerRoutes(
 Длина: ${duration} секунд
 Атмосфера: ${atmosphereMap[atmosphere] || atmosphere}
 
-Верни полный JSON со всеми кадрами.`,
+ВАЖНО: Верни ТОЛЬКО чистый JSON без markdown, без \`\`\`json, без комментариев. Начни сразу с { и закончи }.`,
           },
         ],
       });
@@ -130,8 +130,27 @@ export async function registerRoutes(
       const content =
         response.content[0].type === "text" ? response.content[0].text : "";
 
-      const jsonMatch = content.match(/\{[\s\S]*\}/);
-      if (!jsonMatch) {
+      console.log(`[Scenario] Claude response length: ${content.length} chars, stop_reason: ${response.stop_reason}`);
+
+      if (response.stop_reason === "end_turn" && content.length === 0) {
+        await storage.updateProject(project.id, { status: "error" });
+        return res.status(500).json({ message: "AI returned empty response" });
+      }
+
+      let jsonString = content.trim();
+      const codeBlockMatch = jsonString.match(/```(?:json)?\s*([\s\S]*?)```/);
+      if (codeBlockMatch) {
+        jsonString = codeBlockMatch[1].trim();
+      } else {
+        const firstBrace = jsonString.indexOf("{");
+        const lastBrace = jsonString.lastIndexOf("}");
+        if (firstBrace !== -1 && lastBrace > firstBrace) {
+          jsonString = jsonString.substring(firstBrace, lastBrace + 1);
+        }
+      }
+
+      if (!jsonString || !jsonString.startsWith("{")) {
+        console.error("[Scenario] No JSON found in response. First 500 chars:", content.substring(0, 500));
         await storage.updateProject(project.id, { status: "error" });
         return res
           .status(500)
@@ -140,12 +159,18 @@ export async function registerRoutes(
 
       let scenarioData;
       try {
-        scenarioData = JSON.parse(jsonMatch[0]);
-      } catch {
+        scenarioData = JSON.parse(jsonString);
+      } catch (parseErr: any) {
+        console.error("[Scenario] JSON parse error:", parseErr.message);
+        console.error("[Scenario] Truncated response? stop_reason:", response.stop_reason);
+        if (response.stop_reason === "max_tokens") {
+          console.error("[Scenario] Response was truncated by max_tokens limit!");
+        }
+        console.error("[Scenario] Last 200 chars:", content.substring(content.length - 200));
         await storage.updateProject(project.id, { status: "error" });
         return res
           .status(500)
-          .json({ message: "Failed to parse AI response as JSON" });
+          .json({ message: "Failed to parse AI response as JSON. Response may have been truncated." });
       }
 
       const parsed = scenarioSchema.safeParse(scenarioData);
