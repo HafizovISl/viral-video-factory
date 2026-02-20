@@ -161,10 +161,10 @@ export async function generateVideo(
     input = {
       prompt,
       image_urls: imageUrls,
-      duration,
-      mode,
+      duration: String(duration),
+      sound: false,
     };
-    console.log(`[Kie.ai] Kling 2.6: ${imageUrls.length} image(s), ${duration}s, mode=${mode}`);
+    console.log(`[Kie.ai] Kling 2.6: ${imageUrls.length} image(s), ${duration}s`);
   } else {
     model = "bytedance/seedance-1.5-pro";
     input = {
