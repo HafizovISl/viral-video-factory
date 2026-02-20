@@ -12,10 +12,12 @@ interface ServiceStatus {
 }
 
 export default function Settings() {
-  const { data: services, isLoading } = useQuery<ServiceStatus[]>({
+  const { data, isLoading } = useQuery<{ services: ServiceStatus[]; credits: number | null }>({
     queryKey: ["/api/settings/status"],
   });
 
+  const services = data?.services;
+  const credits = data?.credits ?? null;
   const configuredCount = services?.filter((s) => s.configured).length ?? 0;
   const totalCount = services?.length ?? 0;
 

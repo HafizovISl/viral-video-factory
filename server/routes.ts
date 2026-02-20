@@ -11,6 +11,7 @@ import {
   generateVoiceover,
   checkCredits,
   runConcurrent,
+  type VideoModel,
 } from "./kieai";
 
 const projectIdSchema = z.object({
@@ -300,9 +301,16 @@ export async function registerRoutes(
           envKey: "KIEAI_API_KEY",
         },
         {
+          id: "kling",
+          name: "Kie.ai (Kling 3.0)",
+          description: "Анимация видео — высокое качество",
+          configured: hasKieKey,
+          envKey: "KIEAI_API_KEY",
+        },
+        {
           id: "seedance",
-          name: "Kie.ai (Seedance)",
-          description: "Анимация видео",
+          name: "Kie.ai (Seedance 1.5)",
+          description: "Анимация видео — плавная анимация",
           configured: hasKieKey,
           envKey: "KIEAI_API_KEY",
         },
@@ -379,6 +387,7 @@ export async function registerRoutes(
       }
 
       const id = parsed.data.projectId;
+      const videoModel: VideoModel = req.body.videoModel === "seedance" ? "seedance" : "kling";
       const project = await storage.getProject(id);
 
       if (!project) {
@@ -393,22 +402,23 @@ export async function registerRoutes(
         return res.status(400).json({ message: "KIEAI_API_KEY not configured" });
       }
 
+      const modelLabel = videoModel === "kling" ? "Kling 3.0" : "Seedance 1.5";
       await storage.updateProject(id, { status: "videos_generating" });
 
       await storage.updateProductionStatus(id, {
         status: "generating_videos",
         progress: 0,
-        currentStep: "Подготовка к анимации видео...",
+        currentStep: `Подготовка к анимации видео (${modelLabel})...`,
         videosGenerated: 0,
         videosDone: false,
         error: null,
       });
 
-      generateVideosProcess(id).catch((err) => {
+      generateVideosProcess(id, videoModel).catch((err) => {
         console.error("Video generation process error:", err);
       });
 
-      res.json({ success: true, message: "Video generation started" });
+      res.json({ success: true, message: "Video generation started", model: videoModel });
     } catch (error: any) {
       console.error("Error starting video generation:", error);
       res.status(500).json({ message: error.message });
@@ -530,7 +540,7 @@ async function generateImagesProcess(projectId: number) {
   }
 }
 
-async function generateVideosProcess(projectId: number) {
+async function generateVideosProcess(projectId: number, videoModel: VideoModel = "kling") {
   try {
     const project = await storage.getProject(projectId);
     if (!project || !project.images) return;
@@ -548,9 +558,11 @@ async function generateVideosProcess(projectId: number) {
     }
 
     const totalVideos = validPairs.length;
+    const modelLabel = videoModel === "kling" ? "Kling 3.0" : "Seedance 1.5";
+    const videoDuration = videoModel === "kling" ? 3 : 4;
 
     await storage.updateProductionStatus(projectId, {
-      currentStep: `Анимация видео (0/${totalVideos})...`,
+      currentStep: `Анимация видео — ${modelLabel} (0/${totalVideos})...`,
       progress: 5,
       estimatedTime: Math.ceil(totalVideos * 0.8),
     });
@@ -560,11 +572,11 @@ async function generateVideosProcess(projectId: number) {
 
     const tasks = validPairs.map(({ imageUrl, scene, index }) => async () => {
       try {
-        const url = await generateVideo(imageUrl, scene.animation_prompt, "9:16", "4");
+        const url = await generateVideo([imageUrl], scene.animation_prompt, videoModel, videoDuration);
         videos[index] = url;
-        console.log(`[Video ${index + 1}/${totalVideos}] Done: ${url.substring(0, 60)}...`);
+        console.log(`[Video ${index + 1}/${totalVideos}] Done (${modelLabel}): ${url.substring(0, 60)}...`);
       } catch (err: any) {
-        console.error(`[Video ${index + 1}/${totalVideos}] Failed:`, err.message);
+        console.error(`[Video ${index + 1}/${totalVideos}] Failed (${modelLabel}):`, err.message);
         videos[index] = `error:${err.message}`;
       }
 
@@ -573,7 +585,7 @@ async function generateVideosProcess(projectId: number) {
       await storage.updateProductionStatus(projectId, {
         videosGenerated: completedCount,
         progress: pct,
-        currentStep: `Анимация видео (${completedCount}/${totalVideos})...`,
+        currentStep: `Анимация видео — ${modelLabel} (${completedCount}/${totalVideos})...`,
       });
     });
 
@@ -593,7 +605,7 @@ async function generateVideosProcess(projectId: number) {
     await storage.updateProductionStatus(projectId, {
       videosDone: true,
       progress: 100,
-      currentStep: `Все ${successfulVideos.length} видео готовы!`,
+      currentStep: `Все ${successfulVideos.length} видео готовы! (${modelLabel})`,
       status: "videos_done",
     });
   } catch (error: any) {

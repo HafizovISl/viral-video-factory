@@ -1,7 +1,7 @@
 # Viral Video Factory
 
 ## Overview
-AI-powered pipeline for creating viral video scripts for Instagram Reels / YouTube Shorts / TikTok. Uses Claude AI to generate complete scenarios based on viral formulas (SHOCK FACTS or HERO STORY), breaking them into 22-25 scenes with detailed prompts for image generation (Kie.ai/Nano Banana), animation (Kie.ai/Seedance), and voiceover (Kie.ai/ElevenLabs). Target video duration: 70-85 seconds. Interface fully in Russian.
+AI-powered pipeline for creating viral video scripts for Instagram Reels / YouTube Shorts / TikTok. Uses Claude AI to generate complete scenarios based on viral formulas (SHOCK FACTS or HERO STORY), breaking them into 22-25 scenes with detailed prompts for image generation (Kie.ai/Nano Banana Pro), animation (Kie.ai/Kling 3.0 or Seedance 1.5 — user selectable), and voiceover (Kie.ai/ElevenLabs). Target video duration: 70-85 seconds. Interface fully in Russian.
 
 ## Tech Stack
 - **Frontend**: React + Vite + Tailwind CSS + shadcn/ui + wouter routing
@@ -14,7 +14,7 @@ AI-powered pipeline for creating viral video scripts for Instagram Reels / YouTu
 - `client/src/pages/` — Dashboard, NewProject (3-step flow), ProjectDetail (step-by-step production UI), Settings
 - `client/src/components/` — AppSidebar, ThemeToggle, TopicSelector, UI components
 - `server/routes.ts` — API endpoints (step-by-step generation routes)
-- `server/kieai.ts` — Kie.ai API service: unified createTask/pollTask for Nano Banana, Seedance, ElevenLabs
+- `server/kieai.ts` — Kie.ai API service: unified createTask/pollTask for Nano Banana, Kling 3.0, Seedance 1.5, ElevenLabs
 - `server/storage.ts` — Database CRUD operations (projects + production status)
 - `server/claude-prompt.ts` — Claude system prompt (megaprompt v2) for scenario generation
 - `server/seed.ts` — Seed data
@@ -39,9 +39,12 @@ All 3 services use the same unified Kie.ai Market API:
 - **Task states**: waiting → queuing → generating → success/fail
 - **Result format**: `resultJson: { resultUrls: ["url1", "url2"] }`
 - **Models used**:
-  - Images: `google/nano-banana` (text-to-image, 9:16 aspect ratio)
-  - Videos: `bytedance/seedance-1.5-pro` (image-to-video, 5s clips)
+  - Images: `nano-banana-pro` (text-to-image, 9:16 aspect ratio)
+  - Videos (user selectable):
+    - `kling-3.0/video` — Kling 3.0 (image_urls, duration number, mode std/pro, multi_shots, sound)
+    - `bytedance/seedance-1.5-pro` — Seedance 1.5 (input_urls, duration string, aspect_ratio, resolution)
   - Voice: `elevenlabs/text-to-speech-turbo-2-5`
+- **Video model selection**: User picks Kling 3.0 or Seedance 1.5 before generating videos (UI toggle on project detail page)
 - **Concurrency**: Images up to 3 parallel, Videos up to 2 parallel
 
 ## Database Schema

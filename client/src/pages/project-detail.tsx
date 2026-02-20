@@ -32,6 +32,7 @@ export default function ProjectDetail() {
   const [, setLocation] = useLocation();
   const { toast } = useToast();
   const projectId = params?.id ? parseInt(params.id) : null;
+  const [videoModel, setVideoModel] = useState<"kling" | "seedance">("kling");
 
   const { data: project, isLoading } = useQuery<Project>({
     queryKey: ["/api/projects", projectId],
@@ -99,6 +100,7 @@ export default function ProjectDetail() {
     mutationFn: async () => {
       const res = await apiRequest("POST", "/api/generate-videos", {
         projectId,
+        videoModel,
       });
       return res.json();
     },
@@ -216,6 +218,8 @@ export default function ProjectDetail() {
           scenesCount={scenes.length}
           onGenerateVideos={() => generateVideosMutation.mutate()}
           isPending={generateVideosMutation.isPending}
+          videoModel={videoModel}
+          onVideoModelChange={setVideoModel}
         />
       )}
 
@@ -419,11 +423,15 @@ function ImagesReadySection({
   scenesCount,
   onGenerateVideos,
   isPending,
+  videoModel,
+  onVideoModelChange,
 }: {
   images: string[];
   scenesCount: number;
   onGenerateVideos: () => void;
   isPending: boolean;
+  videoModel: "kling" | "seedance";
+  onVideoModelChange: (model: "kling" | "seedance") => void;
 }) {
   const validImages = images.filter((u) => u && !u.startsWith("error:"));
   const failedCount = images.length - validImages.length;
@@ -452,6 +460,40 @@ function ImagesReadySection({
 
       <ImagesGalleryCollapsible images={images} />
 
+      <Card>
+        <CardContent className="p-4 flex flex-col gap-3">
+          <p className="text-sm font-medium">Видео-модель</p>
+          <div className="grid grid-cols-2 gap-2" data-testid="video-model-selector">
+            <button
+              onClick={() => onVideoModelChange("kling")}
+              className={`flex flex-col items-center gap-1.5 rounded-lg border-2 p-3 transition-all ${
+                videoModel === "kling"
+                  ? "border-primary bg-primary/10"
+                  : "border-muted hover:border-muted-foreground/30"
+              }`}
+              data-testid="button-select-kling"
+            >
+              <Video className="h-5 w-5" />
+              <span className="text-sm font-semibold">Kling 3.0</span>
+              <span className="text-xs text-muted-foreground text-center">3с на кадр, высокое качество</span>
+            </button>
+            <button
+              onClick={() => onVideoModelChange("seedance")}
+              className={`flex flex-col items-center gap-1.5 rounded-lg border-2 p-3 transition-all ${
+                videoModel === "seedance"
+                  ? "border-primary bg-primary/10"
+                  : "border-muted hover:border-muted-foreground/30"
+              }`}
+              data-testid="button-select-seedance"
+            >
+              <Video className="h-5 w-5" />
+              <span className="text-sm font-semibold">Seedance 1.5</span>
+              <span className="text-xs text-muted-foreground text-center">4с на кадр, плавная анимация</span>
+            </button>
+          </div>
+        </CardContent>
+      </Card>
+
       <Button
         onClick={onGenerateVideos}
         disabled={isPending}
@@ -463,7 +505,7 @@ function ImagesReadySection({
         ) : (
           <PlayCircle className="h-4 w-4 mr-2" />
         )}
-        Сгенерировать видео
+        Сгенерировать видео ({videoModel === "kling" ? "Kling 3.0" : "Seedance 1.5"})
       </Button>
     </div>
   );
