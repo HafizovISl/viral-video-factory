@@ -30,14 +30,22 @@ export function TopicSelector({ onSelect }: TopicSelectorProps) {
   const [selectedMetadata, setSelectedMetadata] = useState<Partial<TopicItem> | null>(null);
   const [showManualInput, setShowManualInput] = useState(false);
   const [manualInput, setManualInput] = useState("");
+  const [rejectedTopics, setRejectedTopics] = useState<string[]>([]);
 
   const generateMutation = useMutation({
     mutationFn: async () => {
-      const res = await apiRequest("POST", "/api/topics/generate", { category: "mixed" });
+      const res = await apiRequest("POST", "/api/topics/generate", {
+        category: "mixed",
+        excludeTopics: rejectedTopics,
+      });
       return res.json();
     },
     onSuccess: (data: { success: boolean; topics: TopicItem[] }) => {
       if (data.topics && data.topics.length > 0) {
+        setRejectedTopics(prev => [
+          ...prev,
+          ...topics.map(t => t.title),
+        ]);
         setTopics(data.topics);
         setShowTopics(true);
         setSelectedTopic(null);
