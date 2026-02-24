@@ -617,7 +617,11 @@ ${usedTopicsBlock}
       }
 
       const ext = path.extname(req.file.originalname) || ".mp3";
-      const newPath = `/tmp/uploads/project_${projectId}_audio${ext}`;
+      const uploadsDir = path.join(process.cwd(), "uploads");
+      if (!fs.existsSync(uploadsDir)) {
+        fs.mkdirSync(uploadsDir, { recursive: true });
+      }
+      const newPath = path.join(uploadsDir, `project_${projectId}_audio${ext}`);
       fs.renameSync(req.file.path, newPath);
 
       await storage.updateProject(projectId, { audio: newPath });
@@ -742,7 +746,11 @@ ${usedTopicsBlock}
       let audioPath = project.audio;
       if (req.file) {
         const ext = path.extname(req.file.originalname) || ".mp3";
-        audioPath = `/tmp/uploads/project_${projectId}_final_audio${ext}`;
+        const uploadsDir = path.join(process.cwd(), "uploads");
+        if (!fs.existsSync(uploadsDir)) {
+          fs.mkdirSync(uploadsDir, { recursive: true });
+        }
+        audioPath = path.join(uploadsDir, `project_${projectId}_audio${ext}`);
         fs.renameSync(req.file.path, audioPath);
         await storage.updateProject(projectId, { audio: audioPath });
       }

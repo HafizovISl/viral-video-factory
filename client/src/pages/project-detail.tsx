@@ -895,35 +895,19 @@ function AssemblySection({
             data-testid="input-assembly-audio"
           />
 
-          {hasAudio ? (
-            <Button
-              onClick={() => handleAssemble()}
-              disabled={assembling}
-              className="w-full"
-              data-testid="button-assemble"
-            >
-              {assembling ? (
-                <Loader2 className="h-4 w-4 mr-2 animate-spin" />
-              ) : (
-                <Film className="h-4 w-4 mr-2" />
-              )}
-              Собрать финальный ролик
-            </Button>
-          ) : (
-            <Button
-              onClick={() => fileInputRef.current?.click()}
-              disabled={assembling}
-              className="w-full"
-              data-testid="button-upload-assembly-audio"
-            >
-              {assembling ? (
-                <Loader2 className="h-4 w-4 mr-2 animate-spin" />
-              ) : (
-                <Upload className="h-4 w-4 mr-2" />
-              )}
-              Загрузить MP3 и собрать ролик
-            </Button>
-          )}
+          <Button
+            onClick={() => fileInputRef.current?.click()}
+            disabled={assembling}
+            className="w-full"
+            data-testid="button-upload-assembly-audio"
+          >
+            {assembling ? (
+              <Loader2 className="h-4 w-4 mr-2 animate-spin" />
+            ) : (
+              <Upload className="h-4 w-4 mr-2" />
+            )}
+            Загрузить MP3 и собрать финальный ролик
+          </Button>
 
           <p className="text-xs text-muted-foreground text-center">
             Загрузите тот же MP3 из ElevenLabs. FFmpeg обрежет видео под тайминги и наложит аудио.
