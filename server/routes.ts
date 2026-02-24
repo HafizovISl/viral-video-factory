@@ -703,22 +703,50 @@ ${usedTopicsBlock}
         });
       }
 
+      for (let i = 1; i < frames.length; i++) {
+        if (frames[i].start < frames[i - 1].end) {
+          frames[i].start = frames[i - 1].end;
+          frames[i].duration = parseFloat((frames[i].end - frames[i].start).toFixed(2));
+        }
+      }
+
+      const validFrames = frames.filter((f: any) => f.duration > 0.3);
+      if (validFrames.length < frames.length) {
+        console.warn(`[Whisper] Removed ${frames.length - validFrames.length} frames with duration < 0.3s`);
+        for (let i = 0; i < validFrames.length; i++) {
+          validFrames[i].frameNumber = i + 1;
+        }
+      }
+
+      if (validFrames.length < 5) {
+        return res.status(400).json({
+          message: `Слишком мало кадров после обработки (${validFrames.length}). Попробуйте другой аудиофайл.`,
+        });
+      }
+
+      let totalFramesDuration = 0;
+      for (const f of validFrames) {
+        totalFramesDuration += f.duration;
+      }
+      const coverage = totalFramesDuration / totalDuration;
+      console.log(`[Whisper] Validation: ${validFrames.length} frames, total frames duration: ${totalFramesDuration.toFixed(1)}s, audio: ${totalDuration.toFixed(1)}s, coverage: ${(coverage * 100).toFixed(0)}%`);
+
       const timingsData = {
         totalDuration: parseFloat(totalDuration.toFixed(2)),
         sentenceCount,
-        frameCount: frames.length,
-        avgFrameDuration: parseFloat((totalDuration / frames.length).toFixed(2)),
-        frames,
+        frameCount: validFrames.length,
+        avgFrameDuration: parseFloat((totalDuration / validFrames.length).toFixed(2)),
+        frames: validFrames,
       };
 
       await storage.updateProject(id, {
         timings: timingsData,
-        totalScenes: frames.length,
+        totalScenes: validFrames.length,
         totalDuration: Math.round(totalDuration),
         status: "timings_ready",
       });
 
-      console.log(`[Whisper] Timings processed: ${frames.length} frames, avg ${timingsData.avgFrameDuration}s`);
+      console.log(`[Whisper] Timings processed: ${validFrames.length} frames, avg ${timingsData.avgFrameDuration}s`);
 
       res.json({ success: true, timings: timingsData });
     } catch (error: any) {
@@ -849,8 +877,13 @@ async function generateImagesProcess(projectId: number) {
     if (!project || !project.scenario) return;
 
     const scenario = project.scenario as any;
-    const scenes = scenario.scenes || [];
+    const allScenes = scenario.scenes || [];
+    const timings = project.timings as any;
+    const frameCount = timings?.frameCount || allScenes.length;
+    const scenes = allScenes.slice(0, frameCount);
     const totalScenes = scenes.length;
+
+    console.log(`[Images] Generating ${totalScenes} images (${allScenes.length} scenes in scenario, ${frameCount} timing frames)`);
 
     await storage.updateProductionStatus(projectId, {
       currentStep: `Генерация изображений (0/${totalScenes})...`,
@@ -863,16 +896,30 @@ async function generateImagesProcess(projectId: number) {
 
     const isCancelled = () => cancelledProjects.has(projectId);
 
-    const tasks = scenes.map((scene: any, i: number) => async () => {
-      if (isCancelled()) return;
-      try {
-        const url = await generateImage(scene.image_prompt, "9:16");
-        images[i] = url;
-        console.log(`[Image ${i + 1}/${totalScenes}] Done: ${url.substring(0, 60)}...`);
-      } catch (err: any) {
-        console.error(`[Image ${i + 1}/${totalScenes}] Failed:`, err.message);
-        images[i] = `error:${err.message}`;
+    const MAX_RETRIES = 2;
+
+    const generateWithRetry = async (scene: any, i: number) => {
+      for (let attempt = 0; attempt <= MAX_RETRIES; attempt++) {
+        if (isCancelled()) return;
+        try {
+          const url = await generateImage(scene.image_prompt, "9:16");
+          images[i] = url;
+          console.log(`[Image ${i + 1}/${totalScenes}] Done${attempt > 0 ? ` (retry ${attempt})` : ""}: ${url.substring(0, 60)}...`);
+          return;
+        } catch (err: any) {
+          if (attempt < MAX_RETRIES) {
+            console.warn(`[Image ${i + 1}/${totalScenes}] Attempt ${attempt + 1} failed, retrying: ${err.message}`);
+            await new Promise(r => setTimeout(r, 5000));
+          } else {
+            console.error(`[Image ${i + 1}/${totalScenes}] Failed after ${MAX_RETRIES + 1} attempts:`, err.message);
+            images[i] = `error:${err.message}`;
+          }
+        }
       }
+    };
+
+    const tasks = scenes.map((scene: any, i: number) => async () => {
+      await generateWithRetry(scene, i);
 
       completedCount++;
       if (!isCancelled()) {
@@ -936,8 +983,12 @@ async function generateVideosProcess(projectId: number) {
     if (!project || !project.images) return;
 
     const scenario = project.scenario as any;
-    const scenes = scenario.scenes || [];
+    const allScenes = scenario.scenes || [];
     const imageUrls = project.images || [];
+    const timings = project.timings as any;
+    const frameCount = timings?.frameCount || allScenes.length;
+    const scenes = allScenes.slice(0, frameCount);
+
     const validPairs: { imageUrl: string; scene: any; index: number }[] = [];
 
     for (let i = 0; i < scenes.length; i++) {
@@ -950,27 +1001,43 @@ async function generateVideosProcess(projectId: number) {
     const totalVideos = validPairs.length;
     const videoDuration = 4;
 
+    console.log(`[Videos] Generating ${totalVideos} videos (${frameCount} timing frames, ${allScenes.length} total scenes)`);
+
     await storage.updateProductionStatus(projectId, {
       currentStep: `Анимация видео — Seedance 1.5 (0/${totalVideos})...`,
       progress: 5,
       estimatedTime: Math.ceil(totalVideos * 0.8),
     });
 
-    const videos: string[] = new Array(scenes.length).fill("");
+    const videos: string[] = new Array(frameCount).fill("");
     let completedCount = 0;
 
     const isCancelled = () => cancelledProjects.has(projectId);
 
-    const tasks = validPairs.map(({ imageUrl, scene, index }) => async () => {
-      if (isCancelled()) return;
-      try {
-        const url = await generateVideo([imageUrl], scene.animation_prompt, videoDuration);
-        videos[index] = url;
-        console.log(`[Video ${index + 1}/${totalVideos}] Done (Seedance 1.5): ${url.substring(0, 60)}...`);
-      } catch (err: any) {
-        console.error(`[Video ${index + 1}/${totalVideos}] Failed (Seedance 1.5):`, err.message);
-        videos[index] = `error:${err.message}`;
+    const MAX_RETRIES = 2;
+
+    const generateVideoWithRetry = async (imageUrl: string, scene: any, index: number) => {
+      for (let attempt = 0; attempt <= MAX_RETRIES; attempt++) {
+        if (isCancelled()) return;
+        try {
+          const url = await generateVideo([imageUrl], scene.animation_prompt, videoDuration);
+          videos[index] = url;
+          console.log(`[Video ${index + 1}/${totalVideos}] Done${attempt > 0 ? ` (retry ${attempt})` : ""} (Seedance 1.5): ${url.substring(0, 60)}...`);
+          return;
+        } catch (err: any) {
+          if (attempt < MAX_RETRIES) {
+            console.warn(`[Video ${index + 1}/${totalVideos}] Attempt ${attempt + 1} failed, retrying in 10s: ${err.message}`);
+            await new Promise(r => setTimeout(r, 10000));
+          } else {
+            console.error(`[Video ${index + 1}/${totalVideos}] Failed after ${MAX_RETRIES + 1} attempts (Seedance 1.5):`, err.message);
+            videos[index] = `error:${err.message}`;
+          }
+        }
       }
+    };
+
+    const tasks = validPairs.map(({ imageUrl, scene, index }) => async () => {
+      await generateVideoWithRetry(imageUrl, scene, index);
 
       completedCount++;
       if (!isCancelled()) {
@@ -996,6 +1063,7 @@ async function generateVideosProcess(projectId: number) {
     }
 
     const successfulVideos = videos.filter((url) => !url.startsWith("error:") && url !== "");
+    const failedCount = totalVideos - successfulVideos.length;
 
     if (successfulVideos.length === 0) {
       throw new Error("All video generation tasks failed");
@@ -1009,7 +1077,9 @@ async function generateVideosProcess(projectId: number) {
     await storage.updateProductionStatus(projectId, {
       videosDone: true,
       progress: 100,
-      currentStep: `Все ${successfulVideos.length} видео готовы! (Seedance 1.5)`,
+      currentStep: failedCount > 0
+        ? `Готово! ${successfulVideos.length} из ${totalVideos} видео (${failedCount} не удалось)`
+        : `Все ${successfulVideos.length} видео готовы! (Seedance 1.5)`,
       status: "videos_done",
     });
   } catch (error: any) {
@@ -1037,7 +1107,11 @@ async function assembleVideoProcess(projectId: number, audioPath: string) {
     const videoUrls = project.videos || [];
     const frames = timings.frames || [];
 
-    const validPairs: { videoUrl: string; duration: number; index: number }[] = [];
+    console.log(`[Assembly] Project ${projectId}: ${frames.length} timing frames, ${videoUrls.length} videos`);
+
+    const validPairs: { videoUrl: string; duration: number; index: number; frameNumber: number }[] = [];
+    const skippedFrames: number[] = [];
+
     for (let i = 0; i < frames.length; i++) {
       const videoUrl = videoUrls[i];
       if (videoUrl && !videoUrl.startsWith("error:") && videoUrl !== "") {
@@ -1045,13 +1119,23 @@ async function assembleVideoProcess(projectId: number, audioPath: string) {
           videoUrl,
           duration: frames[i].duration,
           index: i,
+          frameNumber: frames[i].frameNumber,
         });
+      } else {
+        skippedFrames.push(frames[i].frameNumber);
+        console.warn(`[Assembly] Skipping frame ${frames[i].frameNumber} — no valid video at index ${i}`);
       }
+    }
+
+    if (skippedFrames.length > 0) {
+      console.warn(`[Assembly] ${skippedFrames.length} frames skipped: [${skippedFrames.join(", ")}]`);
     }
 
     if (validPairs.length === 0) {
       throw new Error("No valid video files to assemble");
     }
+
+    console.log(`[Assembly] Assembling ${validPairs.length} out of ${frames.length} frames`);
 
     const totalSteps = validPairs.length + 3;
     let currentStepNum = 0;
