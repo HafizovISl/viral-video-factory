@@ -1,0 +1,380 @@
+ФИНАЛЬНАЯ ДОРАБОТКА "VIRAL VIDEO FACTORY"
+
+═══════════════════════════════════════════════════════════════
+
+ТЕКУЩИЙ WORKFLOW (УЖЕ РАБОТАЕТ):
+✅ Генерация тем
+✅ Генерация сценария
+✅ API: Claude, Nano Banana, Seedance, (Kling), ElevenLabs
+✅ Генерация изображений
+✅ Генерация видео
+
+ЧТО НУЖНО ДОРАБОТАТЬ:
+1. Интегрировать Whisper API для автоматических таймингов
+2. Убрать Kling (оставить только Seedance)
+3. Добавить финальную склейку через FFmpeg
+4. Интегрировать паттерны 5 успешных видео
+
+═══════════════════════════════════════════════════════════════
+
+ДОРАБОТКА 1: WHISPER API (АВТОМАТИЧЕСКИЕ ТАЙМИНГИ)
+
+ДОБАВИТЬ ЭТАП ПОСЛЕ ГЕНЕРАЦИИ СЦЕНАРИЯ:
+
+┌─────────────────────────────────────────┐
+│  ЭТАП: ОБРАБОТКА ТАЙМИНГОВ              │
+│                                         │
+│  Инструкция:                            │
+│  1. Скопируй сценарий выше              │
+│  2. Озвучь в 11Labs своим голосом       │
+│  3. Скачай MP3                          │
+│  4. Загрузи сюда для анализа            │
+│                                         │
+│  [Upload: Загрузить MP3 из 11Labs]      │
+│                                         │
+│  [Кнопка: Обработать через Whisper]     │
+│                                         │
+│  → Процесс (автоматический):            │
+│    ⏳ Отправка в Whisper API...         │
+│    ⏳ Получение таймингов...            │
+│    ⏳ Группировка в кадры...            │
+│                                         │
+│  ✅ Готово!                             │
+│                                         │
+│  Результат:                             │
+│  • Общая длина: 73 секунды              │
+│  • Количество предложений: 28           │
+│  • Оптимальное кол-во кадров: 24        │
+│  • Средняя длина кадра: 3.0 сек         │
+│                                         │
+│  [Показать таблицу таймингов]           │
+│  [Скачать timing_table.csv]             │
+│                                         │
+│  [Кнопка: Продолжить к промптам →]      │
+└─────────────────────────────────────────┘
+
+BACKEND ЛОГИКА:
+
+async function processTimingsWithWhisper(audioFile) {
+  
+  // ШАГ 1: Отправить MP3 в Whisper API
+  const whisperResponse = await fetch('https://api.openai.com/v1/audio/transcriptions', {
+    method: 'POST',
+    headers: {
+      'Authorization': `Bearer ${OPENAI_API_KEY}`,
+      'Content-Type': 'multipart/form-data'
+    },
+    body: {
+      file: audioFile,
+      model: 'whisper-1',
+      response_format: 'verbose_json', // ВАЖНО! Нужны тайминги
+      timestamp_granularities: ['segment'] // Тайминги по предложениям
+    }
+  });
+  
+  const whisperData = await whisperResponse.json();
+  
+  // Пример ответа Whisper:
+  // {
+  //   "segments": [
+  //     {"text": "Они светились в темноте.", "start": 0.0, "end": 1.8},
+  //     {"text": "Буквально.", "start": 1.8, "end": 2.4},
+  //     {"text": "Их волосы. Их одежда.", "start": 2.4, "end": 4.2},
+  //     ...
+  //   ],
+  //   "duration": 73.5
+  // }
+  
+  // ШАГ 2: Рассчитать оптимальное количество кадров
+  const totalDuration = whisperData.duration; // 73.5 сек
+  const sentenceCount = whisperData.segments.length; // 28 предложений
+  
+  // Логика: 
+  // - Если 60-75 сек → 20-25 кадров
+  // - Если 75-90 сек → 25-30 кадров
+  let optimalFrames;
+  if (totalDuration < 75) {
+    optimalFrames = Math.round(totalDuration / 3); // ~3 сек/кадр
+  } else {
+    optimalFrames = Math.round(totalDuration / 3); // ~3 сек/кадр
+  }
+  
+  // Минимум 20, максимум 30
+  optimalFrames = Math.max(20, Math.min(30, optimalFrames));
+  
+  // ШАГ 3: Группировка предложений в кадры
+  const frames = [];
+  const segmentsPerFrame = Math.ceil(sentenceCount / optimalFrames);
+  
+  for (let i = 0; i < optimalFrames; i++) {
+    const startIdx = i * segmentsPerFrame;
+    const endIdx = Math.min(startIdx + segmentsPerFrame, sentenceCount);
+    
+    const frameSegments = whisperData.segments.slice(startIdx, endIdx);
+    
+    const frame = {
+      frameNumber: i + 1,
+      start: frameSegments[0].start,
+      end: frameSegments[frameSegments.length - 1].end,
+      duration: frameSegments[frameSegments.length - 1].end - frameSegments[0].start,
+      text: frameSegments.map(s => s.text).join(' '),
+      segments: frameSegments
+    };
+    
+    frames.push(frame);
+  }
+  
+  // ШАГ 4: Сохранить результат
+  return {
+    totalDuration: totalDuration,
+    sentenceCount: sentenceCount,
+    frameCount: optimalFrames,
+    avgFrameDuration: totalDuration / optimalFrames,
+    frames: frames
+  };
+}
+
+ВЫВОД В CSV (timing_table.csv):
+
+Frame,Start,End,Duration,Text,Visual_Focus
+1,0.0,3.0,3.0,"Они светились в темноте. Буквально.","Glowing face close-up"
+2,3.0,6.2,3.2,"Их волосы. Их одежда. Их дыхание.","Radium glow details"
+3,6.2,9.5,3.3,"1917 год. Нью-Джерси.","Factory exterior establishing"
+...
+
+═══════════════════════════════════════════════════════════════
+
+ДОРАБОТКА 2: УБРАТЬ KLING (ОСТАВИТЬ SEEDANCE)
+
+В UI где сейчас выбор между Kling 2.6 и Seedance 1.5:
+
+УБРАТЬ БЛОК ВЫБОРА, ОСТАВИТЬ ТОЛЬКО:
+
+┌─────────────────────────────────────────┐
+│  ГЕНЕРАЦИЯ ВИДЕО                        │
+│                                         │
+│  Модель: Seedance 1.5 (720p)            │
+│  Длительность: 4 сек на кадр            │
+│  Аудио: Нет (добавится при склейке)     │
+│                                         │
+│  Количество кадров: 24                  │
+│  Стоимость: $0.07 × 24 = $1.68          │
+│                                         │
+│  [Кнопка: Сгенерировать видео]          │
+│                                         │
+│  → Прогресс: 0/24 видео                 │
+└─────────────────────────────────────────┘
+
+В настройках API убрать Kling 2.6 полностью.
+
+═══════════════════════════════════════════════════════════════
+
+ДОРАБОТКА 3: ФИНАЛЬНАЯ СКЛЕЙКА (FFmpeg)
+
+ДОБАВИТЬ ФИНАЛЬНЫЙ ЭТАП:
+
+┌─────────────────────────────────────────┐
+│  ФИНАЛЬНАЯ СКЛЕЙКА                      │
+│                                         │
+│  Статус компонентов:                    │
+│  ✅ Сценарий: 28 строк                  │
+│  ✅ Тайминги: 24 кадра по ~3 сек        │
+│  ✅ Изображения: 24/24 готовы           │
+│  ✅ Видео: 24/24 готовы (по 4 сек)      │
+│  ⏳ Аудио: не загружено                 │
+│                                         │
+│  [Upload: Загрузи тот же MP3 из 11Labs] │
+│                                         │
+│  Файл: radium_girls_voice.mp3 (73 сек)  │
+│                                         │
+│  [Кнопка: Собрать финальный ролик]      │
+│                                         │
+│  → Процесс (автоматический):            │
+│    ⏳ Обрезка 24 видео под тайминги...  │
+│       video_1: 4.0 сек → 3.0 сек ✅     │
+│       video_2: 4.0 сек → 3.2 сек ✅     │
+│       ... 22/24                         │
+│                                         │
+│    ⏳ Склейка всех частей...            │
+│    ⏳ Наложение аудио...                │
+│    ⏳ Экспорт финального MP4...         │
+│                                         │
+│  ✅ Готово за 23 секунды!               │
+│                                         │
+│  [Скачать final_video.mp4]              │
+│  [Просмотр в плеере]                    │
+│                                         │
+│  Параметры:                             │
+│  • Разрешение: 1080×1920 (9:16)         │
+│  • Длительность: 73 сек                 │
+│  • Размер: ~42 MB                       │
+│  • Кодек: H.264 + AAC                   │
+└─────────────────────────────────────────┘
+
+BACKEND ЛОГИКА СКЛЕЙКИ:
+
+async function assembleVideo(projectId, audioFile) {
+  
+  const project = getProject(projectId);
+  const videos = project.videos; // 24 видео по 4 сек
+  const timings = project.timings; // CSV с таймингами
+  const tempDir = `/tmp/assembly_${projectId}`;
+  
+  // ШАГ 1: Обрезка каждого видео под тайминг
+  for (let i = 0; i < videos.length; i++) {
+    const targetDuration = timings[i].duration; // например 3.0 сек
+    
+    await new Promise((resolve, reject) => {
+      ffmpeg(videos[i].path)
+        .setStartTime(0)
+        .setDuration(targetDuration)
+        .videoCodec('copy') // Быстрая обрезка без re-encode
+        .output(`${tempDir}/trimmed_${i}.mp4`)
+        .on('end', resolve)
+        .on('error', reject)
+        .run();
+    });
+    
+    // Обновить UI: "Обрезка... i/24"
+  }
+  
+  // ШАГ 2: Создать список для concat
+  const fileList = videos.map((v, i) => `file '${tempDir}/trimmed_${i}.mp4'`).join('\n');
+  fs.writeFileSync(`${tempDir}/filelist.txt`, fileList);
+  
+  // ШАГ 3: Склейка всех видео
+  await new Promise((resolve, reject) => {
+    ffmpeg()
+      .input(`${tempDir}/filelist.txt`)
+      .inputOptions(['-f concat', '-safe 0'])
+      .videoCodec('copy')
+      .output(`${tempDir}/combined.mp4`)
+      .on('end', resolve)
+      .on('error', reject)
+      .run();
+  });
+  
+  // ШАГ 4: Наложение аудио
+  await new Promise((resolve, reject) => {
+    ffmpeg()
+      .input(`${tempDir}/combined.mp4`)
+      .input(audioFile)
+      .outputOptions([
+        '-c:v copy',           // Видео не перекодируем
+        '-c:a aac',            // Аудио в AAC
+        '-b:a 192k',           // Битрейт аудио
+        '-shortest',           // Обрезать под аудио
+        '-movflags +faststart' // Для быстрого старта в браузере
+      ])
+      .output(`/outputs/project_${projectId}/final_video.mp4`)
+      .on('progress', (progress) => {
+        // Обновить UI прогресс
+      })
+      .on('end', resolve)
+      .on('error', reject)
+      .run();
+  });
+  
+  // ШАГ 5: Очистка временных файлов
+  fs.rmSync(tempDir, { recursive: true });
+  
+  // ШАГ 6: Обновить статус проекта
+  updateProjectStatus(projectId, 'completed');
+  
+  return {
+    success: true,
+    videoPath: `/outputs/project_${projectId}/final_video.mp4`,
+    duration: project.timings.totalDuration,
+    fileSize: getFileSize(`/outputs/project_${projectId}/final_video.mp4`)
+  };
+}
+
+ТЕХНИЧЕСКИЕ ТРЕБОВАНИЯ:
+- npm install fluent-ffmpeg
+- Установить FFmpeg в Replit: apt-get install ffmpeg
+- Обработка ошибок (недостаточно памяти, файл не найден)
+- Прогресс-бары в реальном времени
+
+═══════════════════════════════════════════════════════════════
+
+ДОРАБОТКА 4: ИНТЕГРАЦИЯ ПАТТЕРНОВ 5 ВИДЕО
+
+В генераторе сценариев добавить анализ успешных примеров.
+
+При генерации нового сценария Claude должен:
+
+1. Проанализировать 5 успешных видео (база знаний)
+2. Извлечь паттерны:
+   - Хук-вопрос или поэтичное утверждение
+   - Короткие предложения (2-7 слов)
+   - Конкретные цифры и имена
+   - Эмоциональные образы
+   - Финал с моралью/вопросом
+3. Применить эти паттерны к новой теме
+
+Промпт для Claude при генерации сценария:
+
+"Создай сценарий для Instagram Reels на тему: {тема}
+
+Следуй паттернам этих успешных видео:
+- 792k просмотров: Хук-вопрос "Зачем СССР хранил паровозы?"
+- 540k просмотров: Поэтичный хук "День когда горы потеряли голос"
+- 410k просмотров: Драма "Ждали годы чтобы убить одного"
+
+Структура:
+1. Хук (5 сек): вопрос-провокация или поэтичное утверждение
+2. Контекст (10-15 сек): время, место, персонажи
+3. Развитие (40-50 сек): история с деталями
+4. Кульминация (10 сек): пик драмы
+5. Финал (5-10 сек): мораль/вопрос/символ
+
+Язык:
+- Короткие предложения (2-7 слов)
+- Конкретные числа (не "много", а "10,000")
+- Эмоциональные образы
+- Поэтичные метафоры
+
+Длина: 20-30 строк (60-90 сек при озвучке)"
+
+═══════════════════════════════════════════════════════════════
+
+ИТОГОВЫЙ WORKFLOW (АВТОМАТИЗИРОВАННЫЙ):
+
+1. ГЕНЕРАЦИЯ ТЕМ (10 сек)
+   Пользователь жмёт кнопку → Claude генерирует 10 тем
+   
+2. СОЗДАНИЕ СЦЕНАРИЯ (15 сек)
+   Выбирает тему → Claude создаёт сценарий по паттернам
+   
+3. ОЗВУЧКА ВРУЧНУЮ (2 мин)
+   Копирует → 11Labs → озвучивает → скачивает MP3
+   
+4. ОБРАБОТКА ТАЙМИНГОВ (20 сек АВТОМАТОМ)
+   Загружает MP3 → Whisper API → JSON таймингов → группировка в кадры
+   
+5. ГЕНЕРАЦИЯ ПРОМПТОВ (10 сек)
+   Система создаёт промпты для Nano Banana + Seedance
+   
+6. ГЕНЕРАЦИЯ ИЗОБРАЖЕНИЙ (3-5 мин АВТОМАТОМ)
+   API Kie.ai → 24 изображения
+   
+7. ГЕНЕРАЦИЯ ВИДЕО (15-20 мин АВТОМАТОМ)
+   API Kie.ai → 24 видео по 4 сек (Seedance 720p)
+   
+8. ФИНАЛЬНАЯ СКЛЕЙКА (20-30 сек АВТОМАТОМ)
+   Загружает MP3 → FFmpeg обрезает/склеивает → готовый MP4
+   
+9. СКАЧИВАНИЕ
+   final_video.mp4 готов для публикации
+
+ОБЩЕЕ ВРЕМЯ: ~25 минут
+РУЧНАЯ РАБОТА: ~3 минуты (озвучка + загрузка файлов)
+АВТОМАТИКА: ~22 минуты
+
+═══════════════════════════════════════════════════════════════
+
+НАЧНИ С ДОБАВЛЕНИЯ:
+1. Whisper API интеграции (Доработка 1)
+2. Финальной склейки FFmpeg (Доработка 3)
+3. Убрать Kling (Доработка 2)
+4. Интегрировать паттерны 5 видео (Доработка 4)
