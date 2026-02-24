@@ -112,7 +112,7 @@ export async function registerRoutes(
 
   app.post("/api/projects/generate", async (req, res) => {
     try {
-      const { topic, duration = 75, atmosphere = "dramatic" } = req.body;
+      const { topic, atmosphere = "dramatic" } = req.body;
 
       if (!topic || typeof topic !== "string" || !topic.trim()) {
         return res.status(400).json({ message: "Topic is required" });
@@ -140,10 +140,13 @@ export async function registerRoutes(
             role: "user",
             content: `Создай вирусный ролик на тему: "${topic}".
 
-Длина: ${duration} секунд
+Длина: 70-90 секунд (точная длительность будет определена по аудио)
 Атмосфера: ${atmosphereMap[atmosphere] || atmosphere}
 
-ВАЖНО: Верни ТОЛЬКО чистый JSON без markdown, без \`\`\`json, без комментариев. Начни сразу с { и закончи }.`,
+ВАЖНО:
+1. Верни ТОЛЬКО чистый JSON без markdown, без \`\`\`json, без комментариев. Начни сразу с { и закончи }.
+2. Каждый кадр МИНИМУМ 5 слов в voiceover_text! Не делай кадры из 1-2 слов типа "1839 год." — это плохо!
+3. Текст должен РАССКАЗЫВАТЬ историю, а не перечислять факты телеграфным стилем.`,
           },
         ],
       });

@@ -3,22 +3,16 @@ import { useMutation } from "@tanstack/react-query";
 import { useLocation } from "wouter";
 import {
   Sparkles,
-  ArrowLeft,
-  Settings2,
-  Zap,
   Check,
   Loader2,
 } from "lucide-react";
-import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
-import { Label } from "@/components/ui/label";
-import { Slider } from "@/components/ui/slider";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
 import { TopicSelector, type TopicItem } from "@/components/topic-selector";
 
-type Step = "topic" | "settings" | "generating";
+type Step = "topic" | "generating";
 
 interface TopicMetadata {
   structure_type?: "shock" | "hero";
@@ -41,7 +35,6 @@ export default function NewProject() {
   const [step, setStep] = useState<Step>("topic");
   const [selectedTopic, setSelectedTopic] = useState("");
   const [topicMetadata, setTopicMetadata] = useState<TopicMetadata>({});
-  const [duration, setDuration] = useState([75]);
   const [progress, setProgress] = useState(0);
   const [currentStatus, setCurrentStatus] = useState("");
   const progressInterval = useRef<ReturnType<typeof setInterval> | null>(null);
@@ -52,20 +45,11 @@ export default function NewProject() {
     };
   }, []);
 
-  const handleTopicSelect = (topic: string, metadata?: Partial<TopicItem>) => {
-    setSelectedTopic(topic);
-    if (metadata) {
-      setTopicMetadata(metadata as TopicMetadata);
-    }
-    setStep("settings");
-  };
-
   const generateMutation = useMutation({
-    mutationFn: async () => {
+    mutationFn: async (params: { topic: string; atmosphere: string }) => {
       const res = await apiRequest("POST", "/api/projects/generate", {
-        topic: selectedTopic,
-        duration: duration[0],
-        atmosphere: topicMetadata.atmosphere || "dramatic",
+        topic: params.topic,
+        atmosphere: params.atmosphere,
       });
       return res.json();
     },
@@ -85,11 +69,15 @@ export default function NewProject() {
         description: error.message,
         variant: "destructive",
       });
-      setStep("settings");
+      setStep("topic");
     },
   });
 
-  const handleGenerate = () => {
+  const handleTopicSelect = (topic: string, metadata?: Partial<TopicItem>) => {
+    setSelectedTopic(topic);
+    const meta = metadata as TopicMetadata || {};
+    setTopicMetadata(meta);
+
     setStep("generating");
     setProgress(0);
     setCurrentStatus("Анализирую тему...");
@@ -103,119 +91,14 @@ export default function NewProject() {
       }
     }, 800);
 
-    generateMutation.mutate();
+    generateMutation.mutate({
+      topic,
+      atmosphere: meta.atmosphere || "dramatic",
+    });
   };
 
   if (step === "topic") {
     return <TopicSelector onSelect={handleTopicSelect} />;
-  }
-
-  if (step === "settings") {
-    return (
-      <div className="h-full overflow-y-auto p-6">
-        <div className="max-w-3xl mx-auto space-y-6">
-          <button
-            onClick={() => setStep("topic")}
-            className="text-muted-foreground hover:text-foreground transition text-sm flex items-center gap-1"
-            data-testid="button-back-to-topics"
-          >
-            <ArrowLeft className="w-3.5 h-3.5" />
-            Изменить тему
-          </button>
-
-          <div>
-            <Badge variant="default" className="mb-3" data-testid="badge-topic-selected">
-              Тема выбрана
-            </Badge>
-            <h1 className="text-2xl font-bold mb-1" data-testid="text-selected-topic">
-              {selectedTopic}
-            </h1>
-            {topicMetadata.structure_type && (
-              <div className="flex items-center gap-2 mt-2 flex-wrap">
-                <Badge variant="secondary" data-testid="badge-structure-type">
-                  {topicMetadata.structure_type === "shock"
-                    ? "ШОКОВЫЙ ФАКТ"
-                    : "ИСТОРИЯ ГЕРОЯ"}
-                </Badge>
-              </div>
-            )}
-          </div>
-
-          <div className="grid md:grid-cols-2 gap-6">
-            <Card>
-              <CardHeader>
-                <CardTitle className="flex items-center gap-2 text-base">
-                  <Settings2 className="w-4 h-4" />
-                  Настройки
-                </CardTitle>
-              </CardHeader>
-              <CardContent>
-                <div className="flex flex-col gap-2">
-                  <Label className="text-sm" data-testid="text-duration-label">
-                    Длительность: <span className="text-primary">{duration[0]}с</span>
-                  </Label>
-                  <Slider
-                    value={duration}
-                    onValueChange={setDuration}
-                    min={60}
-                    max={90}
-                    step={5}
-                    data-testid="slider-duration"
-                  />
-                  <div className="flex justify-between gap-2 text-xs text-muted-foreground">
-                    <span>Быстро (60с)</span>
-                    <span className="text-primary">Оптимально (75с)</span>
-                    <span>Детально (90с)</span>
-                  </div>
-                </div>
-              </CardContent>
-            </Card>
-
-            <Card className="border-primary/20 bg-gradient-to-br from-primary/5 to-primary/10">
-              <CardHeader>
-                <CardTitle className="flex items-center gap-2 text-base">
-                  <Zap className="w-4 h-4" />
-                  Что получите
-                </CardTitle>
-              </CardHeader>
-              <CardContent>
-                <div className="flex flex-col gap-3">
-                  <ResultItem
-                    label="Готовый сценарий"
-                    desc="С полным текстом озвучки"
-                  />
-                  <ResultItem
-                    label="Промпты для изображений"
-                    desc="Готовые для Kie.ai"
-                  />
-                  <ResultItem
-                    label="Промпты для анимации"
-                    desc="С движением камеры"
-                  />
-                  <ResultItem
-                    label="SSML для озвучки"
-                    desc="С эмоциональными тегами"
-                  />
-                </div>
-                <div className="mt-4 pt-4 border-t text-xs text-muted-foreground" data-testid="text-generation-time">
-                  Генерация: ~30 секунд
-                </div>
-              </CardContent>
-            </Card>
-          </div>
-
-          <Button
-            size="lg"
-            className="w-full"
-            onClick={handleGenerate}
-            data-testid="button-create-video"
-          >
-            <Sparkles className="w-5 h-5 mr-2" />
-            Создать вирусный ролик
-          </Button>
-        </div>
-      </div>
-    );
   }
 
   if (step === "generating") {
@@ -277,20 +160,6 @@ export default function NewProject() {
   }
 
   return null;
-}
-
-function ResultItem({ label, desc }: { label: string; desc: string }) {
-  return (
-    <div className="flex items-start gap-2.5">
-      <div className="flex-shrink-0 w-5 h-5 rounded-full bg-primary/20 flex items-center justify-center mt-0.5">
-        <Check className="w-3 h-3 text-primary" />
-      </div>
-      <div>
-        <p className="text-sm font-medium">{label}</p>
-        <p className="text-xs text-muted-foreground">{desc}</p>
-      </div>
-    </div>
-  );
 }
 
 function ProgressStep({ done, label }: { done: boolean; label: string }) {
