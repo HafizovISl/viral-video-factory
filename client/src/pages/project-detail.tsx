@@ -22,6 +22,8 @@ import {
   Clock,
   Film,
   Table,
+  Type,
+  Wand2,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -51,7 +53,8 @@ export default function ProjectDetail() {
       if (
         p?.status === "images_generating" ||
         p?.status === "videos_generating" ||
-        p?.status === "assembling"
+        p?.status === "assembling" ||
+        p?.status === "subtitles_adding"
       ) {
         return 3000;
       }
@@ -72,7 +75,8 @@ export default function ProjectDetail() {
       if (
         s?.status === "generating_images" ||
         s?.status === "generating_videos" ||
-        s?.status === "assembling"
+        s?.status === "assembling" ||
+        s?.status === "subtitles_adding"
       ) {
         return 2000;
       }
@@ -304,7 +308,23 @@ export default function ProjectDetail() {
           project={project}
           scenesCount={timings?.frameCount || scenes.length}
           onDownloadJSON={handleDownloadJSON}
+          projectId={projectId!}
         />
+      )}
+
+      {status === "subtitles_adding" && productionStatus && (
+        <GeneratingSection
+          title="Добавление субтитров"
+          icon={<Type className="h-5 w-5 text-primary" />}
+          progress={productionStatus.progress || 0}
+          currentStep={productionStatus.currentStep || productionStatus.current_step || "Подготовка..."}
+          generated={0}
+          total={0}
+        />
+      )}
+
+      {status === "subtitles_ready" && (
+        <SubtitlesReadySection project={project} projectId={projectId!} onDownloadJSON={handleDownloadJSON} />
       )}
 
       {status === "error" && (
@@ -325,31 +345,41 @@ export default function ProjectDetail() {
 }
 
 function StepProgress({ status }: { status: string }) {
+  const doneAfterTimings = ["timings_ready", "images_generating", "images_ready", "videos_generating", "videos_ready", "assembling", "completed", "subtitles_adding", "subtitles_ready"];
+  const doneAfterImages = ["images_ready", "videos_generating", "videos_ready", "assembling", "completed", "subtitles_adding", "subtitles_ready"];
+  const doneAfterVideos = ["videos_ready", "assembling", "completed", "subtitles_adding", "subtitles_ready"];
+  const doneAfterAssembly = ["completed", "subtitles_adding", "subtitles_ready"];
   const steps = [
     { key: "scenario", label: "Сценарий", done: true },
     {
       key: "timings",
       label: "Тайминги",
-      done: ["timings_ready", "images_generating", "images_ready", "videos_generating", "videos_ready", "assembling", "completed"].includes(status),
+      done: doneAfterTimings.includes(status),
       active: status === "scenario_ready",
     },
     {
       key: "images",
       label: "Изображения",
-      done: ["images_ready", "videos_generating", "videos_ready", "assembling", "completed"].includes(status),
+      done: doneAfterImages.includes(status),
       active: status === "images_generating",
     },
     {
       key: "videos",
       label: "Видео",
-      done: ["videos_ready", "assembling", "completed"].includes(status),
+      done: doneAfterVideos.includes(status),
       active: status === "videos_generating",
     },
     {
       key: "assembly",
       label: "Склейка",
-      done: status === "completed",
+      done: doneAfterAssembly.includes(status),
       active: status === "assembling",
+    },
+    {
+      key: "subtitles",
+      label: "Субтитры",
+      done: status === "subtitles_ready",
+      active: status === "subtitles_adding" || status === "completed",
     },
   ];
 
@@ -536,7 +566,25 @@ function TimingsReadySection({
   onGenerateImages: () => void;
   isPending: boolean;
 }) {
+  const { toast } = useToast();
   const [showTable, setShowTable] = useState(false);
+  const [generatingPrompts, setGeneratingPrompts] = useState(false);
+  const promptsGenerated = timings?.promptsGenerated === true;
+
+  const handleGeneratePrompts = async () => {
+    setGeneratingPrompts(true);
+    try {
+      const res = await apiRequest("POST", "/api/generate-frame-prompts", { projectId });
+      const data = await res.json();
+      if (!data.success) throw new Error(data.message);
+      queryClient.invalidateQueries({ queryKey: ["/api/projects", projectId] });
+      toast({ title: "Промпты созданы!", description: `${data.frameCount} промптов по тексту озвучки` });
+    } catch (err: any) {
+      toast({ title: "Ошибка", description: err.message, variant: "destructive" });
+    } finally {
+      setGeneratingPrompts(false);
+    }
+  };
 
   return (
     <div className="flex flex-col gap-4">
@@ -622,6 +670,40 @@ function TimingsReadySection({
         </Card>
       )}
 
+      <Card className={promptsGenerated ? "border-green-500/30 bg-green-500/5" : ""}>
+        <CardContent className="p-4 flex flex-col gap-3">
+          <div className="flex items-center gap-2">
+            {promptsGenerated ? (
+              <CheckCircle2 className="h-4 w-4 text-green-500" />
+            ) : (
+              <Wand2 className="h-4 w-4 text-primary" />
+            )}
+            <span className="text-sm font-medium">
+              {promptsGenerated ? "Промпты по тексту озвучки созданы" : "Создать промпты по тексту озвучки"}
+            </span>
+          </div>
+          <p className="text-xs text-muted-foreground">
+            Claude проанализирует текст каждого кадра и создаст изображения, точно соответствующие озвучке
+          </p>
+          {!promptsGenerated && (
+            <Button
+              variant="outline"
+              onClick={handleGeneratePrompts}
+              disabled={generatingPrompts}
+              className="w-full"
+              data-testid="button-generate-prompts"
+            >
+              {generatingPrompts ? (
+                <Loader2 className="h-4 w-4 mr-2 animate-spin" />
+              ) : (
+                <Wand2 className="h-4 w-4 mr-2" />
+              )}
+              Создать промпты по озвучке (Claude AI)
+            </Button>
+          )}
+        </CardContent>
+      </Card>
+
       <Button
         onClick={onGenerateImages}
         disabled={isPending}
@@ -637,7 +719,7 @@ function TimingsReadySection({
       </Button>
 
       <div className="text-sm text-muted-foreground flex flex-col gap-1">
-        <span>{scenesCount} изображений (9:16)</span>
+        <span>{scenesCount} изображений (9:16 вертикальный формат)</span>
         <span>Единый визуальный стиль</span>
         <span>~3-5 минут генерации</span>
       </div>
@@ -922,17 +1004,51 @@ function CompletedSection({
   project,
   scenesCount,
   onDownloadJSON,
+  projectId,
 }: {
   project: Project;
   scenesCount: number;
   onDownloadJSON: () => void;
+  projectId: number;
 }) {
+  const { toast } = useToast();
+  const [selectedStyle, setSelectedStyle] = useState("classic");
+  const [addingSubtitles, setAddingSubtitles] = useState(false);
+
+  const { data: subtitleStyles } = useQuery<{ id: string; name: string }[]>({
+    queryKey: ["/api/subtitle-styles"],
+  });
+
   const validImages = (project.images || []).filter(
     (u: string) => u && !u.startsWith("error:")
   );
   const validVideos = (project.videos || []).filter(
     (u: string) => u && !u.startsWith("error:")
   );
+
+  const handleAddSubtitles = async () => {
+    setAddingSubtitles(true);
+    try {
+      const formData = new FormData();
+      formData.append("projectId", String(projectId));
+      formData.append("style", selectedStyle);
+
+      const res = await fetch("/api/add-subtitles", {
+        method: "POST",
+        body: formData,
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.message);
+
+      queryClient.invalidateQueries({ queryKey: ["/api/projects", projectId] });
+      queryClient.invalidateQueries({ queryKey: ["/api/production-status", projectId] });
+      toast({ title: "Добавление субтитров запущено!" });
+    } catch (err: any) {
+      toast({ title: "Ошибка", description: err.message, variant: "destructive" });
+    } finally {
+      setAddingSubtitles(false);
+    }
+  };
 
   return (
     <div className="flex flex-col gap-4">
@@ -944,10 +1060,10 @@ function CompletedSection({
             </div>
             <div>
               <h2 className="text-lg font-bold" data-testid="text-completed">
-                Всё готово!
+                Ролик собран!
               </h2>
               <p className="text-sm text-muted-foreground">
-                {validImages.length} изображений, {validVideos.length} видео, финальный ролик собран
+                {validImages.length} изображений, {validVideos.length} видео
               </p>
             </div>
           </div>
@@ -958,9 +1074,9 @@ function CompletedSection({
         <Card className="border-primary/30">
           <CardContent className="p-6 flex flex-col gap-3 items-center">
             <Film className="h-8 w-8 text-primary" />
-            <h3 className="font-bold">Финальный ролик</h3>
+            <h3 className="font-bold">Финальный ролик (без субтитров)</h3>
             <a href={`/api/download/${project.id}/final`} data-testid="button-download-final">
-              <Button>
+              <Button variant="outline">
                 <Download className="h-4 w-4 mr-2" />
                 Скачать final_video.mp4
               </Button>
@@ -968,6 +1084,66 @@ function CompletedSection({
           </CardContent>
         </Card>
       )}
+
+      <Card>
+        <CardContent className="p-6 flex flex-col gap-4">
+          <div className="flex items-center gap-3">
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-primary/20">
+              <Type className="h-5 w-5 text-primary" />
+            </div>
+            <div>
+              <h2 className="text-lg font-bold" data-testid="text-subtitles-step">
+                Добавить субтитры
+              </h2>
+              <p className="text-sm text-muted-foreground">
+                Выберите стиль субтитров для финального ролика
+              </p>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 gap-2">
+            {(subtitleStyles || [
+              { id: "classic", name: "Классический белый" },
+              { id: "bold_yellow", name: "Жёлтый жирный" },
+              { id: "box_black", name: "С чёрной подложкой" },
+              { id: "box_red", name: "Красная подложка" },
+              { id: "neon_cyan", name: "Неон голубой" },
+              { id: "minimal_gray", name: "Минимализм серый" },
+              { id: "gradient_purple", name: "Фиолетовый акцент" },
+              { id: "outline_thick", name: "Толстая обводка" },
+              { id: "box_gradient", name: "Градиентная подложка" },
+              { id: "fire_orange", name: "Огненный оранжевый" },
+            ]).map((style) => (
+              <button
+                key={style.id}
+                onClick={() => setSelectedStyle(style.id)}
+                className={`p-3 rounded-lg text-sm text-left transition-all border ${
+                  selectedStyle === style.id
+                    ? "border-primary bg-primary/10 font-medium"
+                    : "border-muted bg-muted/30 hover:bg-muted/50"
+                }`}
+                data-testid={`button-style-${style.id}`}
+              >
+                {style.name}
+              </button>
+            ))}
+          </div>
+
+          <Button
+            onClick={handleAddSubtitles}
+            disabled={addingSubtitles}
+            className="w-full"
+            data-testid="button-add-subtitles"
+          >
+            {addingSubtitles ? (
+              <Loader2 className="h-4 w-4 mr-2 animate-spin" />
+            ) : (
+              <Type className="h-4 w-4 mr-2" />
+            )}
+            Добавить субтитры ({(subtitleStyles || []).find(s => s.id === selectedStyle)?.name || selectedStyle})
+          </Button>
+        </CardContent>
+      </Card>
 
       <ImagesGalleryCollapsible images={project.images || []} />
       <VideosGalleryCollapsible videos={project.videos || []} />
@@ -1017,6 +1193,75 @@ function CompletedSection({
           testId="download-json"
           onClick={onDownloadJSON}
         />
+      </div>
+    </div>
+  );
+}
+
+function SubtitlesReadySection({ project, projectId, onDownloadJSON }: { project: Project; projectId: number; onDownloadJSON: () => void }) {
+  const validImages = (project.images || []).filter((u: string) => u && !u.startsWith("error:"));
+  const validVideos = (project.videos || []).filter((u: string) => u && !u.startsWith("error:"));
+
+  return (
+    <div className="flex flex-col gap-4">
+      <Card className="border-green-500/30 bg-green-500/5">
+        <CardContent className="p-6">
+          <div className="flex items-center gap-3">
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-green-500/20">
+              <CheckCircle2 className="h-5 w-5 text-green-500" />
+            </div>
+            <div>
+              <h2 className="text-lg font-bold" data-testid="text-subtitles-done">
+                Всё готово!
+              </h2>
+              <p className="text-sm text-muted-foreground">
+                Финальный ролик с субтитрами готов к скачиванию
+              </p>
+            </div>
+          </div>
+        </CardContent>
+      </Card>
+
+      {(project as any).subtitledVideo && (
+        <Card className="border-primary/30">
+          <CardContent className="p-6 flex flex-col gap-3 items-center">
+            <Type className="h-8 w-8 text-primary" />
+            <h3 className="font-bold">Ролик с субтитрами</h3>
+            <a href={`/api/download/${project.id}/subtitled`} data-testid="button-download-subtitled">
+              <Button>
+                <Download className="h-4 w-4 mr-2" />
+                Скачать subtitled_video.mp4
+              </Button>
+            </a>
+          </CardContent>
+        </Card>
+      )}
+
+      {project.finalVideo && (
+        <Card>
+          <CardContent className="p-4 flex flex-col gap-2 items-center">
+            <h3 className="text-sm font-medium">Версия без субтитров</h3>
+            <a href={`/api/download/${project.id}/final`} data-testid="button-download-final-nosub">
+              <Button variant="outline" size="sm">
+                <Download className="h-4 w-4 mr-2" />
+                Скачать final_video.mp4
+              </Button>
+            </a>
+          </CardContent>
+        </Card>
+      )}
+
+      <ImagesGalleryCollapsible images={project.images || []} />
+      <VideosGalleryCollapsible videos={project.videos || []} />
+
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+        <DownloadCard icon={Image} title="Изображения" subtitle={`${validImages.length} файлов`} buttonText="Скачать ссылки" testId="download-images" onClick={() => {
+          if (validImages.length > 0) { const text = validImages.join("\n"); const blob = new Blob([text], { type: "text/plain" }); const link = document.createElement("a"); link.href = URL.createObjectURL(blob); link.download = `images_${project.id}.txt`; link.click(); URL.revokeObjectURL(link.href); }
+        }} />
+        <DownloadCard icon={Video} title="Видео" subtitle={`${validVideos.length} файлов`} buttonText="Скачать ссылки" testId="download-videos" onClick={() => {
+          if (validVideos.length > 0) { const text = validVideos.join("\n"); const blob = new Blob([text], { type: "text/plain" }); const link = document.createElement("a"); link.href = URL.createObjectURL(blob); link.download = `videos_${project.id}.txt`; link.click(); URL.revokeObjectURL(link.href); }
+        }} />
+        <DownloadCard icon={FileText} title="Сценарий" subtitle="JSON файл" buttonText="Скачать JSON" testId="download-json" onClick={onDownloadJSON} />
       </div>
     </div>
   );

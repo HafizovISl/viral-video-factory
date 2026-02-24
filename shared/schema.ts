@@ -13,6 +13,7 @@ export const projects = pgTable("projects", {
   videos: text("videos").array(),
   audio: text("audio"),
   finalVideo: text("final_video"),
+  subtitledVideo: text("subtitled_video"),
   totalScenes: integer("total_scenes").default(0),
   totalDuration: integer("total_duration").default(0),
   createdAt: timestamp("created_at").default(sql`CURRENT_TIMESTAMP`).notNull(),

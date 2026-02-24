@@ -3,6 +3,7 @@ import { createServer, type Server } from "http";
 import { storage } from "./storage";
 import Anthropic from "@anthropic-ai/sdk";
 import { CLAUDE_MASTER_SYSTEM_PROMPT } from "./claude-prompt";
+import { getFramePromptsSystemPrompt } from "./frame-prompts";
 import { scenarioSchema } from "@shared/schema";
 import { z } from "zod";
 import {
@@ -682,42 +683,66 @@ ${usedTopicsBlock}
       console.log(`[Whisper] Got ${words.length} words, ${segments.length} segments, total duration: ${totalDuration}s`);
 
       let optimalFrames = Math.round(totalDuration / 3);
-      optimalFrames = Math.max(20, Math.min(30, optimalFrames));
+      optimalFrames = Math.max(15, Math.min(35, optimalFrames));
       const targetFrameDuration = totalDuration / optimalFrames;
 
       console.log(`[Whisper] Target: ${optimalFrames} frames, ~${targetFrameDuration.toFixed(1)}s each`);
 
       const frames: any[] = [];
 
-      if (words.length >= optimalFrames) {
-        let currentWords: any[] = [];
-        let frameStart = 0;
+      if (words.length >= 10) {
+        const sentences: { text: string; start: number; end: number }[] = [];
+        let currentSentenceWords: any[] = [];
 
         for (let w = 0; w < words.length; w++) {
           const word = words[w];
-          if (currentWords.length === 0) {
-            frameStart = word.start;
-          }
-          currentWords.push(word);
+          currentSentenceWords.push(word);
 
-          const currentDuration = word.end - frameStart;
-          const remainingFrames = optimalFrames - frames.length - 1;
-          const remainingWords = words.length - w - 1;
+          const wordText = (word.word || "").trim();
+          const endsWithPunctuation = /[.!?;:—]$/.test(wordText);
           const isLastWord = w === words.length - 1;
-          const shouldSplit = currentDuration >= targetFrameDuration && remainingWords >= remainingFrames;
 
-          if (shouldSplit || isLastWord) {
-            frames.push({
-              frameNumber: frames.length + 1,
-              start: parseFloat(frameStart.toFixed(2)),
-              end: parseFloat(word.end.toFixed(2)),
-              duration: parseFloat((word.end - frameStart).toFixed(2)),
-              text: currentWords.map((cw: any) => cw.word).join(" ").trim(),
+          if (endsWithPunctuation || isLastWord) {
+            sentences.push({
+              text: currentSentenceWords.map((cw: any) => (cw.word || "").trim()).join(" ").trim(),
+              start: currentSentenceWords[0].start,
+              end: currentSentenceWords[currentSentenceWords.length - 1].end,
             });
-            currentWords = [];
+            currentSentenceWords = [];
           }
         }
-      } else {
+
+        console.log(`[Whisper] Found ${sentences.length} sentences from ${words.length} words`);
+
+        let currentGroup: typeof sentences = [];
+        let groupStart = 0;
+
+        for (let s = 0; s < sentences.length; s++) {
+          const sentence = sentences[s];
+          if (currentGroup.length === 0) {
+            groupStart = sentence.start;
+          }
+          currentGroup.push(sentence);
+
+          const groupDuration = sentence.end - groupStart;
+          const remainingFrames = optimalFrames - frames.length - 1;
+          const remainingSentences = sentences.length - s - 1;
+          const isLast = s === sentences.length - 1;
+          const shouldSplit = groupDuration >= targetFrameDuration && remainingSentences >= remainingFrames;
+
+          if (shouldSplit || isLast) {
+            const groupEnd = currentGroup[currentGroup.length - 1].end;
+            frames.push({
+              frameNumber: frames.length + 1,
+              start: parseFloat(groupStart.toFixed(2)),
+              end: parseFloat(groupEnd.toFixed(2)),
+              duration: parseFloat((groupEnd - groupStart).toFixed(2)),
+              text: currentGroup.map(g => g.text).join(" ").trim(),
+            });
+            currentGroup = [];
+          }
+        }
+      } else if (segments.length > 0) {
         const sentenceCount = segments.length;
         const segmentsPerFrame = Math.max(1, Math.ceil(sentenceCount / optimalFrames));
 
@@ -737,7 +762,7 @@ ${usedTopicsBlock}
         }
       }
 
-      const sentenceCount = segments.length;
+      const sentenceCount = frames.length || segments.length;
 
       for (let i = 1; i < frames.length; i++) {
         if (frames[i].start < frames[i - 1].end) {
@@ -888,6 +913,169 @@ ${usedTopicsBlock}
     }
   });
 
+  app.post("/api/generate-frame-prompts", async (req, res) => {
+    try {
+      const parsed = projectIdSchema.safeParse(req.body);
+      if (!parsed.success) {
+        return res.status(400).json({ message: "Invalid request: projectId is required" });
+      }
+      const id = parsed.data.projectId;
+      const project = await storage.getProject(id);
+      if (!project) return res.status(404).json({ message: "Project not found" });
+      if (!project.timings) return res.status(400).json({ message: "No timings — process Whisper first" });
+      if (!project.scenario) return res.status(400).json({ message: "No scenario" });
+
+      const timings = project.timings as any;
+      const scenario = project.scenario as any;
+      const frameTexts = (timings.frames || []).map((f: any) => ({
+        frameNumber: f.frameNumber,
+        text: f.text,
+        duration: f.duration,
+      }));
+
+      const visualStyle = scenario.visual_style || "dark graphic novel illustration, noir cinematography, 9:16 vertical format";
+      const colorAccent = scenario.color_accent || scenario.color_palette || "cold blue and deep red lighting";
+      const characterDesc = scenario.character?.description || null;
+      const topic = scenario.topic || project.topic;
+
+      const systemPrompt = getFramePromptsSystemPrompt(topic, visualStyle, colorAccent, characterDesc);
+      const userMessage = `Тема: ${topic}\n\nКадры (${frameTexts.length} штук):\n\n${frameTexts.map((f: any) => `Кадр ${f.frameNumber} (${f.duration}с): "${f.text}"`).join("\n")}`;
+
+      console.log(`[FramePrompts] Generating prompts for ${frameTexts.length} frames, project ${id}`);
+
+      const response = await anthropic.messages.create({
+        model: "claude-sonnet-4-20250514",
+        max_tokens: 8000,
+        system: systemPrompt,
+        messages: [{ role: "user", content: userMessage }],
+      });
+
+      const text = response.content
+        .filter((b: any) => b.type === "text")
+        .map((b: any) => b.text)
+        .join("");
+
+      const jsonMatch = text.match(/\[[\s\S]*\]/);
+      if (!jsonMatch) {
+        return res.status(500).json({ message: "Claude did not return valid JSON array" });
+      }
+
+      const promptsArray = JSON.parse(jsonMatch[0]);
+      console.log(`[FramePrompts] Got ${promptsArray.length} prompts from Claude`);
+
+      const updatedFrames = timings.frames.map((frame: any, i: number) => {
+        const prompt = promptsArray[i] || promptsArray.find((p: any) => p.frameNumber === frame.frameNumber);
+        if (prompt) {
+          return {
+            ...frame,
+            image_prompt: prompt.image_prompt,
+            animation_prompt: prompt.animation_prompt,
+            shot_type: prompt.shot_type || "medium",
+          };
+        }
+        return frame;
+      });
+
+      const updatedTimings = { ...timings, frames: updatedFrames, promptsGenerated: true };
+      await storage.updateProject(id, { timings: updatedTimings });
+
+      console.log(`[FramePrompts] Saved ${updatedFrames.length} frame prompts for project ${id}`);
+      res.json({ success: true, frameCount: updatedFrames.length });
+    } catch (error: any) {
+      console.error("Error generating frame prompts:", error);
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  const videoUpload = multer({
+    dest: "/tmp/uploads/",
+    limits: { fileSize: 500 * 1024 * 1024 },
+    fileFilter: (_req, file, cb) => {
+      if (file.mimetype.startsWith("video/") || file.originalname.endsWith(".mp4")) {
+        cb(null, true);
+      } else {
+        cb(new Error("Only video files are allowed"));
+      }
+    },
+  });
+
+  const SUBTITLE_STYLES: Record<string, { name: string; fontsize: number; fontcolor: string; borderw: number; shadowcolor: string; shadowx: number; shadowy: number; boxEnabled: boolean; boxcolor: string; bold: boolean }> = {
+    classic: { name: "Классический белый", fontsize: 28, fontcolor: "white", borderw: 3, shadowcolor: "black", shadowx: 2, shadowy: 2, boxEnabled: false, boxcolor: "", bold: true },
+    bold_yellow: { name: "Жёлтый жирный", fontsize: 32, fontcolor: "yellow", borderw: 4, shadowcolor: "black@0.8", shadowx: 3, shadowy: 3, boxEnabled: false, boxcolor: "", bold: true },
+    box_black: { name: "С чёрной подложкой", fontsize: 26, fontcolor: "white", borderw: 0, shadowcolor: "black", shadowx: 0, shadowy: 0, boxEnabled: true, boxcolor: "black@0.7", bold: false },
+    box_red: { name: "Красная подложка", fontsize: 26, fontcolor: "white", borderw: 0, shadowcolor: "black", shadowx: 0, shadowy: 0, boxEnabled: true, boxcolor: "#CC0000@0.8", bold: true },
+    neon_cyan: { name: "Неон голубой", fontsize: 30, fontcolor: "#00FFFF", borderw: 2, shadowcolor: "#005555@0.8", shadowx: 2, shadowy: 2, boxEnabled: false, boxcolor: "", bold: true },
+    minimal_gray: { name: "Минимализм серый", fontsize: 24, fontcolor: "#CCCCCC", borderw: 1, shadowcolor: "black@0.5", shadowx: 1, shadowy: 1, boxEnabled: false, boxcolor: "", bold: false },
+    gradient_purple: { name: "Фиолетовый акцент", fontsize: 30, fontcolor: "#E0B0FF", borderw: 3, shadowcolor: "#4B0082@0.8", shadowx: 2, shadowy: 2, boxEnabled: false, boxcolor: "", bold: true },
+    outline_thick: { name: "Толстая обводка", fontsize: 34, fontcolor: "white", borderw: 6, shadowcolor: "black", shadowx: 0, shadowy: 0, boxEnabled: false, boxcolor: "", bold: true },
+    box_gradient: { name: "Градиентная подложка", fontsize: 26, fontcolor: "white", borderw: 1, shadowcolor: "black", shadowx: 1, shadowy: 1, boxEnabled: true, boxcolor: "#1a1a2e@0.85", bold: false },
+    fire_orange: { name: "Огненный оранжевый", fontsize: 30, fontcolor: "#FF6600", borderw: 3, shadowcolor: "#331100@0.9", shadowx: 2, shadowy: 2, boxEnabled: false, boxcolor: "", bold: true },
+  };
+
+  app.get("/api/subtitle-styles", (_req, res) => {
+    const styles = Object.entries(SUBTITLE_STYLES).map(([key, style]) => ({
+      id: key,
+      name: style.name,
+    }));
+    res.json(styles);
+  });
+
+  app.post("/api/add-subtitles", videoUpload.single("video"), async (req, res) => {
+    try {
+      const projectId = parseInt(req.body.projectId);
+      if (isNaN(projectId)) {
+        return res.status(400).json({ message: "Invalid project ID" });
+      }
+      const styleId = req.body.style || "classic";
+      const style = SUBTITLE_STYLES[styleId];
+      if (!style) {
+        return res.status(400).json({ message: "Invalid subtitle style" });
+      }
+
+      const project = await storage.getProject(projectId);
+      if (!project) return res.status(404).json({ message: "Project not found" });
+      if (!project.timings) return res.status(400).json({ message: "No timings data" });
+
+      let videoPath = project.finalVideo;
+      if (req.file) {
+        const uploadsDir = path.join(process.cwd(), "uploads");
+        if (!fs.existsSync(uploadsDir)) fs.mkdirSync(uploadsDir, { recursive: true });
+        videoPath = path.join(uploadsDir, `project_${projectId}_for_subtitles.mp4`);
+        fs.copyFileSync(req.file.path, videoPath);
+        try { fs.unlinkSync(req.file.path); } catch {}
+      }
+
+      if (!videoPath || !fs.existsSync(videoPath)) {
+        return res.status(400).json({ message: "No video file found" });
+      }
+
+      await storage.updateProject(projectId, { status: "subtitles_adding" });
+
+      addSubtitlesProcess(projectId, videoPath, styleId).catch((err) => {
+        console.error("Subtitles process error:", err);
+      });
+
+      res.json({ success: true, message: "Adding subtitles..." });
+    } catch (error: any) {
+      console.error("Error starting subtitle process:", error);
+      if (req.file) { try { fs.unlinkSync(req.file.path); } catch {} }
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  app.get("/api/download/:projectId/subtitled", async (req, res) => {
+    try {
+      const projectId = parseInt(req.params.projectId);
+      if (isNaN(projectId)) return res.status(400).json({ message: "Invalid project ID" });
+      const project = await storage.getProject(projectId);
+      if (!project || !project.subtitledVideo) return res.status(404).json({ message: "Subtitled video not found" });
+      if (!fs.existsSync(project.subtitledVideo)) return res.status(404).json({ message: "File not found on disk" });
+      res.download(project.subtitledVideo, `subtitled_video_${projectId}.mp4`);
+    } catch (error: any) {
+      res.status(500).json({ message: error.message });
+    }
+  });
+
   app.delete("/api/projects/:id", async (req, res) => {
     try {
       const id = parseInt(req.params.id);
@@ -916,10 +1104,12 @@ async function generateImagesProcess(projectId: number) {
     const allScenes = scenario.scenes || [];
     const timings = project.timings as any;
     const frameCount = timings?.frameCount || allScenes.length;
-    const scenes = allScenes.slice(0, frameCount);
-    const totalScenes = scenes.length;
+    const timingFrames = timings?.frames || [];
+    const hasFramePrompts = timings?.promptsGenerated && timingFrames.length > 0 && timingFrames[0]?.image_prompt;
 
-    console.log(`[Images] Generating ${totalScenes} images (${allScenes.length} scenes in scenario, ${frameCount} timing frames)`);
+    const totalScenes = hasFramePrompts ? timingFrames.length : Math.min(allScenes.length, frameCount);
+
+    console.log(`[Images] Generating ${totalScenes} images (source: ${hasFramePrompts ? "frame prompts" : "scenario scenes"}, ${frameCount} timing frames)`);
 
     await storage.updateProductionStatus(projectId, {
       currentStep: `Генерация изображений (0/${totalScenes})...`,
@@ -934,11 +1124,29 @@ async function generateImagesProcess(projectId: number) {
 
     const MAX_RETRIES = 2;
 
-    const generateWithRetry = async (scene: any, i: number) => {
+    const getImagePrompt = (i: number): string => {
+      if (hasFramePrompts && timingFrames[i]?.image_prompt) {
+        let prompt = timingFrames[i].image_prompt;
+        if (!prompt.toLowerCase().includes("vertical")) {
+          prompt += ", STRICTLY 9:16 VERTICAL portrait orientation, taller than wide";
+        }
+        return prompt;
+      }
+      const scene = allScenes[i];
+      if (!scene) return "dark graphic novel illustration, cinematic noir, 9:16 VERTICAL portrait orientation";
+      let prompt = scene.image_prompt;
+      if (!prompt.toLowerCase().includes("vertical")) {
+        prompt += ", STRICTLY 9:16 VERTICAL portrait orientation, taller than wide";
+      }
+      return prompt;
+    };
+
+    const generateWithRetry = async (i: number) => {
+      const prompt = getImagePrompt(i);
       for (let attempt = 0; attempt <= MAX_RETRIES; attempt++) {
         if (isCancelled()) return;
         try {
-          const url = await generateImage(scene.image_prompt, "9:16");
+          const url = await generateImage(prompt, "9:16");
           images[i] = url;
           console.log(`[Image ${i + 1}/${totalScenes}] Done${attempt > 0 ? ` (retry ${attempt})` : ""}: ${url.substring(0, 60)}...`);
           return;
@@ -954,8 +1162,8 @@ async function generateImagesProcess(projectId: number) {
       }
     };
 
-    const tasks = scenes.map((scene: any, i: number) => async () => {
-      await generateWithRetry(scene, i);
+    const tasks = Array.from({ length: totalScenes }, (_, i) => async () => {
+      await generateWithRetry(i);
 
       completedCount++;
       if (!isCancelled()) {
@@ -1023,21 +1231,31 @@ async function generateVideosProcess(projectId: number) {
     const imageUrls = project.images || [];
     const timings = project.timings as any;
     const frameCount = timings?.frameCount || allScenes.length;
-    const scenes = allScenes.slice(0, frameCount);
+    const timingFrames = timings?.frames || [];
+    const hasFramePrompts = timings?.promptsGenerated && timingFrames.length > 0 && timingFrames[0]?.animation_prompt;
 
-    const validPairs: { imageUrl: string; scene: any; index: number }[] = [];
+    const totalImages = imageUrls.length;
+    const validPairs: { imageUrl: string; animationPrompt: string; index: number }[] = [];
 
-    for (let i = 0; i < scenes.length; i++) {
+    for (let i = 0; i < totalImages; i++) {
       const imgUrl = imageUrls[i];
       if (imgUrl && !imgUrl.startsWith("error:") && imgUrl !== "") {
-        validPairs.push({ imageUrl: imgUrl, scene: scenes[i], index: i });
+        let animPrompt: string;
+        if (hasFramePrompts && timingFrames[i]?.animation_prompt) {
+          animPrompt = timingFrames[i].animation_prompt;
+        } else if (allScenes[i]?.animation_prompt) {
+          animPrompt = allScenes[i].animation_prompt;
+        } else {
+          animPrompt = "Slow cinematic push in, atmospheric particles floating, subtle film grain, noir aesthetic, smooth fluid motion, professional color grading";
+        }
+        validPairs.push({ imageUrl: imgUrl, animationPrompt: animPrompt, index: i });
       }
     }
 
     const totalVideos = validPairs.length;
     const videoDuration = 4;
 
-    console.log(`[Videos] Generating ${totalVideos} videos (${frameCount} timing frames, ${allScenes.length} total scenes)`);
+    console.log(`[Videos] Generating ${totalVideos} videos (source: ${hasFramePrompts ? "frame prompts" : "scenario"}, ${totalImages} images)`);
 
     await storage.updateProductionStatus(projectId, {
       currentStep: `Анимация видео — Seedance 1.5 (0/${totalVideos})...`,
@@ -1045,18 +1263,18 @@ async function generateVideosProcess(projectId: number) {
       estimatedTime: Math.ceil(totalVideos * 0.8),
     });
 
-    const videos: string[] = new Array(frameCount).fill("");
+    const videos: string[] = new Array(totalImages).fill("");
     let completedCount = 0;
 
     const isCancelled = () => cancelledProjects.has(projectId);
 
     const MAX_RETRIES = 2;
 
-    const generateVideoWithRetry = async (imageUrl: string, scene: any, index: number) => {
+    const generateVideoWithRetry = async (imageUrl: string, animationPrompt: string, index: number) => {
       for (let attempt = 0; attempt <= MAX_RETRIES; attempt++) {
         if (isCancelled()) return;
         try {
-          const url = await generateVideo([imageUrl], scene.animation_prompt, videoDuration);
+          const url = await generateVideo([imageUrl], animationPrompt, videoDuration);
           videos[index] = url;
           console.log(`[Video ${index + 1}/${totalVideos}] Done${attempt > 0 ? ` (retry ${attempt})` : ""} (Seedance 1.5): ${url.substring(0, 60)}...`);
           return;
@@ -1072,8 +1290,8 @@ async function generateVideosProcess(projectId: number) {
       }
     };
 
-    const tasks = validPairs.map(({ imageUrl, scene, index }) => async () => {
-      await generateVideoWithRetry(imageUrl, scene, index);
+    const tasks = validPairs.map(({ imageUrl, animationPrompt, index }) => async () => {
+      await generateVideoWithRetry(imageUrl, animationPrompt, index);
 
       completedCount++;
       if (!isCancelled()) {
@@ -1173,7 +1391,7 @@ async function assembleVideoProcess(projectId: number, audioPath: string) {
 
     console.log(`[Assembly] Assembling ${validPairs.length} out of ${frames.length} frames`);
 
-    const totalSteps = validPairs.length + 3;
+    const totalSteps = validPairs.length + 4;
     let currentStepNum = 0;
 
     const updateProgress = async (step: string) => {
@@ -1185,6 +1403,8 @@ async function assembleVideoProcess(projectId: number, audioPath: string) {
       });
     };
 
+    const FADE_DURATION = 0.3;
+
     for (let i = 0; i < validPairs.length; i++) {
       const { videoUrl, duration, index } = validPairs[i];
       const downloadPath = path.join(tempDir, `source_${index}.mp4`);
@@ -1195,18 +1415,22 @@ async function assembleVideoProcess(projectId: number, audioPath: string) {
       fs.writeFileSync(downloadPath, buffer);
 
       const trimmedPath = path.join(tempDir, `trimmed_${index}.mp4`);
+      const fadeOutStart = Math.max(0, duration - FADE_DURATION);
+      const fadeFilter = `fade=in:st=0:d=${FADE_DURATION},fade=out:st=${fadeOutStart}:d=${FADE_DURATION}`;
+
       await new Promise<void>((resolve, reject) => {
         ffmpeg(downloadPath)
           .setStartTime(0)
           .setDuration(duration)
-          .outputOptions(["-c:v", "libx264", "-c:a", "aac", "-preset", "fast"])
+          .videoFilters(fadeFilter)
+          .outputOptions(["-c:v", "libx264", "-c:a", "aac", "-preset", "fast", "-pix_fmt", "yuv420p"])
           .output(trimmedPath)
           .on("end", () => resolve())
           .on("error", (err: any) => reject(err))
           .run();
       });
 
-      await updateProgress(`Обрезка видео ${i + 1}/${validPairs.length}...`);
+      await updateProgress(`Обрезка и переходы ${i + 1}/${validPairs.length}...`);
     }
 
     const fileListContent = validPairs
@@ -1220,7 +1444,7 @@ async function assembleVideoProcess(projectId: number, audioPath: string) {
       ffmpeg()
         .input(fileListPath)
         .inputOptions(["-f", "concat", "-safe", "0"])
-        .outputOptions(["-c:v", "libx264", "-c:a", "aac", "-preset", "fast"])
+        .outputOptions(["-c:v", "libx264", "-c:a", "aac", "-preset", "fast", "-pix_fmt", "yuv420p"])
         .output(combinedPath)
         .on("end", () => resolve())
         .on("error", (err: any) => reject(err))
@@ -1242,9 +1466,11 @@ async function assembleVideoProcess(projectId: number, audioPath: string) {
           "-c:v", "libx264",
           "-c:a", "aac",
           "-b:a", "192k",
-          "-shortest",
+          "-map", "0:v:0",
+          "-map", "1:a:0",
           "-movflags", "+faststart",
           "-preset", "fast",
+          "-pix_fmt", "yuv420p",
         ])
         .output(finalPath)
         .on("end", () => resolve())
@@ -1285,4 +1511,142 @@ async function assembleVideoProcess(projectId: number, audioPath: string) {
       fs.rmSync(tempDir, { recursive: true });
     } catch {}
   }
+}
+
+async function addSubtitlesProcess(projectId: number, videoPath: string, styleId: string) {
+  const tempDir = `/tmp/subtitles_${projectId}`;
+  try {
+    if (!fs.existsSync(tempDir)) {
+      fs.mkdirSync(tempDir, { recursive: true });
+    }
+
+    const project = await storage.getProject(projectId);
+    if (!project || !project.timings) return;
+
+    const timings = project.timings as any;
+    const frames = timings.frames || [];
+
+    const SUBTITLE_STYLES: Record<string, any> = {
+      classic: { fontsize: 28, fontcolor: "white", borderw: 3, shadowcolor: "black", shadowx: 2, shadowy: 2, boxEnabled: false, boxcolor: "", bold: true },
+      bold_yellow: { fontsize: 32, fontcolor: "yellow", borderw: 4, shadowcolor: "black@0.8", shadowx: 3, shadowy: 3, boxEnabled: false, boxcolor: "", bold: true },
+      box_black: { fontsize: 26, fontcolor: "white", borderw: 0, shadowcolor: "black", shadowx: 0, shadowy: 0, boxEnabled: true, boxcolor: "black@0.7", bold: false },
+      box_red: { fontsize: 26, fontcolor: "white", borderw: 0, shadowcolor: "black", shadowx: 0, shadowy: 0, boxEnabled: true, boxcolor: "#CC0000@0.8", bold: true },
+      neon_cyan: { fontsize: 30, fontcolor: "#00FFFF", borderw: 2, shadowcolor: "#005555@0.8", shadowx: 2, shadowy: 2, boxEnabled: false, boxcolor: "", bold: true },
+      minimal_gray: { fontsize: 24, fontcolor: "#CCCCCC", borderw: 1, shadowcolor: "black@0.5", shadowx: 1, shadowy: 1, boxEnabled: false, boxcolor: "", bold: false },
+      gradient_purple: { fontsize: 30, fontcolor: "#E0B0FF", borderw: 3, shadowcolor: "#4B0082@0.8", shadowx: 2, shadowy: 2, boxEnabled: false, boxcolor: "", bold: true },
+      outline_thick: { fontsize: 34, fontcolor: "white", borderw: 6, shadowcolor: "black", shadowx: 0, shadowy: 0, boxEnabled: false, boxcolor: "", bold: true },
+      box_gradient: { fontsize: 26, fontcolor: "white", borderw: 1, shadowcolor: "black", shadowx: 1, shadowy: 1, boxEnabled: true, boxcolor: "#1a1a2e@0.85", bold: false },
+      fire_orange: { fontsize: 30, fontcolor: "#FF6600", borderw: 3, shadowcolor: "#331100@0.9", shadowx: 2, shadowy: 2, boxEnabled: false, boxcolor: "", bold: true },
+    };
+
+    const style = SUBTITLE_STYLES[styleId] || SUBTITLE_STYLES.classic;
+
+    await storage.updateProductionStatus(projectId, {
+      status: "subtitles_adding",
+      progress: 10,
+      currentStep: "Создание субтитров...",
+    });
+
+    let srtContent = "";
+    for (let i = 0; i < frames.length; i++) {
+      const frame = frames[i];
+      const startTime = formatSrtTime(frame.start);
+      const endTime = formatSrtTime(frame.end);
+      const text = frame.text.replace(/\n/g, " ").trim();
+      const words = text.split(" ");
+      let line1 = "";
+      let line2 = "";
+      if (words.length > 5) {
+        const mid = Math.ceil(words.length / 2);
+        line1 = words.slice(0, mid).join(" ");
+        line2 = words.slice(mid).join(" ");
+      } else {
+        line1 = text;
+      }
+      srtContent += `${i + 1}\n${startTime} --> ${endTime}\n${line1}${line2 ? "\n" + line2 : ""}\n\n`;
+    }
+
+    const srtPath = path.join(tempDir, "subtitles.srt");
+    fs.writeFileSync(srtPath, srtContent, "utf-8");
+
+    await storage.updateProductionStatus(projectId, {
+      progress: 30,
+      currentStep: "Наложение субтитров на видео...",
+    });
+
+    const outputDir = `/tmp/outputs/project_${projectId}`;
+    if (!fs.existsSync(outputDir)) {
+      fs.mkdirSync(outputDir, { recursive: true });
+    }
+    const subtitledPath = path.join(outputDir, "subtitled_video.mp4");
+
+    const escapedSrtPath = srtPath.replace(/\\/g, "/").replace(/:/g, "\\:");
+
+    let subtitleFilter = `subtitles='${escapedSrtPath}':force_style='FontSize=${style.fontsize},PrimaryColour=${ffmpegColor(style.fontcolor)},Bold=${style.bold ? 1 : 0},BorderStyle=${style.boxEnabled ? 3 : 1},OutlineColour=${ffmpegColor(style.shadowcolor)},Outline=${style.borderw},Shadow=${style.shadowy},Alignment=2,MarginV=60${style.boxEnabled ? ",BackColour=" + ffmpegColor(style.boxcolor) : ""}'`;
+
+    await new Promise<void>((resolve, reject) => {
+      ffmpeg(videoPath)
+        .videoFilters(subtitleFilter)
+        .outputOptions(["-c:v", "libx264", "-c:a", "copy", "-preset", "fast", "-pix_fmt", "yuv420p"])
+        .output(subtitledPath)
+        .on("end", () => resolve())
+        .on("error", (err: any) => reject(err))
+        .run();
+    });
+
+    const stats = fs.statSync(subtitledPath);
+    const fileSizeMB = parseFloat((stats.size / (1024 * 1024)).toFixed(1));
+
+    await storage.updateProject(projectId, {
+      subtitledVideo: subtitledPath,
+      status: "subtitles_ready",
+    });
+
+    await storage.updateProductionStatus(projectId, {
+      progress: 100,
+      currentStep: `Субтитры добавлены! (${fileSizeMB} MB)`,
+      status: "subtitles_done",
+    });
+
+    try { fs.rmSync(tempDir, { recursive: true }); } catch {}
+    console.log(`[Subtitles] Project ${projectId} complete: ${subtitledPath} (${fileSizeMB} MB)`);
+  } catch (error: any) {
+    console.error("Subtitles process error:", error);
+    await storage.updateProductionStatus(projectId, {
+      status: "failed",
+      error: error.message || "Subtitle processing failed",
+      currentStep: "Ошибка при добавлении субтитров",
+    });
+    await storage.updateProject(projectId, { status: "error" });
+    try { fs.rmSync(tempDir, { recursive: true }); } catch {}
+  }
+}
+
+function formatSrtTime(seconds: number): string {
+  const h = Math.floor(seconds / 3600);
+  const m = Math.floor((seconds % 3600) / 60);
+  const s = Math.floor(seconds % 60);
+  const ms = Math.round((seconds % 1) * 1000);
+  return `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")},${String(ms).padStart(3, "0")}`;
+}
+
+function ffmpegColor(color: string): string {
+  if (color.startsWith("#")) {
+    const hex = color.replace("#", "").replace(/@.*$/, "");
+    const alpha = color.includes("@") ? Math.round(parseFloat(color.split("@")[1]) * 255) : 255;
+    const r = parseInt(hex.substring(0, 2), 16);
+    const g = parseInt(hex.substring(2, 4), 16);
+    const b = parseInt(hex.substring(4, 6), 16);
+    return `&H${alpha.toString(16).padStart(2, "0").toUpperCase()}${b.toString(16).padStart(2, "0").toUpperCase()}${g.toString(16).padStart(2, "0").toUpperCase()}${r.toString(16).padStart(2, "0").toUpperCase()}`;
+  }
+  const colorMap: Record<string, string> = {
+    "white": "&H00FFFFFF",
+    "black": "&H00000000",
+    "yellow": "&H0000FFFF",
+    "black@0.5": "&H80000000",
+    "black@0.7": "&HB3000000",
+    "black@0.8": "&HCC000000",
+  };
+  if (colorMap[color]) return colorMap[color];
+  return "&H00FFFFFF";
 }
