@@ -18,6 +18,10 @@ import {
   Eye,
   EyeOff,
   XCircle,
+  Upload,
+  Clock,
+  Film,
+  Table,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -33,7 +37,6 @@ export default function ProjectDetail() {
   const [, setLocation] = useLocation();
   const { toast } = useToast();
   const projectId = params?.id ? parseInt(params.id) : null;
-  const [videoModel, setVideoModel] = useState<"kling" | "seedance">("kling");
 
   const { data: project, isLoading } = useQuery<Project>({
     queryKey: ["/api/projects", projectId],
@@ -47,7 +50,8 @@ export default function ProjectDetail() {
       const p = query.state.data;
       if (
         p?.status === "images_generating" ||
-        p?.status === "videos_generating"
+        p?.status === "videos_generating" ||
+        p?.status === "assembling"
       ) {
         return 3000;
       }
@@ -67,7 +71,8 @@ export default function ProjectDetail() {
       const s = query.state.data;
       if (
         s?.status === "generating_images" ||
-        s?.status === "generating_videos"
+        s?.status === "generating_videos" ||
+        s?.status === "assembling"
       ) {
         return 2000;
       }
@@ -101,7 +106,6 @@ export default function ProjectDetail() {
     mutationFn: async () => {
       const res = await apiRequest("POST", "/api/generate-videos", {
         projectId,
-        videoModel,
       });
       return res.json();
     },
@@ -172,6 +176,7 @@ export default function ProjectDetail() {
 
   const scenario = project.scenario as Scenario | null;
   const scenes = scenario?.scenes || [];
+  const timings = project.timings as any;
   const status = project.status;
 
   function handleDownloadJSON() {
@@ -221,9 +226,15 @@ export default function ProjectDetail() {
       <StepProgress status={status} />
 
       {status === "scenario_ready" && (
-        <ScenarioReadySection
-          scenesCount={scenes.length}
-          onGenerate={() => generateImagesMutation.mutate()}
+        <WhisperUploadSection projectId={projectId!} />
+      )}
+
+      {status === "timings_ready" && (
+        <TimingsReadySection
+          timings={timings}
+          scenesCount={timings?.frameCount || scenes.length}
+          projectId={projectId!}
+          onGenerateImages={() => generateImagesMutation.mutate()}
           isPending={generateImagesMutation.isPending}
         />
       )}
@@ -235,7 +246,7 @@ export default function ProjectDetail() {
           progress={productionStatus.progress || 0}
           currentStep={productionStatus.currentStep || productionStatus.current_step || "Подготовка..."}
           generated={productionStatus.imagesGenerated || productionStatus.images_generated || 0}
-          total={scenes.length}
+          total={timings?.frameCount || scenes.length}
           onCancel={() => cancelGenerationMutation.mutate()}
           isCancelling={cancelGenerationMutation.isPending}
         />
@@ -244,11 +255,9 @@ export default function ProjectDetail() {
       {status === "images_ready" && (
         <ImagesReadySection
           images={project.images || []}
-          scenesCount={scenes.length}
+          scenesCount={timings?.frameCount || scenes.length}
           onGenerateVideos={() => generateVideosMutation.mutate()}
           isPending={generateVideosMutation.isPending}
-          videoModel={videoModel}
-          onVideoModelChange={setVideoModel}
         />
       )}
 
@@ -269,9 +278,31 @@ export default function ProjectDetail() {
       )}
 
       {status === "videos_ready" && (
-        <AllDoneSection
+        <AssemblySection
           project={project}
-          scenesCount={scenes.length}
+          projectId={projectId!}
+        />
+      )}
+
+      {status === "assembling" && productionStatus && (
+        <>
+          <ImagesGalleryCollapsible images={project.images || []} />
+          <VideosGalleryCollapsible videos={project.videos || []} />
+          <GeneratingSection
+            title="Финальная склейка"
+            icon={<Film className="h-5 w-5 text-primary" />}
+            progress={productionStatus.progress || 0}
+            currentStep={productionStatus.currentStep || productionStatus.current_step || "Подготовка..."}
+            generated={0}
+            total={0}
+          />
+        </>
+      )}
+
+      {status === "completed" && (
+        <CompletedSection
+          project={project}
+          scenesCount={timings?.frameCount || scenes.length}
           onDownloadJSON={handleDownloadJSON}
         />
       )}
@@ -297,32 +328,44 @@ function StepProgress({ status }: { status: string }) {
   const steps = [
     { key: "scenario", label: "Сценарий", done: true },
     {
+      key: "timings",
+      label: "Тайминги",
+      done: ["timings_ready", "images_generating", "images_ready", "videos_generating", "videos_ready", "assembling", "completed"].includes(status),
+      active: status === "scenario_ready",
+    },
+    {
       key: "images",
       label: "Изображения",
-      done: ["images_ready", "videos_generating", "videos_ready"].includes(status),
+      done: ["images_ready", "videos_generating", "videos_ready", "assembling", "completed"].includes(status),
       active: status === "images_generating",
     },
     {
       key: "videos",
       label: "Видео",
-      done: status === "videos_ready",
+      done: ["videos_ready", "assembling", "completed"].includes(status),
       active: status === "videos_generating",
+    },
+    {
+      key: "assembly",
+      label: "Склейка",
+      done: status === "completed",
+      active: status === "assembling",
     },
   ];
 
   return (
-    <div className="flex items-center gap-2" data-testid="step-progress">
+    <div className="flex items-center gap-1.5 flex-wrap" data-testid="step-progress">
       {steps.map((step, i) => (
-        <div key={step.key} className="flex items-center gap-2">
+        <div key={step.key} className="flex items-center gap-1.5">
           {i > 0 && (
             <div
-              className={`h-0.5 w-8 ${
+              className={`h-0.5 w-5 ${
                 step.done ? "bg-green-500" : step.active ? "bg-primary" : "bg-muted"
               }`}
             />
           )}
           <div
-            className={`flex items-center gap-1.5 text-sm ${
+            className={`flex items-center gap-1 text-xs ${
               step.done
                 ? "text-green-500 font-medium"
                 : step.active
@@ -332,11 +375,11 @@ function StepProgress({ status }: { status: string }) {
             data-testid={`step-${step.key}`}
           >
             {step.done ? (
-              <CheckCircle2 className="h-4 w-4 shrink-0" />
+              <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
             ) : step.active ? (
-              <Loader2 className="h-4 w-4 shrink-0 animate-spin" />
+              <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" />
             ) : (
-              <div className="h-4 w-4 shrink-0 rounded-full border-2 border-muted-foreground/30" />
+              <div className="h-3.5 w-3.5 shrink-0 rounded-full border-2 border-muted-foreground/30" />
             )}
             <span className="hidden sm:inline">{step.label}</span>
           </div>
@@ -346,53 +389,259 @@ function StepProgress({ status }: { status: string }) {
   );
 }
 
-function ScenarioReadySection({
-  scenesCount,
-  onGenerate,
-  isPending,
-}: {
-  scenesCount: number;
-  onGenerate: () => void;
-  isPending: boolean;
-}) {
+function WhisperUploadSection({ projectId }: { projectId: number }) {
+  const { toast } = useToast();
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const [uploading, setUploading] = useState(false);
+  const [processing, setProcessing] = useState(false);
+  const [uploaded, setUploaded] = useState(false);
+  const [fileName, setFileName] = useState("");
+
+  const handleUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+
+    setUploading(true);
+    try {
+      const formData = new FormData();
+      formData.append("audio", file);
+      formData.append("projectId", String(projectId));
+
+      const res = await fetch("/api/upload-audio", {
+        method: "POST",
+        body: formData,
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.message);
+
+      setUploaded(true);
+      setFileName(file.name);
+      toast({ title: "Файл загружен", description: file.name });
+    } catch (err: any) {
+      toast({
+        title: "Ошибка загрузки",
+        description: err.message,
+        variant: "destructive",
+      });
+    } finally {
+      setUploading(false);
+    }
+  };
+
+  const handleProcess = async () => {
+    setProcessing(true);
+    try {
+      const res = await apiRequest("POST", "/api/process-whisper", { projectId });
+      const data = await res.json();
+      if (!data.success) throw new Error(data.message);
+
+      queryClient.invalidateQueries({ queryKey: ["/api/projects", projectId] });
+      toast({ title: "Тайминги готовы!" });
+    } catch (err: any) {
+      toast({
+        title: "Ошибка Whisper",
+        description: err.message,
+        variant: "destructive",
+      });
+    } finally {
+      setProcessing(false);
+    }
+  };
+
   return (
     <Card>
       <CardContent className="p-6 flex flex-col gap-4">
         <div className="flex items-center gap-3">
-          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-green-500/20">
-            <CheckCircle2 className="h-5 w-5 text-green-500" />
+          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-primary/20">
+            <Mic className="h-5 w-5 text-primary" />
           </div>
           <div>
-            <h2 className="text-lg font-bold" data-testid="text-scenario-ready">
-              Сценарий готов
+            <h2 className="text-lg font-bold" data-testid="text-whisper-step">
+              Обработка таймингов
             </h2>
             <p className="text-sm text-muted-foreground">
-              {scenesCount} сцен готовы к генерации
+              Озвучьте сценарий в 11Labs, скачайте MP3 и загрузите сюда
             </p>
           </div>
         </div>
 
-        <Button
-          onClick={onGenerate}
-          disabled={isPending}
-          className="w-full"
-          data-testid="button-generate-images"
-        >
-          {isPending ? (
-            <Loader2 className="h-4 w-4 mr-2 animate-spin" />
-          ) : (
-            <ImageIcon className="h-4 w-4 mr-2" />
-          )}
-          Сгенерировать изображения
-        </Button>
-
-        <div className="text-sm text-muted-foreground flex flex-col gap-1">
-          <span>{scenesCount} изображений (9:16)</span>
-          <span>Единый визуальный стиль</span>
-          <span>~3-5 минут генерации</span>
+        <div className="bg-muted/50 rounded-lg p-4 text-sm flex flex-col gap-2">
+          <p className="font-medium">Инструкция:</p>
+          <p>1. Скопируйте текст озвучки из сценария ниже</p>
+          <p>2. Озвучьте в ElevenLabs своим голосом</p>
+          <p>3. Скачайте MP3 файл</p>
+          <p>4. Загрузите сюда для анализа таймингов</p>
         </div>
+
+        <input
+          ref={fileInputRef}
+          type="file"
+          accept="audio/*,.mp3,.wav,.m4a"
+          className="hidden"
+          onChange={handleUpload}
+          data-testid="input-audio-upload"
+        />
+
+        {!uploaded ? (
+          <Button
+            variant="outline"
+            onClick={() => fileInputRef.current?.click()}
+            disabled={uploading}
+            className="w-full"
+            data-testid="button-upload-audio"
+          >
+            {uploading ? (
+              <Loader2 className="h-4 w-4 mr-2 animate-spin" />
+            ) : (
+              <Upload className="h-4 w-4 mr-2" />
+            )}
+            Загрузить MP3 из ElevenLabs
+          </Button>
+        ) : (
+          <div className="flex flex-col gap-3">
+            <div className="flex items-center gap-2 text-sm text-green-500">
+              <CheckCircle2 className="h-4 w-4" />
+              <span data-testid="text-file-uploaded">Файл загружен: {fileName}</span>
+            </div>
+            <Button
+              onClick={handleProcess}
+              disabled={processing}
+              className="w-full"
+              data-testid="button-process-whisper"
+            >
+              {processing ? (
+                <Loader2 className="h-4 w-4 mr-2 animate-spin" />
+              ) : (
+                <Clock className="h-4 w-4 mr-2" />
+              )}
+              Обработать через Whisper
+            </Button>
+          </div>
+        )}
       </CardContent>
     </Card>
+  );
+}
+
+function TimingsReadySection({
+  timings,
+  scenesCount,
+  projectId,
+  onGenerateImages,
+  isPending,
+}: {
+  timings: any;
+  scenesCount: number;
+  projectId: number;
+  onGenerateImages: () => void;
+  isPending: boolean;
+}) {
+  const [showTable, setShowTable] = useState(false);
+
+  return (
+    <div className="flex flex-col gap-4">
+      <Card className="border-green-500/30 bg-green-500/5">
+        <CardContent className="p-6">
+          <div className="flex items-center gap-3 mb-4">
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-green-500/20">
+              <CheckCircle2 className="h-5 w-5 text-green-500" />
+            </div>
+            <div>
+              <h2 className="text-lg font-bold" data-testid="text-timings-ready">
+                Тайминги готовы!
+              </h2>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 gap-3 text-sm">
+            <div className="bg-background/50 rounded-lg p-3">
+              <p className="text-muted-foreground">Общая длина</p>
+              <p className="font-bold text-lg" data-testid="text-total-duration">{timings?.totalDuration || 0} сек</p>
+            </div>
+            <div className="bg-background/50 rounded-lg p-3">
+              <p className="text-muted-foreground">Предложений</p>
+              <p className="font-bold text-lg" data-testid="text-sentence-count">{timings?.sentenceCount || 0}</p>
+            </div>
+            <div className="bg-background/50 rounded-lg p-3">
+              <p className="text-muted-foreground">Кадров</p>
+              <p className="font-bold text-lg" data-testid="text-frame-count">{timings?.frameCount || 0}</p>
+            </div>
+            <div className="bg-background/50 rounded-lg p-3">
+              <p className="text-muted-foreground">Сред. длина кадра</p>
+              <p className="font-bold text-lg" data-testid="text-avg-duration">{timings?.avgFrameDuration || 0} сек</p>
+            </div>
+          </div>
+        </CardContent>
+      </Card>
+
+      <div className="flex gap-2">
+        <button
+          onClick={() => setShowTable(!showTable)}
+          className="flex items-center gap-2 text-sm text-muted-foreground"
+          data-testid="button-toggle-timings"
+        >
+          {showTable ? <EyeOff className="h-4 w-4" /> : <Table className="h-4 w-4" />}
+          {showTable ? "Скрыть таблицу" : "Показать таблицу таймингов"}
+        </button>
+        <a
+          href={`/api/download/${projectId}/timings`}
+          className="flex items-center gap-2 text-sm text-muted-foreground hover:text-foreground"
+          data-testid="link-download-csv"
+        >
+          <Download className="h-4 w-4" />
+          Скачать CSV
+        </a>
+      </div>
+
+      {showTable && timings?.frames && (
+        <Card>
+          <CardContent className="p-4 overflow-x-auto">
+            <table className="w-full text-xs">
+              <thead>
+                <tr className="border-b">
+                  <th className="text-left p-2">#</th>
+                  <th className="text-left p-2">Начало</th>
+                  <th className="text-left p-2">Конец</th>
+                  <th className="text-left p-2">Длит.</th>
+                  <th className="text-left p-2">Текст</th>
+                </tr>
+              </thead>
+              <tbody>
+                {timings.frames.map((frame: any) => (
+                  <tr key={frame.frameNumber} className="border-b border-muted">
+                    <td className="p-2 font-mono">{frame.frameNumber}</td>
+                    <td className="p-2 font-mono">{frame.start.toFixed(1)}с</td>
+                    <td className="p-2 font-mono">{frame.end.toFixed(1)}с</td>
+                    <td className="p-2 font-mono">{frame.duration.toFixed(1)}с</td>
+                    <td className="p-2 max-w-[300px] truncate">{frame.text}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </CardContent>
+        </Card>
+      )}
+
+      <Button
+        onClick={onGenerateImages}
+        disabled={isPending}
+        className="w-full"
+        data-testid="button-generate-images"
+      >
+        {isPending ? (
+          <Loader2 className="h-4 w-4 mr-2 animate-spin" />
+        ) : (
+          <ImageIcon className="h-4 w-4 mr-2" />
+        )}
+        Сгенерировать изображения ({scenesCount} кадров)
+      </Button>
+
+      <div className="text-sm text-muted-foreground flex flex-col gap-1">
+        <span>{scenesCount} изображений (9:16)</span>
+        <span>Единый визуальный стиль</span>
+        <span>~3-5 минут генерации</span>
+      </div>
+    </div>
   );
 }
 
@@ -434,9 +683,11 @@ function GeneratingSection({
 
         <div>
           <div className="flex items-center justify-between text-sm mb-2">
-            <span className="text-muted-foreground">
-              {generated}/{total}
-            </span>
+            {total > 0 && (
+              <span className="text-muted-foreground">
+                {generated}/{total}
+              </span>
+            )}
             <span className="font-medium" data-testid="text-progress-pct">
               {progress}%
             </span>
@@ -476,15 +727,11 @@ function ImagesReadySection({
   scenesCount,
   onGenerateVideos,
   isPending,
-  videoModel,
-  onVideoModelChange,
 }: {
   images: string[];
   scenesCount: number;
   onGenerateVideos: () => void;
   isPending: boolean;
-  videoModel: "kling" | "seedance";
-  onVideoModelChange: (model: "kling" | "seedance") => void;
 }) {
   const validImages = images.filter((u) => u && !u.startsWith("error:"));
   const failedCount = images.length - validImages.length;
@@ -514,35 +761,13 @@ function ImagesReadySection({
       <ImagesGalleryCollapsible images={images} />
 
       <Card>
-        <CardContent className="p-4 flex flex-col gap-3">
-          <p className="text-sm font-medium">Видео-модель</p>
-          <div className="grid grid-cols-2 gap-2" data-testid="video-model-selector">
-            <button
-              onClick={() => onVideoModelChange("kling")}
-              className={`flex flex-col items-center gap-1.5 rounded-lg border-2 p-3 transition-all ${
-                videoModel === "kling"
-                  ? "border-primary bg-primary/10"
-                  : "border-muted hover:border-muted-foreground/30"
-              }`}
-              data-testid="button-select-kling"
-            >
-              <Video className="h-5 w-5" />
-              <span className="text-sm font-semibold">Kling 2.6</span>
-              <span className="text-xs text-muted-foreground text-center">5с на кадр, экономичный</span>
-            </button>
-            <button
-              onClick={() => onVideoModelChange("seedance")}
-              className={`flex flex-col items-center gap-1.5 rounded-lg border-2 p-3 transition-all ${
-                videoModel === "seedance"
-                  ? "border-primary bg-primary/10"
-                  : "border-muted hover:border-muted-foreground/30"
-              }`}
-              data-testid="button-select-seedance"
-            >
-              <Video className="h-5 w-5" />
-              <span className="text-sm font-semibold">Seedance 1.5</span>
-              <span className="text-xs text-muted-foreground text-center">5с на кадр, плавная анимация</span>
-            </button>
+        <CardContent className="p-4 flex flex-col gap-2">
+          <p className="text-sm font-medium">Генерация видео</p>
+          <div className="text-sm text-muted-foreground flex flex-col gap-1">
+            <span>Модель: Seedance 1.5 (720p)</span>
+            <span>Длительность: 4 сек на кадр</span>
+            <span>Количество кадров: {validImages.length}</span>
+            <span>Стоимость: ~$0.07 × {validImages.length} = ~${(0.07 * validImages.length).toFixed(2)}</span>
           </div>
         </CardContent>
       </Card>
@@ -558,8 +783,257 @@ function ImagesReadySection({
         ) : (
           <PlayCircle className="h-4 w-4 mr-2" />
         )}
-        Сгенерировать видео ({videoModel === "kling" ? "Kling 2.6" : "Seedance 1.5"})
+        Сгенерировать видео (Seedance 1.5)
       </Button>
+    </div>
+  );
+}
+
+function AssemblySection({
+  project,
+  projectId,
+}: {
+  project: Project;
+  projectId: number;
+}) {
+  const { toast } = useToast();
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const [assembling, setAssembling] = useState(false);
+  const timings = project.timings as any;
+  const validImages = (project.images || []).filter((u: string) => u && !u.startsWith("error:"));
+  const validVideos = (project.videos || []).filter((u: string) => u && !u.startsWith("error:"));
+  const hasAudio = !!project.audio;
+
+  const handleAssemble = async (file?: File) => {
+    setAssembling(true);
+    try {
+      const formData = new FormData();
+      formData.append("projectId", String(projectId));
+      if (file) {
+        formData.append("audio", file);
+      }
+
+      const res = await fetch("/api/assemble-video", {
+        method: "POST",
+        body: formData,
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.message);
+
+      queryClient.invalidateQueries({ queryKey: ["/api/projects", projectId] });
+      queryClient.invalidateQueries({ queryKey: ["/api/production-status", projectId] });
+      toast({ title: "Склейка запущена!" });
+    } catch (err: any) {
+      toast({
+        title: "Ошибка",
+        description: err.message,
+        variant: "destructive",
+      });
+    } finally {
+      setAssembling(false);
+    }
+  };
+
+  const handleFileSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (file) {
+      handleAssemble(file);
+    }
+  };
+
+  return (
+    <div className="flex flex-col gap-4">
+      <ImagesGalleryCollapsible images={project.images || []} />
+      <VideosGalleryCollapsible videos={project.videos || []} />
+
+      <Card>
+        <CardContent className="p-6 flex flex-col gap-4">
+          <div className="flex items-center gap-3">
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-primary/20">
+              <Film className="h-5 w-5 text-primary" />
+            </div>
+            <div>
+              <h2 className="text-lg font-bold" data-testid="text-assembly-step">
+                Финальная склейка
+              </h2>
+            </div>
+          </div>
+
+          <div className="flex flex-col gap-2 text-sm">
+            <div className="flex items-center gap-2">
+              <CheckCircle2 className="h-4 w-4 text-green-500 shrink-0" />
+              <span>Сценарий: {timings?.sentenceCount || "—"} строк</span>
+            </div>
+            <div className="flex items-center gap-2">
+              <CheckCircle2 className="h-4 w-4 text-green-500 shrink-0" />
+              <span>Тайминги: {timings?.frameCount || "—"} кадров по ~{timings?.avgFrameDuration || "—"} сек</span>
+            </div>
+            <div className="flex items-center gap-2">
+              <CheckCircle2 className="h-4 w-4 text-green-500 shrink-0" />
+              <span>Изображения: {validImages.length} готовы</span>
+            </div>
+            <div className="flex items-center gap-2">
+              <CheckCircle2 className="h-4 w-4 text-green-500 shrink-0" />
+              <span>Видео: {validVideos.length} готовы (по 4 сек)</span>
+            </div>
+            <div className="flex items-center gap-2">
+              {hasAudio ? (
+                <CheckCircle2 className="h-4 w-4 text-green-500 shrink-0" />
+              ) : (
+                <Clock className="h-4 w-4 text-muted-foreground shrink-0" />
+              )}
+              <span>Аудио: {hasAudio ? "загружено" : "нужно загрузить"}</span>
+            </div>
+          </div>
+
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept="audio/*,.mp3,.wav,.m4a"
+            className="hidden"
+            onChange={handleFileSelect}
+            data-testid="input-assembly-audio"
+          />
+
+          {hasAudio ? (
+            <Button
+              onClick={() => handleAssemble()}
+              disabled={assembling}
+              className="w-full"
+              data-testid="button-assemble"
+            >
+              {assembling ? (
+                <Loader2 className="h-4 w-4 mr-2 animate-spin" />
+              ) : (
+                <Film className="h-4 w-4 mr-2" />
+              )}
+              Собрать финальный ролик
+            </Button>
+          ) : (
+            <Button
+              onClick={() => fileInputRef.current?.click()}
+              disabled={assembling}
+              className="w-full"
+              data-testid="button-upload-assembly-audio"
+            >
+              {assembling ? (
+                <Loader2 className="h-4 w-4 mr-2 animate-spin" />
+              ) : (
+                <Upload className="h-4 w-4 mr-2" />
+              )}
+              Загрузить MP3 и собрать ролик
+            </Button>
+          )}
+
+          <p className="text-xs text-muted-foreground text-center">
+            Загрузите тот же MP3 из ElevenLabs. FFmpeg обрежет видео под тайминги и наложит аудио.
+          </p>
+        </CardContent>
+      </Card>
+    </div>
+  );
+}
+
+function CompletedSection({
+  project,
+  scenesCount,
+  onDownloadJSON,
+}: {
+  project: Project;
+  scenesCount: number;
+  onDownloadJSON: () => void;
+}) {
+  const validImages = (project.images || []).filter(
+    (u: string) => u && !u.startsWith("error:")
+  );
+  const validVideos = (project.videos || []).filter(
+    (u: string) => u && !u.startsWith("error:")
+  );
+
+  return (
+    <div className="flex flex-col gap-4">
+      <Card className="border-green-500/30 bg-green-500/5">
+        <CardContent className="p-6">
+          <div className="flex items-center gap-3">
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-green-500/20">
+              <CheckCircle2 className="h-5 w-5 text-green-500" />
+            </div>
+            <div>
+              <h2 className="text-lg font-bold" data-testid="text-completed">
+                Всё готово!
+              </h2>
+              <p className="text-sm text-muted-foreground">
+                {validImages.length} изображений, {validVideos.length} видео, финальный ролик собран
+              </p>
+            </div>
+          </div>
+        </CardContent>
+      </Card>
+
+      {project.finalVideo && (
+        <Card className="border-primary/30">
+          <CardContent className="p-6 flex flex-col gap-3 items-center">
+            <Film className="h-8 w-8 text-primary" />
+            <h3 className="font-bold">Финальный ролик</h3>
+            <a href={`/api/download/${project.id}/final`} data-testid="button-download-final">
+              <Button>
+                <Download className="h-4 w-4 mr-2" />
+                Скачать final_video.mp4
+              </Button>
+            </a>
+          </CardContent>
+        </Card>
+      )}
+
+      <ImagesGalleryCollapsible images={project.images || []} />
+      <VideosGalleryCollapsible videos={project.videos || []} />
+
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+        <DownloadCard
+          icon={Image}
+          title="Изображения"
+          subtitle={`${validImages.length} файлов`}
+          buttonText="Скачать ссылки"
+          testId="download-images"
+          onClick={() => {
+            if (validImages.length > 0) {
+              const text = validImages.join("\n");
+              const blob = new Blob([text], { type: "text/plain" });
+              const link = document.createElement("a");
+              link.href = URL.createObjectURL(blob);
+              link.download = `images_${project.id}.txt`;
+              link.click();
+              URL.revokeObjectURL(link.href);
+            }
+          }}
+        />
+        <DownloadCard
+          icon={Video}
+          title="Видео"
+          subtitle={`${validVideos.length} файлов`}
+          buttonText="Скачать ссылки"
+          testId="download-videos"
+          onClick={() => {
+            if (validVideos.length > 0) {
+              const text = validVideos.join("\n");
+              const blob = new Blob([text], { type: "text/plain" });
+              const link = document.createElement("a");
+              link.href = URL.createObjectURL(blob);
+              link.download = `videos_${project.id}.txt`;
+              link.click();
+              URL.revokeObjectURL(link.href);
+            }
+          }}
+        />
+        <DownloadCard
+          icon={FileText}
+          title="Сценарий"
+          subtitle="JSON файл"
+          buttonText="Скачать JSON"
+          testId="download-json"
+          onClick={onDownloadJSON}
+        />
+      </div>
     </div>
   );
 }
@@ -641,95 +1115,6 @@ function VideosGalleryCollapsible({ videos }: { videos: string[] }) {
           ))}
         </div>
       )}
-    </div>
-  );
-}
-
-function AllDoneSection({
-  project,
-  scenesCount,
-  onDownloadJSON,
-}: {
-  project: Project;
-  scenesCount: number;
-  onDownloadJSON: () => void;
-}) {
-  const validImages = (project.images || []).filter(
-    (u: string) => u && !u.startsWith("error:")
-  );
-  const validVideos = (project.videos || []).filter(
-    (u: string) => u && !u.startsWith("error:")
-  );
-
-  return (
-    <div className="flex flex-col gap-4">
-      <Card className="border-green-500/30 bg-green-500/5">
-        <CardContent className="p-6">
-          <div className="flex items-center gap-3">
-            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-green-500/20">
-              <CheckCircle2 className="h-5 w-5 text-green-500" />
-            </div>
-            <div>
-              <h2 className="text-lg font-bold" data-testid="text-all-done">
-                Всё готово!
-              </h2>
-              <p className="text-sm text-muted-foreground">
-                {validImages.length} изображений, {validVideos.length} видео
-              </p>
-            </div>
-          </div>
-        </CardContent>
-      </Card>
-
-      <ImagesGalleryCollapsible images={project.images || []} />
-      <VideosGalleryCollapsible videos={project.videos || []} />
-
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-        <DownloadCard
-          icon={Image}
-          title="Изображения"
-          subtitle={`${validImages.length} файлов`}
-          buttonText="Скачать ссылки"
-          testId="download-images"
-          onClick={() => {
-            if (validImages.length > 0) {
-              const text = validImages.join("\n");
-              const blob = new Blob([text], { type: "text/plain" });
-              const link = document.createElement("a");
-              link.href = URL.createObjectURL(blob);
-              link.download = `images_${project.id}.txt`;
-              link.click();
-              URL.revokeObjectURL(link.href);
-            }
-          }}
-        />
-        <DownloadCard
-          icon={Video}
-          title="Видео"
-          subtitle={`${validVideos.length} файлов`}
-          buttonText="Скачать ссылки"
-          testId="download-videos"
-          onClick={() => {
-            if (validVideos.length > 0) {
-              const text = validVideos.join("\n");
-              const blob = new Blob([text], { type: "text/plain" });
-              const link = document.createElement("a");
-              link.href = URL.createObjectURL(blob);
-              link.download = `videos_${project.id}.txt`;
-              link.click();
-              URL.revokeObjectURL(link.href);
-            }
-          }}
-        />
-        <DownloadCard
-          icon={FileText}
-          title="Сценарий"
-          subtitle="JSON файл"
-          buttonText="Скачать JSON"
-          testId="download-json"
-          onClick={onDownloadJSON}
-        />
-      </div>
     </div>
   );
 }

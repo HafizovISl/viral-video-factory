@@ -144,40 +144,22 @@ export async function generateImage(prompt: string, aspectRatio = "9:16"): Promi
   return urls[0];
 }
 
-export type VideoModel = "kling" | "seedance";
-
 export async function generateVideo(
   imageUrls: string[],
   prompt: string,
-  videoModel: VideoModel = "kling",
-  duration: number = 5,
-  mode: string = "std"
+  duration: number = 4
 ): Promise<string> {
-  let model: string;
-  let input: Record<string, any>;
-
-  if (videoModel === "kling") {
-    model = "kling-2.6/image-to-video";
-    input = {
-      prompt,
-      image_urls: imageUrls,
-      duration: String(duration),
-      sound: false,
-    };
-    console.log(`[Kie.ai] Kling 2.6: ${imageUrls.length} image(s), ${duration}s`);
-  } else {
-    model = "bytedance/seedance-1.5-pro";
-    input = {
-      prompt,
-      input_urls: imageUrls,
-      aspect_ratio: "9:16",
-      resolution: "720p",
-      duration: String(duration),
-      fixed_lens: false,
-      generate_audio: false,
-    };
-    console.log(`[Kie.ai] Seedance 1.5: ${imageUrls.length} image(s), ${duration}s`);
-  }
+  const model = "bytedance/seedance-1.5-pro";
+  const input: Record<string, any> = {
+    prompt,
+    input_urls: imageUrls,
+    aspect_ratio: "9:16",
+    resolution: "720p",
+    duration: String(duration),
+    fixed_lens: false,
+    generate_audio: false,
+  };
+  console.log(`[Kie.ai] Seedance 1.5: ${imageUrls.length} image(s), ${duration}s`);
 
   for (let attempt = 1; attempt <= 3; attempt++) {
     const taskId = await createTask(model, input);

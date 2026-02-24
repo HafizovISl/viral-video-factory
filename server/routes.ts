@@ -11,10 +11,28 @@ import {
   generateVoiceover,
   checkCredits,
   runConcurrent,
-  type VideoModel,
 } from "./kieai";
+import multer from "multer";
+import OpenAI from "openai";
+import fs from "fs";
+import path from "path";
+import ffmpeg from "fluent-ffmpeg";
 
 const cancelledProjects = new Set<number>();
+
+const upload = multer({
+  dest: "/tmp/uploads/",
+  limits: { fileSize: 100 * 1024 * 1024 },
+  fileFilter: (_req, file, cb) => {
+    if (file.mimetype.startsWith("audio/") || file.originalname.endsWith(".mp3") || file.originalname.endsWith(".wav") || file.originalname.endsWith(".m4a")) {
+      cb(null, true);
+    } else {
+      cb(new Error("Only audio files are allowed"));
+    }
+  },
+});
+
+const openai = new OpenAI({ apiKey: process.env.OPENAI_API_KEY });
 
 const projectIdSchema = z.object({
   projectId: z.union([z.string(), z.number()]).transform((val) => {
@@ -386,6 +404,13 @@ ${usedTopicsBlock}
           envKey: "CLAUDE_API_KEY",
         },
         {
+          id: "openai",
+          name: "OpenAI Whisper",
+          description: "Анализ таймингов аудио",
+          configured: !!process.env.OPENAI_API_KEY,
+          envKey: "OPENAI_API_KEY",
+        },
+        {
           id: "kieai",
           name: "Kie.ai (Nano Banana)",
           description: "Генерация изображений",
@@ -393,16 +418,9 @@ ${usedTopicsBlock}
           envKey: "KIEAI_API_KEY",
         },
         {
-          id: "kling",
-          name: "Kie.ai (Kling 2.6)",
-          description: "Анимация видео — высокое качество",
-          configured: hasKieKey,
-          envKey: "KIEAI_API_KEY",
-        },
-        {
           id: "seedance",
           name: "Kie.ai (Seedance 1.5)",
-          description: "Анимация видео — плавная анимация",
+          description: "Анимация видео (720p, 4с/кадр)",
           configured: hasKieKey,
           envKey: "KIEAI_API_KEY",
         },
@@ -479,7 +497,6 @@ ${usedTopicsBlock}
       }
 
       const id = parsed.data.projectId;
-      const videoModel: VideoModel = req.body.videoModel === "seedance" ? "seedance" : "kling";
       const project = await storage.getProject(id);
 
       if (!project) {
@@ -494,23 +511,22 @@ ${usedTopicsBlock}
         return res.status(400).json({ message: "KIEAI_API_KEY not configured" });
       }
 
-      const modelLabel = videoModel === "kling" ? "Kling 2.6" : "Seedance 1.5";
       await storage.updateProject(id, { status: "videos_generating" });
 
       await storage.updateProductionStatus(id, {
         status: "generating_videos",
         progress: 0,
-        currentStep: `Подготовка к анимации видео (${modelLabel})...`,
+        currentStep: "Подготовка к анимации видео (Seedance 1.5)...",
         videosGenerated: 0,
         videosDone: false,
         error: null,
       });
 
-      generateVideosProcess(id, videoModel).catch((err) => {
+      generateVideosProcess(id).catch((err) => {
         console.error("Video generation process error:", err);
       });
 
-      res.json({ success: true, message: "Video generation started", model: videoModel });
+      res.json({ success: true, message: "Video generation started", model: "seedance" });
     } catch (error: any) {
       console.error("Error starting video generation:", error);
       res.status(500).json({ message: error.message });
@@ -561,9 +577,12 @@ ${usedTopicsBlock}
       cancelledProjects.add(id);
 
       const previousStatus = project.status;
-      let newStatus = "scenario_ready";
+      let newStatus = "timings_ready";
       if (previousStatus === "videos_generating" && project.images && project.images.length > 0) {
         newStatus = "images_ready";
+      }
+      if (!project.timings) {
+        newStatus = "scenario_ready";
       }
 
       await storage.updateProject(id, { status: newStatus });
@@ -578,6 +597,219 @@ ${usedTopicsBlock}
       res.json({ success: true, message: "Generation cancelled", newStatus });
     } catch (error: any) {
       console.error("Error cancelling generation:", error);
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  app.post("/api/upload-audio", upload.single("audio"), async (req, res) => {
+    try {
+      if (!req.file) {
+        return res.status(400).json({ message: "No audio file uploaded" });
+      }
+      const projectId = parseInt(req.body.projectId);
+      if (isNaN(projectId)) {
+        return res.status(400).json({ message: "Invalid project ID" });
+      }
+      const project = await storage.getProject(projectId);
+      if (!project) {
+        fs.unlinkSync(req.file.path);
+        return res.status(404).json({ message: "Project not found" });
+      }
+
+      const ext = path.extname(req.file.originalname) || ".mp3";
+      const newPath = `/tmp/uploads/project_${projectId}_audio${ext}`;
+      fs.renameSync(req.file.path, newPath);
+
+      await storage.updateProject(projectId, { audio: newPath });
+
+      res.json({
+        success: true,
+        filePath: newPath,
+        fileName: req.file.originalname,
+        fileSize: req.file.size,
+      });
+    } catch (error: any) {
+      console.error("Error uploading audio:", error);
+      if (req.file) {
+        try { fs.unlinkSync(req.file.path); } catch {}
+      }
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  app.post("/api/process-whisper", async (req, res) => {
+    try {
+      const parsed = projectIdSchema.safeParse(req.body);
+      if (!parsed.success) {
+        return res.status(400).json({ message: "Invalid request: projectId is required" });
+      }
+      const id = parsed.data.projectId;
+      const project = await storage.getProject(id);
+      if (!project) {
+        return res.status(404).json({ message: "Project not found" });
+      }
+      if (!project.audio) {
+        return res.status(400).json({ message: "No audio file uploaded for this project" });
+      }
+      if (!process.env.OPENAI_API_KEY) {
+        return res.status(400).json({ message: "OPENAI_API_KEY not configured" });
+      }
+
+      const audioPath = project.audio;
+      if (!fs.existsSync(audioPath)) {
+        return res.status(400).json({ message: "Audio file not found on disk" });
+      }
+
+      console.log(`[Whisper] Processing audio for project ${id}: ${audioPath}`);
+
+      const fileStream = fs.createReadStream(audioPath);
+      const whisperResponse = await openai.audio.transcriptions.create({
+        file: fileStream,
+        model: "whisper-1",
+        response_format: "verbose_json",
+        timestamp_granularities: ["segment"],
+      });
+
+      const segments = (whisperResponse as any).segments || [];
+      const totalDuration = (whisperResponse as any).duration || segments[segments.length - 1]?.end || 0;
+      const sentenceCount = segments.length;
+
+      console.log(`[Whisper] Got ${sentenceCount} segments, total duration: ${totalDuration}s`);
+
+      let optimalFrames = Math.round(totalDuration / 3);
+      optimalFrames = Math.max(20, Math.min(30, optimalFrames));
+
+      const frames: any[] = [];
+      const segmentsPerFrame = Math.ceil(sentenceCount / optimalFrames);
+
+      for (let i = 0; i < optimalFrames; i++) {
+        const startIdx = i * segmentsPerFrame;
+        const endIdx = Math.min(startIdx + segmentsPerFrame, sentenceCount);
+        if (startIdx >= sentenceCount) break;
+
+        const frameSegments = segments.slice(startIdx, endIdx);
+        frames.push({
+          frameNumber: i + 1,
+          start: frameSegments[0].start,
+          end: frameSegments[frameSegments.length - 1].end,
+          duration: parseFloat((frameSegments[frameSegments.length - 1].end - frameSegments[0].start).toFixed(2)),
+          text: frameSegments.map((s: any) => s.text).join(" ").trim(),
+          segments: frameSegments,
+        });
+      }
+
+      const timingsData = {
+        totalDuration: parseFloat(totalDuration.toFixed(2)),
+        sentenceCount,
+        frameCount: frames.length,
+        avgFrameDuration: parseFloat((totalDuration / frames.length).toFixed(2)),
+        frames,
+      };
+
+      await storage.updateProject(id, {
+        timings: timingsData,
+        totalScenes: frames.length,
+        totalDuration: Math.round(totalDuration),
+        status: "timings_ready",
+      });
+
+      console.log(`[Whisper] Timings processed: ${frames.length} frames, avg ${timingsData.avgFrameDuration}s`);
+
+      res.json({ success: true, timings: timingsData });
+    } catch (error: any) {
+      console.error("Error processing Whisper:", error);
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  app.post("/api/assemble-video", upload.single("audio"), async (req, res) => {
+    try {
+      const projectId = parseInt(req.body.projectId);
+      if (isNaN(projectId)) {
+        return res.status(400).json({ message: "Invalid project ID" });
+      }
+      const project = await storage.getProject(projectId);
+      if (!project) {
+        return res.status(404).json({ message: "Project not found" });
+      }
+      if (!project.videos || project.videos.length === 0) {
+        return res.status(400).json({ message: "No videos generated yet" });
+      }
+      if (!project.timings) {
+        return res.status(400).json({ message: "No timings data — process Whisper first" });
+      }
+
+      let audioPath = project.audio;
+      if (req.file) {
+        const ext = path.extname(req.file.originalname) || ".mp3";
+        audioPath = `/tmp/uploads/project_${projectId}_final_audio${ext}`;
+        fs.renameSync(req.file.path, audioPath);
+        await storage.updateProject(projectId, { audio: audioPath });
+      }
+      if (!audioPath || !fs.existsSync(audioPath)) {
+        return res.status(400).json({ message: "Audio file not found — upload MP3 first" });
+      }
+
+      await storage.updateProject(projectId, { status: "assembling" });
+      await storage.updateProductionStatus(projectId, {
+        status: "assembling",
+        progress: 0,
+        currentStep: "Подготовка к финальной склейке...",
+        error: null,
+      });
+
+      assembleVideoProcess(projectId, audioPath).catch((err) => {
+        console.error("Assembly process error:", err);
+      });
+
+      res.json({ success: true, message: "Video assembly started" });
+    } catch (error: any) {
+      console.error("Error starting assembly:", error);
+      if (req.file) {
+        try { fs.unlinkSync(req.file.path); } catch {}
+      }
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  app.get("/api/download/:projectId/final", async (req, res) => {
+    try {
+      const projectId = parseInt(req.params.projectId);
+      if (isNaN(projectId)) {
+        return res.status(400).json({ message: "Invalid project ID" });
+      }
+      const project = await storage.getProject(projectId);
+      if (!project || !project.finalVideo) {
+        return res.status(404).json({ message: "Final video not found" });
+      }
+      if (!fs.existsSync(project.finalVideo)) {
+        return res.status(404).json({ message: "Final video file not found on disk" });
+      }
+      res.download(project.finalVideo, `final_video_${projectId}.mp4`);
+    } catch (error: any) {
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  app.get("/api/download/:projectId/timings", async (req, res) => {
+    try {
+      const projectId = parseInt(req.params.projectId);
+      if (isNaN(projectId)) {
+        return res.status(400).json({ message: "Invalid project ID" });
+      }
+      const project = await storage.getProject(projectId);
+      if (!project || !project.timings) {
+        return res.status(404).json({ message: "Timings not found" });
+      }
+      const timings = project.timings as any;
+      let csv = "Frame,Start,End,Duration,Text\n";
+      for (const frame of timings.frames) {
+        csv += `${frame.frameNumber},${frame.start.toFixed(1)},${frame.end.toFixed(1)},${frame.duration.toFixed(1)},"${frame.text.replace(/"/g, '""')}"\n`;
+      }
+      res.setHeader("Content-Type", "text/csv");
+      res.setHeader("Content-Disposition", `attachment; filename=timings_project_${projectId}.csv`);
+      res.send(csv);
+    } catch (error: any) {
       res.status(500).json({ message: error.message });
     }
   });
@@ -686,7 +918,7 @@ async function generateImagesProcess(projectId: number) {
   }
 }
 
-async function generateVideosProcess(projectId: number, videoModel: VideoModel = "kling") {
+async function generateVideosProcess(projectId: number) {
   try {
     cancelledProjects.delete(projectId);
 
@@ -706,12 +938,10 @@ async function generateVideosProcess(projectId: number, videoModel: VideoModel =
     }
 
     const totalVideos = validPairs.length;
-    const modelLabel = videoModel === "kling" ? "Kling 2.6" : "Seedance 1.5";
-    const videoDuration = 5;
-    const videoMode = videoModel === "kling" ? "std" : "std";
+    const videoDuration = 4;
 
     await storage.updateProductionStatus(projectId, {
-      currentStep: `Анимация видео — ${modelLabel} (0/${totalVideos})...`,
+      currentStep: `Анимация видео — Seedance 1.5 (0/${totalVideos})...`,
       progress: 5,
       estimatedTime: Math.ceil(totalVideos * 0.8),
     });
@@ -724,11 +954,11 @@ async function generateVideosProcess(projectId: number, videoModel: VideoModel =
     const tasks = validPairs.map(({ imageUrl, scene, index }) => async () => {
       if (isCancelled()) return;
       try {
-        const url = await generateVideo([imageUrl], scene.animation_prompt, videoModel, videoDuration, videoMode);
+        const url = await generateVideo([imageUrl], scene.animation_prompt, videoDuration);
         videos[index] = url;
-        console.log(`[Video ${index + 1}/${totalVideos}] Done (${modelLabel}): ${url.substring(0, 60)}...`);
+        console.log(`[Video ${index + 1}/${totalVideos}] Done (Seedance 1.5): ${url.substring(0, 60)}...`);
       } catch (err: any) {
-        console.error(`[Video ${index + 1}/${totalVideos}] Failed (${modelLabel}):`, err.message);
+        console.error(`[Video ${index + 1}/${totalVideos}] Failed (Seedance 1.5):`, err.message);
         videos[index] = `error:${err.message}`;
       }
 
@@ -738,7 +968,7 @@ async function generateVideosProcess(projectId: number, videoModel: VideoModel =
         await storage.updateProductionStatus(projectId, {
           videosGenerated: completedCount,
           progress: pct,
-          currentStep: `Анимация видео — ${modelLabel} (${completedCount}/${totalVideos})...`,
+          currentStep: `Анимация видео — Seedance 1.5 (${completedCount}/${totalVideos})...`,
         });
       }
     });
@@ -769,7 +999,7 @@ async function generateVideosProcess(projectId: number, videoModel: VideoModel =
     await storage.updateProductionStatus(projectId, {
       videosDone: true,
       progress: 100,
-      currentStep: `Все ${successfulVideos.length} видео готовы! (${modelLabel})`,
+      currentStep: `Все ${successfulVideos.length} видео готовы! (Seedance 1.5)`,
       status: "videos_done",
     });
   } catch (error: any) {
@@ -780,5 +1010,149 @@ async function generateVideosProcess(projectId: number, videoModel: VideoModel =
       currentStep: "Ошибка при анимации видео",
     });
     await storage.updateProject(projectId, { status: "error" });
+  }
+}
+
+async function assembleVideoProcess(projectId: number, audioPath: string) {
+  const tempDir = `/tmp/assembly_${projectId}`;
+  try {
+    if (!fs.existsSync(tempDir)) {
+      fs.mkdirSync(tempDir, { recursive: true });
+    }
+
+    const project = await storage.getProject(projectId);
+    if (!project || !project.videos || !project.timings) return;
+
+    const timings = project.timings as any;
+    const videoUrls = project.videos || [];
+    const frames = timings.frames || [];
+
+    const validPairs: { videoUrl: string; duration: number; index: number }[] = [];
+    for (let i = 0; i < frames.length; i++) {
+      const videoUrl = videoUrls[i];
+      if (videoUrl && !videoUrl.startsWith("error:") && videoUrl !== "") {
+        validPairs.push({
+          videoUrl,
+          duration: frames[i].duration,
+          index: i,
+        });
+      }
+    }
+
+    if (validPairs.length === 0) {
+      throw new Error("No valid video files to assemble");
+    }
+
+    const totalSteps = validPairs.length + 3;
+    let currentStepNum = 0;
+
+    const updateProgress = async (step: string) => {
+      currentStepNum++;
+      const pct = Math.floor((currentStepNum / totalSteps) * 100);
+      await storage.updateProductionStatus(projectId, {
+        progress: pct,
+        currentStep: step,
+      });
+    };
+
+    for (let i = 0; i < validPairs.length; i++) {
+      const { videoUrl, duration, index } = validPairs[i];
+      const downloadPath = path.join(tempDir, `source_${index}.mp4`);
+
+      const response = await fetch(videoUrl);
+      if (!response.ok) throw new Error(`Failed to download video ${index + 1}`);
+      const buffer = Buffer.from(await response.arrayBuffer());
+      fs.writeFileSync(downloadPath, buffer);
+
+      const trimmedPath = path.join(tempDir, `trimmed_${index}.mp4`);
+      await new Promise<void>((resolve, reject) => {
+        ffmpeg(downloadPath)
+          .setStartTime(0)
+          .setDuration(duration)
+          .outputOptions(["-c:v", "libx264", "-c:a", "aac", "-preset", "fast"])
+          .output(trimmedPath)
+          .on("end", () => resolve())
+          .on("error", (err: any) => reject(err))
+          .run();
+      });
+
+      await updateProgress(`Обрезка видео ${i + 1}/${validPairs.length}...`);
+    }
+
+    const fileListContent = validPairs
+      .map(({ index }) => `file '${path.join(tempDir, `trimmed_${index}.mp4`)}'`)
+      .join("\n");
+    const fileListPath = path.join(tempDir, "filelist.txt");
+    fs.writeFileSync(fileListPath, fileListContent);
+
+    const combinedPath = path.join(tempDir, "combined.mp4");
+    await new Promise<void>((resolve, reject) => {
+      ffmpeg()
+        .input(fileListPath)
+        .inputOptions(["-f", "concat", "-safe", "0"])
+        .outputOptions(["-c:v", "libx264", "-c:a", "aac", "-preset", "fast"])
+        .output(combinedPath)
+        .on("end", () => resolve())
+        .on("error", (err: any) => reject(err))
+        .run();
+    });
+    await updateProgress("Склейка всех видео...");
+
+    const outputDir = `/tmp/outputs/project_${projectId}`;
+    if (!fs.existsSync(outputDir)) {
+      fs.mkdirSync(outputDir, { recursive: true });
+    }
+    const finalPath = path.join(outputDir, "final_video.mp4");
+
+    await new Promise<void>((resolve, reject) => {
+      ffmpeg()
+        .input(combinedPath)
+        .input(audioPath)
+        .outputOptions([
+          "-c:v", "libx264",
+          "-c:a", "aac",
+          "-b:a", "192k",
+          "-shortest",
+          "-movflags", "+faststart",
+          "-preset", "fast",
+        ])
+        .output(finalPath)
+        .on("end", () => resolve())
+        .on("error", (err: any) => reject(err))
+        .run();
+    });
+    await updateProgress("Наложение аудио...");
+
+    const stats = fs.statSync(finalPath);
+    const fileSizeMB = parseFloat((stats.size / (1024 * 1024)).toFixed(1));
+
+    await storage.updateProject(projectId, {
+      finalVideo: finalPath,
+      status: "completed",
+    });
+
+    await storage.updateProductionStatus(projectId, {
+      progress: 100,
+      currentStep: `Финальный ролик готов! (${fileSizeMB} MB)`,
+      status: "completed",
+    });
+
+    try {
+      fs.rmSync(tempDir, { recursive: true });
+    } catch {}
+
+    console.log(`[Assembly] Project ${projectId} complete: ${finalPath} (${fileSizeMB} MB)`);
+  } catch (error: any) {
+    console.error("Assembly process error:", error);
+    await storage.updateProductionStatus(projectId, {
+      status: "failed",
+      error: error.message || "Assembly failed",
+      currentStep: "Ошибка при склейке видео",
+    });
+    await storage.updateProject(projectId, { status: "error" });
+
+    try {
+      fs.rmSync(tempDir, { recursive: true });
+    } catch {}
   }
 }
