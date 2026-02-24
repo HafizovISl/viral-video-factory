@@ -672,36 +672,72 @@ ${usedTopicsBlock}
         file: fileStream,
         model: "whisper-1",
         response_format: "verbose_json",
-        timestamp_granularities: ["segment"],
+        timestamp_granularities: ["word", "segment"],
       });
 
+      const words = (whisperResponse as any).words || [];
       const segments = (whisperResponse as any).segments || [];
-      const totalDuration = (whisperResponse as any).duration || segments[segments.length - 1]?.end || 0;
-      const sentenceCount = segments.length;
+      const totalDuration = (whisperResponse as any).duration || 0;
 
-      console.log(`[Whisper] Got ${sentenceCount} segments, total duration: ${totalDuration}s`);
+      console.log(`[Whisper] Got ${words.length} words, ${segments.length} segments, total duration: ${totalDuration}s`);
 
       let optimalFrames = Math.round(totalDuration / 3);
       optimalFrames = Math.max(20, Math.min(30, optimalFrames));
+      const targetFrameDuration = totalDuration / optimalFrames;
+
+      console.log(`[Whisper] Target: ${optimalFrames} frames, ~${targetFrameDuration.toFixed(1)}s each`);
 
       const frames: any[] = [];
-      const segmentsPerFrame = Math.ceil(sentenceCount / optimalFrames);
 
-      for (let i = 0; i < optimalFrames; i++) {
-        const startIdx = i * segmentsPerFrame;
-        const endIdx = Math.min(startIdx + segmentsPerFrame, sentenceCount);
-        if (startIdx >= sentenceCount) break;
+      if (words.length >= optimalFrames) {
+        let currentWords: any[] = [];
+        let frameStart = 0;
 
-        const frameSegments = segments.slice(startIdx, endIdx);
-        frames.push({
-          frameNumber: i + 1,
-          start: frameSegments[0].start,
-          end: frameSegments[frameSegments.length - 1].end,
-          duration: parseFloat((frameSegments[frameSegments.length - 1].end - frameSegments[0].start).toFixed(2)),
-          text: frameSegments.map((s: any) => s.text).join(" ").trim(),
-          segments: frameSegments,
-        });
+        for (let w = 0; w < words.length; w++) {
+          const word = words[w];
+          if (currentWords.length === 0) {
+            frameStart = word.start;
+          }
+          currentWords.push(word);
+
+          const currentDuration = word.end - frameStart;
+          const remainingFrames = optimalFrames - frames.length - 1;
+          const remainingWords = words.length - w - 1;
+          const isLastWord = w === words.length - 1;
+          const shouldSplit = currentDuration >= targetFrameDuration && remainingWords >= remainingFrames;
+
+          if (shouldSplit || isLastWord) {
+            frames.push({
+              frameNumber: frames.length + 1,
+              start: parseFloat(frameStart.toFixed(2)),
+              end: parseFloat(word.end.toFixed(2)),
+              duration: parseFloat((word.end - frameStart).toFixed(2)),
+              text: currentWords.map((cw: any) => cw.word).join(" ").trim(),
+            });
+            currentWords = [];
+          }
+        }
+      } else {
+        const sentenceCount = segments.length;
+        const segmentsPerFrame = Math.max(1, Math.ceil(sentenceCount / optimalFrames));
+
+        for (let i = 0; i < optimalFrames; i++) {
+          const startIdx = i * segmentsPerFrame;
+          const endIdx = Math.min(startIdx + segmentsPerFrame, sentenceCount);
+          if (startIdx >= sentenceCount) break;
+
+          const frameSegments = segments.slice(startIdx, endIdx);
+          frames.push({
+            frameNumber: frames.length + 1,
+            start: parseFloat(frameSegments[0].start.toFixed(2)),
+            end: parseFloat(frameSegments[frameSegments.length - 1].end.toFixed(2)),
+            duration: parseFloat((frameSegments[frameSegments.length - 1].end - frameSegments[0].start).toFixed(2)),
+            text: frameSegments.map((s: any) => s.text).join(" ").trim(),
+          });
+        }
       }
+
+      const sentenceCount = segments.length;
 
       for (let i = 1; i < frames.length; i++) {
         if (frames[i].start < frames[i - 1].end) {
