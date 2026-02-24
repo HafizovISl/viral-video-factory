@@ -622,7 +622,8 @@ ${usedTopicsBlock}
         fs.mkdirSync(uploadsDir, { recursive: true });
       }
       const newPath = path.join(uploadsDir, `project_${projectId}_audio${ext}`);
-      fs.renameSync(req.file.path, newPath);
+      fs.copyFileSync(req.file.path, newPath);
+      try { fs.unlinkSync(req.file.path); } catch {}
 
       await storage.updateProject(projectId, { audio: newPath });
 
@@ -751,7 +752,8 @@ ${usedTopicsBlock}
           fs.mkdirSync(uploadsDir, { recursive: true });
         }
         audioPath = path.join(uploadsDir, `project_${projectId}_audio${ext}`);
-        fs.renameSync(req.file.path, audioPath);
+        fs.copyFileSync(req.file.path, audioPath);
+        try { fs.unlinkSync(req.file.path); } catch {}
         await storage.updateProject(projectId, { audio: audioPath });
       }
       if (!audioPath || !fs.existsSync(audioPath)) {
