@@ -535,6 +535,68 @@ ${excludedBlock}
     }
   });
 
+  app.post("/api/regenerate-image", async (req, res) => {
+    try {
+      const { projectId, frameIndex } = req.body;
+      if (!projectId || frameIndex === undefined) {
+        return res.status(400).json({ message: "projectId and frameIndex are required" });
+      }
+
+      const project = await storage.getProject(projectId);
+      if (!project) {
+        return res.status(404).json({ message: "Project not found" });
+      }
+
+      if (!process.env.KIEAI_API_KEY) {
+        return res.status(400).json({ message: "KIEAI_API_KEY not configured" });
+      }
+
+      const images = (project.images as string[]) || [];
+      const scenario = project.scenario as any;
+      const allScenes = scenario?.scenes || [];
+      const timings = project.timings as any;
+      const timingFrames = timings?.frames || [];
+      const hasFramePrompts = timings?.promptsGenerated && timingFrames.length > 0 && timingFrames[0]?.image_prompt;
+
+      const enforceRules = (prompt: string): string => {
+        if (!prompt.toLowerCase().includes("vertical")) {
+          prompt += ", STRICTLY 9:16 VERTICAL portrait orientation, taller than wide";
+        }
+        if (!prompt.toLowerCase().includes("no text")) {
+          prompt += ", absolutely NO text, NO words, NO letters, NO numbers, NO captions, NO titles, NO watermarks on the image";
+        }
+        return prompt;
+      };
+
+      let prompt: string;
+      if (hasFramePrompts && timingFrames[frameIndex]?.image_prompt) {
+        prompt = enforceRules(timingFrames[frameIndex].image_prompt);
+      } else if (allScenes[frameIndex]?.image_prompt) {
+        prompt = enforceRules(allScenes[frameIndex].image_prompt);
+      } else {
+        prompt = "dark graphic novel illustration, cinematic noir, 9:16 VERTICAL portrait orientation, absolutely NO text NO words NO letters on image";
+      }
+
+      console.log(`[Regenerate] Frame ${frameIndex + 1} for project ${projectId}`);
+
+      const url = await generateImage(prompt, "9:16");
+
+      while (images.length <= frameIndex) {
+        images.push("");
+      }
+      images[frameIndex] = url;
+
+      await storage.updateProject(projectId, { images });
+
+      console.log(`[Regenerate] Frame ${frameIndex + 1} done: ${url.substring(0, 60)}...`);
+
+      res.json({ success: true, url, frameIndex });
+    } catch (error: any) {
+      console.error("Error regenerating image:", error);
+      res.status(500).json({ message: error.message });
+    }
+  });
+
   app.post("/api/generate-videos", async (req, res) => {
     try {
       const parsed = projectIdSchema.safeParse(req.body);
@@ -1252,21 +1314,23 @@ async function generateImagesProcess(projectId: number) {
 
     const MAX_RETRIES = 2;
 
-    const getImagePrompt = (i: number): string => {
-      if (hasFramePrompts && timingFrames[i]?.image_prompt) {
-        let prompt = timingFrames[i].image_prompt;
-        if (!prompt.toLowerCase().includes("vertical")) {
-          prompt += ", STRICTLY 9:16 VERTICAL portrait orientation, taller than wide";
-        }
-        return prompt;
-      }
-      const scene = allScenes[i];
-      if (!scene) return "dark graphic novel illustration, cinematic noir, 9:16 VERTICAL portrait orientation";
-      let prompt = scene.image_prompt;
+    const enforcePromptRules = (prompt: string): string => {
       if (!prompt.toLowerCase().includes("vertical")) {
         prompt += ", STRICTLY 9:16 VERTICAL portrait orientation, taller than wide";
       }
+      if (!prompt.toLowerCase().includes("no text")) {
+        prompt += ", absolutely NO text, NO words, NO letters, NO numbers, NO captions, NO titles, NO watermarks on the image";
+      }
       return prompt;
+    };
+
+    const getImagePrompt = (i: number): string => {
+      if (hasFramePrompts && timingFrames[i]?.image_prompt) {
+        return enforcePromptRules(timingFrames[i].image_prompt);
+      }
+      const scene = allScenes[i];
+      if (!scene) return "dark graphic novel illustration, cinematic noir, 9:16 VERTICAL portrait orientation, absolutely NO text NO words NO letters on image";
+      return enforcePromptRules(scene.image_prompt);
     };
 
     const generateWithRetry = async (i: number) => {

@@ -24,6 +24,7 @@ import {
   Table,
   Type,
   Wand2,
+  RefreshCw,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -260,6 +261,7 @@ export default function ProjectDetail() {
         <ImagesReadySection
           images={project.images || []}
           scenesCount={timings?.frameCount || scenes.length}
+          projectId={projectId!}
           onGenerateVideos={() => generateVideosMutation.mutate()}
           isPending={generateVideosMutation.isPending}
         />
@@ -267,7 +269,7 @@ export default function ProjectDetail() {
 
       {status === "videos_generating" && productionStatus && (
         <>
-          <ImagesGalleryCollapsible images={project.images || []} />
+          <ImagesGalleryCollapsible images={project.images || []} projectId={projectId!} />
           <GeneratingSection
             title="Анимация видео"
             icon={<PlayCircle className="h-5 w-5 text-primary" />}
@@ -290,7 +292,7 @@ export default function ProjectDetail() {
 
       {status === "assembling" && productionStatus && (
         <>
-          <ImagesGalleryCollapsible images={project.images || []} />
+          <ImagesGalleryCollapsible images={project.images || []} projectId={projectId!} />
           <VideosGalleryCollapsible videos={project.videos || []} />
           <GeneratingSection
             title="Финальная склейка"
@@ -807,11 +809,13 @@ function GeneratingSection({
 function ImagesReadySection({
   images,
   scenesCount,
+  projectId,
   onGenerateVideos,
   isPending,
 }: {
   images: string[];
   scenesCount: number;
+  projectId: number;
   onGenerateVideos: () => void;
   isPending: boolean;
 }) {
@@ -840,7 +844,7 @@ function ImagesReadySection({
         </CardContent>
       </Card>
 
-      <ImagesGalleryCollapsible images={images} />
+      <ImagesGalleryCollapsible images={images} projectId={projectId} />
 
       <Card>
         <CardContent className="p-4 flex flex-col gap-2">
@@ -925,7 +929,7 @@ function AssemblySection({
 
   return (
     <div className="flex flex-col gap-4">
-      <ImagesGalleryCollapsible images={project.images || []} />
+      <ImagesGalleryCollapsible images={project.images || []} projectId={projectId} />
       <VideosGalleryCollapsible videos={project.videos || []} />
 
       <Card>
@@ -1145,7 +1149,7 @@ function CompletedSection({
         </CardContent>
       </Card>
 
-      <ImagesGalleryCollapsible images={project.images || []} />
+      <ImagesGalleryCollapsible images={project.images || []} projectId={projectId} />
       <VideosGalleryCollapsible videos={project.videos || []} />
 
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
@@ -1251,7 +1255,7 @@ function SubtitlesReadySection({ project, projectId, onDownloadJSON }: { project
         </Card>
       )}
 
-      <ImagesGalleryCollapsible images={project.images || []} />
+      <ImagesGalleryCollapsible images={project.images || []} projectId={projectId} />
       <VideosGalleryCollapsible videos={project.videos || []} />
 
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
@@ -1267,11 +1271,42 @@ function SubtitlesReadySection({ project, projectId, onDownloadJSON }: { project
   );
 }
 
-function ImagesGalleryCollapsible({ images }: { images: string[] }) {
+function ImagesGalleryCollapsible({ images, projectId }: { images: string[]; projectId?: number }) {
   const [open, setOpen] = useState(false);
-  const validImages = images.filter((u) => u && !u.startsWith("error:"));
+  const [regeneratingIdx, setRegeneratingIdx] = useState<number | null>(null);
+  const [localImages, setLocalImages] = useState(images);
+  const { toast } = useToast();
 
-  if (validImages.length === 0) return null;
+  useEffect(() => {
+    setLocalImages(images);
+  }, [images]);
+
+  const validCount = localImages.filter((u) => u && !u.startsWith("error:")).length;
+
+  if (validCount === 0) return null;
+
+  const handleRegenerate = async (originalIndex: number) => {
+    if (!projectId || regeneratingIdx !== null) return;
+    setRegeneratingIdx(originalIndex);
+    try {
+      const response = await apiRequest("POST", "/api/regenerate-image", {
+        projectId,
+        frameIndex: originalIndex,
+      });
+      const data = await response.json();
+      if (data.success && data.url) {
+        const updated = [...localImages];
+        updated[originalIndex] = data.url;
+        setLocalImages(updated);
+        queryClient.invalidateQueries({ queryKey: ["/api/projects", projectId] });
+        toast({ title: `Кадр ${originalIndex + 1} перегенерирован` });
+      }
+    } catch (err: any) {
+      toast({ title: "Ошибка перегенерации", description: err.message, variant: "destructive" });
+    } finally {
+      setRegeneratingIdx(null);
+    }
+  };
 
   return (
     <div>
@@ -1281,28 +1316,56 @@ function ImagesGalleryCollapsible({ images }: { images: string[] }) {
         data-testid="button-toggle-gallery"
       >
         {open ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-        {open ? "Скрыть галерею" : `Показать галерею (${validImages.length})`}
+        {open ? "Скрыть галерею" : `Показать галерею (${validCount})`}
       </button>
 
       {open && (
         <div className="mt-3 grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 gap-2">
-          {validImages.map((url, i) => (
-            <a
-              key={i}
-              href={url}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="block aspect-[9/16] rounded-md overflow-hidden bg-muted hover-elevate"
-              data-testid={`gallery-image-${i}`}
-            >
-              <img
-                src={url}
-                alt={`Scene ${i + 1}`}
-                className="w-full h-full object-cover"
-                loading="lazy"
-              />
-            </a>
-          ))}
+          {localImages.map((url, i) => {
+            if (!url || url.startsWith("error:")) return null;
+            const isRegenerating = regeneratingIdx === i;
+            return (
+              <div key={i} className="relative group">
+                <a
+                  href={url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="block aspect-[9/16] rounded-md overflow-hidden bg-muted hover-elevate"
+                  data-testid={`gallery-image-${i}`}
+                >
+                  <img
+                    src={url}
+                    alt={`Кадр ${i + 1}`}
+                    className={`w-full h-full object-cover ${isRegenerating ? "opacity-30" : ""}`}
+                    loading="lazy"
+                  />
+                </a>
+                {isRegenerating && (
+                  <div className="absolute inset-0 flex items-center justify-center">
+                    <Loader2 className="h-6 w-6 animate-spin text-primary" />
+                  </div>
+                )}
+                {projectId && (
+                  <button
+                    onClick={(e) => {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      handleRegenerate(i);
+                    }}
+                    disabled={regeneratingIdx !== null}
+                    className="absolute top-1 right-1 p-1 rounded-full bg-black/60 text-white opacity-0 group-hover:opacity-100 transition-opacity hover:bg-black/80 disabled:opacity-50"
+                    title="Перегенерировать"
+                    data-testid={`button-regenerate-image-${i}`}
+                  >
+                    <RefreshCw className="h-3.5 w-3.5" />
+                  </button>
+                )}
+                <span className="absolute bottom-1 left-1 text-[10px] bg-black/60 text-white px-1 rounded">
+                  {i + 1}
+                </span>
+              </div>
+            );
+          })}
         </div>
       )}
     </div>
