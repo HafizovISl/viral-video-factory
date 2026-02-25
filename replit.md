@@ -87,7 +87,9 @@ All services use the same unified Kie.ai Market API:
 - **Step-by-step production**: scenario → timings → (frame prompts) → images → videos → assembly → subtitles → done
 - **Crossfade transitions**: 0.3s fade-in/fade-out between clips for smooth transitions
 - **Seedance 1.5 only**: 4-second videos at 720p, 9:16 aspect ratio
-- **FFmpeg assembly**: Download videos, trim to exact timings, crossfade, concatenate, overlay audio, produce final MP4
+- **FFmpeg assembly**: Download videos, adapt each to exact timing (trim if ≤4s, slow-motion if >4s), crossfade, concatenate with gap-fill, overlay audio, produce final MP4
+- **Smart timing sync**: Each video segment covers from its frame start to next frame start (no gaps), slow-motion fills frames >4s
+- **Image regeneration**: Per-frame regenerate button with parallel support, overrides persist in DB
 - **Subtitles**: 10 subtitle styles (classic, bold yellow, box black, box red, neon cyan, etc.), burned via FFmpeg
 - **Real-time progress**: Polling-based progress updates during each step
 - **Image/Video galleries**: Collapsible galleries to preview generated content

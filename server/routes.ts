@@ -849,11 +849,14 @@ ${excludedBlock}
 ПРАВИЛА ГРУППИРОВКИ:
 1. Каждый кадр = одна СЦЕНА или одна МЫСЛЬ (1-3 предложения)
 2. НЕ механически делить, а по ЛОГИКЕ повествования
-3. Длина кадра: 3-6 секунд (по таймингам)
-4. Хук (первые 1-2 кадра) может быть коротким — одно яркое предложение
-5. Короткие предложения (<3 слов) ОБЪЕДИНЯЙ с соседними: "Крахмал, это углеводы." + "Это калории." + "Это шанс дожить до завтра." = один кадр
-6. Длинные предложения (>20 слов) могут быть отдельным кадром
+3. СТРОГО: длина кадра 3-6 секунд. НИКОГДА меньше 2 секунд! НИКОГДА больше 7 секунд!
+4. Хук (первые 1-2 кадра) может быть 3-4 секунды — одно яркое предложение
+5. Короткие предложения (<3 слов, <2 секунд) ОБЯЗАТЕЛЬНО ОБЪЕДИНЯЙ с соседними!
+   Пример: "Но это еда." (0.8с) → объединить с предыдущим или следующим
+   Пример: "Крахмал, это углеводы." + "Это калории." + "Это шанс дожить до завтра." = один кадр
+6. Длинные предложения (>20 слов) могут быть отдельным кадром, но не больше 6-7 секунд
 7. Не разрывай логически связанные предложения
+8. Проверяй итоговую длину каждого кадра — если <2с или >7с, перегруппируй!
 
 ПРЕДЛОЖЕНИЯ С ТАЙМИНГАМИ:
 ${rawSentences.map((s, i) => `[${i + 1}] ${s.start.toFixed(1)}-${s.end.toFixed(1)}s: "${s.text}"`).join("\n")}
@@ -961,6 +964,33 @@ ${rawSentences.map((s, i) => `[${i + 1}] ${s.start.toFixed(1)}-${s.end.toFixed(1
           frames[i].start = frames[i - 1].end;
           frames[i].duration = parseFloat((frames[i].end - frames[i].start).toFixed(2));
         }
+      }
+
+      // Post-process: merge too-short frames (<2s) with neighbors
+      const MIN_FRAME_DURATION = 2.0;
+      let mergedFrames: any[] = [];
+      for (let i = 0; i < frames.length; i++) {
+        const f = frames[i];
+        if (f.duration < MIN_FRAME_DURATION && mergedFrames.length > 0) {
+          const prev = mergedFrames[mergedFrames.length - 1];
+          prev.end = f.end;
+          prev.duration = parseFloat((prev.end - prev.start).toFixed(2));
+          prev.text = prev.text + " " + f.text;
+          console.log(`[Whisper] Merged short frame (${f.duration.toFixed(1)}s) "${f.text.substring(0, 40)}..." into previous`);
+        } else if (f.duration < MIN_FRAME_DURATION && mergedFrames.length === 0 && i + 1 < frames.length) {
+          frames[i + 1].start = f.start;
+          frames[i + 1].duration = parseFloat((frames[i + 1].end - frames[i + 1].start).toFixed(2));
+          frames[i + 1].text = f.text + " " + frames[i + 1].text;
+          console.log(`[Whisper] Merged short frame (${f.duration.toFixed(1)}s) "${f.text.substring(0, 40)}..." into next`);
+        } else {
+          mergedFrames.push({ ...f });
+        }
+      }
+
+      if (mergedFrames.length >= 3) {
+        console.log(`[Whisper] After merge: ${frames.length} → ${mergedFrames.length} frames`);
+        frames.length = 0;
+        frames.push(...mergedFrames);
       }
 
       const validFrames = frames.filter((f: any) => f.duration > 0.3);
@@ -1596,31 +1626,57 @@ async function assembleVideoProcess(projectId: number, audioPath: string) {
     };
 
     const FADE_DURATION = 0.3;
+    const SOURCE_VIDEO_DURATION = 4.0;
+    const totalDuration = timings.totalDuration || frames[frames.length - 1].end;
 
     for (let i = 0; i < validPairs.length; i++) {
-      const { videoUrl, duration, index } = validPairs[i];
-      const downloadPath = path.join(tempDir, `source_${index}.mp4`);
+      const pair = validPairs[i];
+      const frame = frames[pair.index];
+      const nextFrame = (i + 1 < validPairs.length) ? frames[validPairs[i + 1].index] : null;
 
-      const response = await fetch(videoUrl);
-      if (!response.ok) throw new Error(`Failed to download video ${index + 1}`);
+      const segmentStart = frame.start;
+      const segmentEnd = nextFrame ? nextFrame.start : Math.max(frame.end, totalDuration);
+      const segmentDuration = Math.max(0.5, segmentEnd - segmentStart);
+
+      console.log(`[Assembly] Frame ${pair.index + 1}: ${segmentStart.toFixed(1)}s-${segmentEnd.toFixed(1)}s = ${segmentDuration.toFixed(1)}s (original frame: ${pair.duration.toFixed(1)}s)`);
+
+      const downloadPath = path.join(tempDir, `source_${pair.index}.mp4`);
+      const response = await fetch(pair.videoUrl);
+      if (!response.ok) throw new Error(`Failed to download video ${pair.index + 1}`);
       const buffer = Buffer.from(await response.arrayBuffer());
       fs.writeFileSync(downloadPath, buffer);
 
-      const trimmedPath = path.join(tempDir, `trimmed_${index}.mp4`);
-      const fadeOutStart = Math.max(0, duration - FADE_DURATION);
+      const trimmedPath = path.join(tempDir, `trimmed_${pair.index}.mp4`);
+      const fadeOutStart = Math.max(0, segmentDuration - FADE_DURATION);
       const fadeFilter = `fade=in:st=0:d=${FADE_DURATION},fade=out:st=${fadeOutStart}:d=${FADE_DURATION}`;
 
-      await new Promise<void>((resolve, reject) => {
-        ffmpeg(downloadPath)
-          .setStartTime(0)
-          .setDuration(duration)
-          .videoFilters(fadeFilter)
-          .outputOptions(["-c:v", "libx264", "-c:a", "aac", "-preset", "fast", "-pix_fmt", "yuv420p"])
-          .output(trimmedPath)
-          .on("end", () => resolve())
-          .on("error", (err: any) => reject(err))
-          .run();
-      });
+      if (segmentDuration <= SOURCE_VIDEO_DURATION) {
+        await new Promise<void>((resolve, reject) => {
+          ffmpeg(downloadPath)
+            .setStartTime(0)
+            .setDuration(segmentDuration)
+            .videoFilters(fadeFilter)
+            .outputOptions(["-c:v", "libx264", "-c:a", "aac", "-preset", "fast", "-pix_fmt", "yuv420p"])
+            .output(trimmedPath)
+            .on("end", () => resolve())
+            .on("error", (err: any) => reject(err))
+            .run();
+        });
+      } else {
+        const slowFactor = segmentDuration / SOURCE_VIDEO_DURATION;
+        const ptsMultiplier = slowFactor.toFixed(4);
+        console.log(`[Assembly] Frame ${pair.index + 1}: slow-motion ${SOURCE_VIDEO_DURATION}s → ${segmentDuration.toFixed(1)}s (${ptsMultiplier}x PTS)`);
+        const slowFilter = `setpts=${ptsMultiplier}*PTS,${fadeFilter}`;
+        await new Promise<void>((resolve, reject) => {
+          ffmpeg(downloadPath)
+            .videoFilters(slowFilter)
+            .outputOptions(["-c:v", "libx264", "-an", "-preset", "fast", "-pix_fmt", "yuv420p", "-t", segmentDuration.toFixed(2)])
+            .output(trimmedPath)
+            .on("end", () => resolve())
+            .on("error", (err: any) => reject(err))
+            .run();
+        });
+      }
 
       await updateProgress(`Обрезка и переходы ${i + 1}/${validPairs.length}...`);
     }
