@@ -1274,14 +1274,11 @@ function SubtitlesReadySection({ project, projectId, onDownloadJSON }: { project
 function ImagesGalleryCollapsible({ images, projectId }: { images: string[]; projectId?: number }) {
   const [open, setOpen] = useState(false);
   const [regeneratingSet, setRegeneratingSet] = useState<Set<number>>(new Set());
-  const [localImages, setLocalImages] = useState(images);
+  const [overrides, setOverrides] = useState<Map<number, string>>(new Map());
   const { toast } = useToast();
 
-  useEffect(() => {
-    setLocalImages(images);
-  }, [images]);
-
-  const validCount = localImages.filter((u) => u && !u.startsWith("error:")).length;
+  const mergedImages = images.map((url, i) => overrides.has(i) ? overrides.get(i)! : url);
+  const validCount = mergedImages.filter((u) => u && !u.startsWith("error:")).length;
 
   if (validCount === 0) return null;
 
@@ -1295,12 +1292,7 @@ function ImagesGalleryCollapsible({ images, projectId }: { images: string[]; pro
       });
       const data = await response.json();
       if (data.success && data.url) {
-        setLocalImages(prev => {
-          const updated = [...prev];
-          updated[originalIndex] = data.url;
-          return updated;
-        });
-        queryClient.invalidateQueries({ queryKey: ["/api/projects", projectId] });
+        setOverrides(prev => new Map(prev).set(originalIndex, data.url));
         toast({ title: `Кадр ${originalIndex + 1} перегенерирован` });
       }
     } catch (err: any) {
@@ -1333,7 +1325,7 @@ function ImagesGalleryCollapsible({ images, projectId }: { images: string[]; pro
             </div>
           )}
           <div className="mt-3 grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 gap-2">
-            {localImages.map((url, i) => {
+            {mergedImages.map((url, i) => {
               if (!url || url.startsWith("error:")) return null;
               const isRegenerating = regeneratingSet.has(i);
               return (
