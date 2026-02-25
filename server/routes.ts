@@ -723,59 +723,163 @@ ${excludedBlock}
 
       const words = (whisperResponse as any).words || [];
       const segments = (whisperResponse as any).segments || [];
-      const totalDuration = (whisperResponse as any).duration || 0;
+      let totalDuration = (whisperResponse as any).duration || 0;
 
       console.log(`[Whisper] Got ${words.length} words, ${segments.length} segments, total duration: ${totalDuration}s`);
 
-      let optimalFrames = Math.round(totalDuration / 3);
-      optimalFrames = Math.max(15, Math.min(35, optimalFrames));
-      const targetFrameDuration = totalDuration / optimalFrames;
-
-      console.log(`[Whisper] Target: ${optimalFrames} frames, ~${targetFrameDuration.toFixed(1)}s each`);
-
-      const frames: any[] = [];
+      // Step 1: Extract raw sentences from Whisper data
+      const rawSentences: { text: string; start: number; end: number }[] = [];
 
       if (words.length >= 10) {
-        const sentences: { text: string; start: number; end: number }[] = [];
         let currentSentenceWords: any[] = [];
-
         for (let w = 0; w < words.length; w++) {
           const word = words[w];
           currentSentenceWords.push(word);
-
           const wordText = (word.word || "").trim();
           const endsWithPunctuation = /[.!?;:—]$/.test(wordText);
           const isLastWord = w === words.length - 1;
-
           if (endsWithPunctuation || isLastWord) {
-            sentences.push({
-              text: currentSentenceWords.map((cw: any) => (cw.word || "").trim()).join(" ").trim(),
-              start: currentSentenceWords[0].start,
-              end: currentSentenceWords[currentSentenceWords.length - 1].end,
-            });
+            const text = currentSentenceWords.map((cw: any) => (cw.word || "").trim()).join(" ").trim();
+            if (text.length > 0) {
+              rawSentences.push({
+                text,
+                start: currentSentenceWords[0].start,
+                end: currentSentenceWords[currentSentenceWords.length - 1].end,
+              });
+            }
             currentSentenceWords = [];
           }
         }
+        console.log(`[Whisper] Extracted ${rawSentences.length} sentences from ${words.length} words`);
+      }
 
-        console.log(`[Whisper] Found ${sentences.length} sentences from ${words.length} words`);
+      if (rawSentences.length < 5 && segments.length > 0) {
+        rawSentences.length = 0;
+        for (const seg of segments) {
+          const text = (seg.text || "").trim();
+          if (text.length > 0) {
+            rawSentences.push({ text, start: seg.start, end: seg.end });
+          }
+        }
+        console.log(`[Whisper] Fallback: using ${rawSentences.length} segments`);
+      }
 
-        let currentGroup: typeof sentences = [];
+      if (rawSentences.length === 0) {
+        return res.status(400).json({ message: "Whisper не смог распознать текст в аудио. Попробуйте другой файл." });
+      }
+
+      // Fix totalDuration if Whisper reports it wrong
+      const lastSentenceEnd = rawSentences[rawSentences.length - 1].end;
+      if (lastSentenceEnd > totalDuration) {
+        console.log(`[Whisper] Fixing duration: Whisper reported ${totalDuration}s but last sentence ends at ${lastSentenceEnd}s`);
+        totalDuration = lastSentenceEnd;
+      }
+
+      // Step 2: Smart semantic grouping via Claude
+      console.log(`[Whisper] Sending ${rawSentences.length} sentences to Claude for semantic grouping...`);
+
+      const targetFrames = Math.max(14, Math.min(30, Math.round(totalDuration / 4)));
+
+      const groupingPrompt = `Проанализируй текст и тайминги из аудио-транскрипции.
+
+Сгруппируй ${rawSentences.length} предложений в ${targetFrames - 3}-${targetFrames + 3} КАДРОВ по СМЫСЛОВЫМ БЛОКАМ.
+
+ПРАВИЛА ГРУППИРОВКИ:
+1. Каждый кадр = одна СЦЕНА или одна МЫСЛЬ (1-3 предложения)
+2. НЕ механически делить, а по ЛОГИКЕ повествования
+3. Длина кадра: 3-6 секунд (по таймингам)
+4. Хук (первые 1-2 кадра) может быть коротким — одно яркое предложение
+5. Короткие предложения (<3 слов) ОБЪЕДИНЯЙ с соседними: "Крахмал, это углеводы." + "Это калории." + "Это шанс дожить до завтра." = один кадр
+6. Длинные предложения (>20 слов) могут быть отдельным кадром
+7. Не разрывай логически связанные предложения
+
+ПРЕДЛОЖЕНИЯ С ТАЙМИНГАМИ:
+${rawSentences.map((s, i) => `[${i + 1}] ${s.start.toFixed(1)}-${s.end.toFixed(1)}s: "${s.text}"`).join("\n")}
+
+Верни JSON массив кадров:
+[
+  {
+    "sentences": [1, 2, 3],
+    "text": "Объединённый текст предложений 1, 2 и 3"
+  }
+]
+
+ВАЖНО:
+- Каждое предложение должно попасть ровно в один кадр
+- Номера предложений (sentences) идут по порядку внутри кадра
+- Не пропускай предложения
+- Поле "text" = текст объединённых предложений (как в оригинале, не переписывай)
+- Верни ТОЛЬКО JSON массив, без markdown`;
+
+      const claudeResponse = await anthropic.messages.create({
+        model: "claude-sonnet-4-5",
+        max_tokens: 4096,
+        temperature: 0.3,
+        messages: [{ role: "user", content: groupingPrompt }],
+      });
+
+      const claudeContent = claudeResponse.content[0].type === "text" ? claudeResponse.content[0].text : "";
+      let claudeFrames: any[] = [];
+
+      try {
+        const jsonMatch = claudeContent.match(/\[[\s\S]*\]/);
+        if (jsonMatch) {
+          claudeFrames = JSON.parse(jsonMatch[0]);
+        }
+      } catch (e) {
+        console.warn(`[Whisper] Claude grouping parse failed, falling back to mechanical grouping`);
+      }
+
+      const frames: any[] = [];
+
+      if (claudeFrames.length >= 5) {
+        console.log(`[Whisper] Claude grouped into ${claudeFrames.length} semantic frames`);
+
+        for (let i = 0; i < claudeFrames.length; i++) {
+          const cf = claudeFrames[i];
+          const sentenceIndices: number[] = cf.sentences || [];
+          if (sentenceIndices.length === 0) continue;
+
+          const frameSentences = sentenceIndices
+            .map((idx: number) => rawSentences[idx - 1])
+            .filter(Boolean);
+
+          if (frameSentences.length === 0) continue;
+
+          const start = frameSentences[0].start;
+          const end = frameSentences[frameSentences.length - 1].end;
+
+          frames.push({
+            frameNumber: frames.length + 1,
+            start: parseFloat(start.toFixed(2)),
+            end: parseFloat(end.toFixed(2)),
+            duration: parseFloat((end - start).toFixed(2)),
+            text: cf.text || frameSentences.map((s: any) => s.text).join(" ").trim(),
+          });
+        }
+      }
+
+      // Fallback: mechanical grouping if Claude fails
+      if (frames.length < 5) {
+        console.log(`[Whisper] Fallback: mechanical grouping (Claude produced ${frames.length} frames)`);
+        frames.length = 0;
+
+        const targetDur = totalDuration / targetFrames;
+        let currentGroup: typeof rawSentences = [];
         let groupStart = 0;
 
-        for (let s = 0; s < sentences.length; s++) {
-          const sentence = sentences[s];
+        for (let s = 0; s < rawSentences.length; s++) {
+          const sentence = rawSentences[s];
           if (currentGroup.length === 0) {
             groupStart = sentence.start;
           }
           currentGroup.push(sentence);
 
           const groupDuration = sentence.end - groupStart;
-          const remainingFrames = optimalFrames - frames.length - 1;
-          const remainingSentences = sentences.length - s - 1;
-          const isLast = s === sentences.length - 1;
-          const shouldSplit = groupDuration >= targetFrameDuration && remainingSentences >= remainingFrames;
+          const isLast = s === rawSentences.length - 1;
+          const shouldSplit = groupDuration >= targetDur || isLast;
 
-          if (shouldSplit || isLast) {
+          if (shouldSplit) {
             const groupEnd = currentGroup[currentGroup.length - 1].end;
             frames.push({
               frameNumber: frames.length + 1,
@@ -787,28 +891,9 @@ ${excludedBlock}
             currentGroup = [];
           }
         }
-      } else if (segments.length > 0) {
-        const sentenceCount = segments.length;
-        const segmentsPerFrame = Math.max(1, Math.ceil(sentenceCount / optimalFrames));
-
-        for (let i = 0; i < optimalFrames; i++) {
-          const startIdx = i * segmentsPerFrame;
-          const endIdx = Math.min(startIdx + segmentsPerFrame, sentenceCount);
-          if (startIdx >= sentenceCount) break;
-
-          const frameSegments = segments.slice(startIdx, endIdx);
-          frames.push({
-            frameNumber: frames.length + 1,
-            start: parseFloat(frameSegments[0].start.toFixed(2)),
-            end: parseFloat(frameSegments[frameSegments.length - 1].end.toFixed(2)),
-            duration: parseFloat((frameSegments[frameSegments.length - 1].end - frameSegments[0].start).toFixed(2)),
-            text: frameSegments.map((s: any) => s.text).join(" ").trim(),
-          });
-        }
       }
 
-      const sentenceCount = frames.length || segments.length;
-
+      // Fix overlapping frames
       for (let i = 1; i < frames.length; i++) {
         if (frames[i].start < frames[i - 1].end) {
           frames[i].start = frames[i - 1].end;
@@ -817,14 +902,11 @@ ${excludedBlock}
       }
 
       const validFrames = frames.filter((f: any) => f.duration > 0.3);
-      if (validFrames.length < frames.length) {
-        console.warn(`[Whisper] Removed ${frames.length - validFrames.length} frames with duration < 0.3s`);
-        for (let i = 0; i < validFrames.length; i++) {
-          validFrames[i].frameNumber = i + 1;
-        }
+      for (let i = 0; i < validFrames.length; i++) {
+        validFrames[i].frameNumber = i + 1;
       }
 
-      if (validFrames.length < 5) {
+      if (validFrames.length < 3) {
         return res.status(400).json({
           message: `Слишком мало кадров после обработки (${validFrames.length}). Попробуйте другой аудиофайл.`,
         });
@@ -835,8 +917,9 @@ ${excludedBlock}
         totalFramesDuration += f.duration;
       }
       const coverage = totalFramesDuration / totalDuration;
-      console.log(`[Whisper] Validation: ${validFrames.length} frames, total frames duration: ${totalFramesDuration.toFixed(1)}s, audio: ${totalDuration.toFixed(1)}s, coverage: ${(coverage * 100).toFixed(0)}%`);
+      console.log(`[Whisper] Final: ${validFrames.length} frames, duration: ${totalFramesDuration.toFixed(1)}s, audio: ${totalDuration.toFixed(1)}s, coverage: ${(coverage * 100).toFixed(0)}%`);
 
+      const sentenceCount = rawSentences.length;
       const timingsData = {
         totalDuration: parseFloat(totalDuration.toFixed(2)),
         sentenceCount,

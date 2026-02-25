@@ -9,7 +9,7 @@ AI-powered pipeline for creating viral video scripts for Instagram Reels / YouTu
 - **Database**: PostgreSQL with Drizzle ORM
 - **AI**: Anthropic Claude (via CLAUDE_API_KEY secret) for scenario generation + frame-specific prompt generation
 - **Media Generation**: Kie.ai unified API (via KIEAI_API_KEY secret) for images and video
-- **Audio Processing**: OpenAI Whisper API (via OPENAI_API_KEY secret) for word-level timing extraction
+- **Audio Processing**: OpenAI Whisper API (via OPENAI_API_KEY secret) for word-level timing extraction + Claude AI for smart semantic grouping into frames
 - **Video Assembly**: FFmpeg (fluent-ffmpeg) for trimming, crossfade transitions, concatenation, audio overlay, and subtitle burning
 
 ## Project Structure

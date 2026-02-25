@@ -1,0 +1,252 @@
+{
+  "duration": 87.5,
+  "segments": [
+    {"text": "Когда голод становится настолько сильным, что стены дома превращаются в пищу.", "start": 0.0, "end": 4.2},
+    {"text": "Сентябрь 1941 года.", "start": 4.2, "end": 5.8},
+    {"text": "Немецкие войска замыкают кольцо вокруг Ленинграда.", "start": 5.8, "end": 8.9},
+    {"text": "Три миллиона человек оказываются в ловушке.", "start": 8.9, "end": 11.2},
+    {"text": "Первые недели люди еще надеются, что это ненадолго.", "start": 11.2, "end": 14.5},
+    {"text": "Но зима приходит рано и безжалостно.", "start": 14.5, "end": 17.1},
+    {"text": "К ноябрю продовольственные склады пусты.", "start": 17.1, "end": 19.8},
+    {"text": "Норма хлеба падает до ста двадцати пяти граммов в день.", "start": 19.8, "end": 23.4},
+    {"text": "Это меньше, чем ломтик.", "start": 23.4, "end": 25.1},
+    {"text": "Люди начинают есть всё, что может дать хоть каплю энергии.", "start": 25.1, "end": 28.5},
+    {"text": "Кожаные ремни варят часами.", "start": 28.5, "end": 30.8},
+    {"text": "Столярный клей превращается в деликатэс.", "start": 30.8, "end": 33.5},
+    {"text": "Его соскребают с мебели и растворяют в кипятке.", "start": 33.5, "end": 36.4},
+    {"text": "Но самое страшное открытие делают те, кто живет в старых домах.", "start": 36.4, "end": 40.2},
+    {"text": "Обои держатся на стенах благодаря крахмальному клейстеру.", "start": 40.2, "end": 43.8},
+    {"text": "Крахмал, это углеводы.", "start": 43.8, "end": 45.5},
+    {"text": "Это калории.", "start": 45.5, "end": 46.8},
+    {"text": "Это шанс дожить до завтра.", "start": 46.8, "end": 48.9},
+    {"text": "Люди срывают обои со стен собственных квартир.", "start": 48.9, "end": 51.8},
+    {"text": "Слой за слоем.", "start": 51.8, "end": 53.2},
+    {"text": "Иногда находят бумагу столетней давности.", "start": 53.2, "end": 55.9},
+    {"text": "Обои вымачивают в воде, чтобы растворить клейстер.", "start": 55.9, "end": 59.1},
+    {"text": "Потом варят получившуюся массу.", "start": 59.1, "end": 61.3},
+    {"text": "Получается густая клейкая жижа с привкусом типографской краски и плесени.", "start": 61.3, "end": 65.8},
+    {"text": "Но это еда.", "start": 65.8, "end": 67.1},
+    {"text": "На рынках появляются торговцы.", "start": 67.1, "end": 69.4},
+    {"text": "Они продают обои с крахмальным клеем как настоящий продукт питания.", "start": 69.4, "end": 73.2},
+    {"text": "Особенно ценятся старые обои.", "start": 73.2, "end": 75.5},
+    {"text": "Чем больше слоёв клея, тем выше цена.", "start": 75.5, "end": 78.1},
+    {"text": "Целые квартиры превращаются в голые стены.", "start": 78.1, "end": 80.9},
+    {"text": "Люди живут среди ободранных комнат.", "start": 80.9, "end": 83.2},
+    {"text": "Зима 1941-42 становится самой смертоносной.", "start": 83.2, "end": 86.5},
+    {"text": "Каждый день в городе умирают тысячи людей от голода.", "start": 86.5, "end": 90.1},
+    {"text": "Но те, кто съел обои со своих стен, получили несколько дополнительных дней жизни.", "start": 90.1, "end": 95.2},
+    {"text": "Иногда этого было достаточно.", "start": 95.2, "end": 97.3},
+    {"text": "Блокада продлится восемьсот семьдесят два дня.", "start": 97.3, "end": 100.8},
+    {"text": "Погибнут более миллиона человек.", "start": 100.8, "end": 103.2},
+    {"text": "Но город выстоял.", "start": 103.2, "end": 105.1},
+    {"text": "И даже обои на стенах стали частью этой невероятной истории выживания.", "start": 105.1, "end": 109.5}
+  ]
+}
+```
+
+**Длина:** ~110 секунд  
+**Предложений:** 39
+
+---
+
+## ШАГ 2: СМЫСЛОВАЯ ГРУППИРОВКА (CLAUDE)
+
+Вот где **магия** - Claude должен проанализировать и сгруппировать **ПО СМЫСЛУ**:
+
+### ПРОМПТ ДЛЯ CLAUDE:
+```
+Проанализируй этот текст и тайминги от Whisper.
+
+Сгруппируй предложения в 25-30 кадров по СМЫСЛОВЫМ БЛОКАМ:
+- Каждый кадр = одна СЦЕНА или одна МЫСЛЬ
+- НЕ механически делить, а по логике повествования
+- Длина кадра: 2.5-4 секунды
+
+Структура истории:
+1. ХУК (кадры 1-2): Драматичное открытие
+2. КОНТЕКСТ (кадры 3-5): Время, место, ситуация
+3. РАЗВИТИЕ (кадры 6-20): Прогрессия ужаса
+4. КУЛЬМИНАЦИЯ (кадры 21-25): Пик трагедии
+5. ФИНАЛ (кадры 26-28): Мораль/итог
+
+Для каждого кадра создай:
+1. Номер кадра
+2. Тайминг (start-end)
+3. Текст (объединённые предложения)
+4. Визуальный фокус (что показать)
+5. Nano Banana промпт
+6. Seedance промпт
+```
+
+---
+
+## ШАГ 3: ПРАВИЛЬНАЯ ГРУППИРОВКА
+
+Вот как **ДОЛЖНО БЫТЬ**:
+
+### КАДР 1 (0.0-4.2s) - ХУК
+**Текст:**  
+"Когда голод становится настолько сильным, что стены дома превращаются в пищу."
+
+**Визуальный фокус:**  
+Крупный план: рука отрывает обои от стены
+
+**Nano Banana:**
+```
+Extreme close-up of emaciated hand tearing old wallpaper from cracked wall, dark graphic novel illustration, noir cinematography, dramatic chiaroscuro lighting, cold blue institutional tones with hints of faded wallpaper patterns, 9:16 vertical format, high contrast shadows, Invincible animation aesthetic, 1940s Leningrad interior period accurate, gritty texture, desperate survival atmosphere
+```
+
+**Seedance:**
+```
+Slow push in on hand gripping wallpaper, subtle trembling motion, atmospheric dust particles floating, film grain, 1940s noir aesthetic, smooth fluid motion, dramatic lighting shifts revealing desperation, cold blue winter tones, professional color grading
+
+Negative: fast movement, camera shake, distortion, blurry, modern elements, bright cheerful colors, unrealistic physics, morphing, glitches
+```
+
+---
+
+### КАДР 2 (4.2-11.2s) - КОНТЕКСТ: БЛОКАДА
+**Текст:**  
+"Сентябрь 1941 года. Немецкие войска замыкают кольцо вокруг Ленинграда. Три миллиона человек оказываются в ловушке."
+
+**Визуальный фокус:**  
+Панорама Ленинграда в окружении, зловещее небо
+
+**Nano Banana:**
+```
+Wide aerial view of Leningrad cityscape surrounded by dark storm clouds, dark graphic novel illustration, noir cinematography, ominous overhead lighting, cold desaturated blue-gray tones, 9:16 vertical format, high contrast shadows, Invincible animation aesthetic, 1941 Soviet architecture period accurate, oppressive atmosphere, city under siege
+```
+
+**Seedance:**
+```
+Slow drift right across cityscape, gathering storm clouds moving, atmospheric fog rolling in, film grain, 1940s noir aesthetic, smooth camera movement, dramatic lighting darkening, cold blue oppressive tones, encirclement visualization
+
+Negative: fast movement, camera shake, distortion, blurry, modern elements, bright cheerful colors, unrealistic physics, morphing, glitches
+```
+
+---
+
+### КАДР 3 (11.2-17.1s) - НАДЕЖДА УГАСАЕТ
+**Текст:**  
+"Первые недели люди еще надеются, что это ненадолго. Но зима приходит рано и безжалостно."
+
+**Визуальный фокус:**  
+Окно с морозными узорами, за ним силуэт человека
+
+**Nano Banana:**
+```
+Medium shot of frost-covered window with person's silhouette looking out at winter darkness, dark graphic novel illustration, noir cinematography, cold window light from outside, icy blue and white frost patterns, 9:16 vertical format, high contrast between warm interior shadows and cold exterior, Invincible animation aesthetic, 1941 Leningrad apartment, fading hope atmosphere
+```
+
+**Seedance:**
+```
+Static shot with frost slowly spreading across glass, person's breath condensing, atmospheric cold particles, film grain, winter noir aesthetic, subtle lighting shifts from dim hope to darkness, icy blue tones intensifying, despair setting in
+
+Negative: fast movement, camera shake, distortion, blurry, modern elements, bright cheerful colors, unrealistic physics, morphing, glitches
+```
+
+---
+
+### КАДР 4 (17.1-25.1s) - ГОЛОД УСИЛИВАЕТСЯ
+**Текст:**  
+"К ноябрю продовольственные склады пусты. Норма хлеба падает до ста двадцати пяти граммов в день. Это меньше, чем ломтик."
+
+**Визуальный фокус:**  
+Крошечный кусочек блокадного хлеба на ладони
+
+**Nano Banana:**
+```
+Extreme close-up of tiny piece of dark bread (125 grams) in skeletal hand, dark graphic novel illustration, noir cinematography, harsh overhead lighting, cold desaturated colors emphasizing starvation, 9:16 vertical format, high contrast shadows on hollow palm, Invincible animation aesthetic, 1941 starvation ration, tragic scarcity
+```
+
+**Seedance:**
+```
+Slow zoom in on bread piece, hand trembling slightly with weakness, atmospheric particles of desperation, film grain, starvation noir aesthetic, lighting emphasizing the pathetic size of ration, cold blue hunger tones, survival desperation
+
+Negative: fast movement, camera shake, distortion, blurry, modern elements, bright cheerful colors, unrealistic physics, morphing, glitches
+```
+
+---
+
+### КАДР 5 (25.1-33.5s) - ЕДЯТ ВСЁ
+**Текст:**  
+"Люди начинают есть всё, что может дать хоть каплю энергии. Кожаные ремни варят часами. Столярный клей превращается в деликатэс."
+
+**Визуальный фокус:**  
+Кастрюля с варящимся ремнём на печке
+
+**Nano Banana:**
+```
+Medium shot of old leather belt boiling in pot on rusty stove, dark graphic novel illustration, noir cinematography, dim stove fire glow from below, cold blue shadows with warm orange firelight, 9:16 vertical format, high contrast, Invincible animation aesthetic, 1941 desperate survival cooking, horrifying resourcefulness
+```
+
+**Seedance:**
+```
+Static camera with steam rising from pot, firelight flickering on walls, atmospheric desperation particles, film grain, survival horror aesthetic, subtle lighting pulses from fire, cold blue desperation with warm orange ember glow, grim resourcefulness
+
+Negative: fast movement, camera shake, distortion, blurry, modern elements, bright cheerful colors, unrealistic physics, morphing, glitches
+```
+
+---
+
+### КАДР 6 (33.5-40.2s) - КЛЕЙ С МЕБЕЛИ
+**Текст:**  
+"Его соскребают с мебели и растворяют в кипятке. Но самое страшное открытие делают те, кто живет в старых домах."
+
+**Визуальный фокус:**  
+Руки соскребают клей с деревянной мебели ножом
+
+**Nano Banana:**
+```
+Close-up detail shot of hands scraping dried glue from wooden furniture with knife, dark graphic novel illustration, noir cinematography, harsh side lighting casting deep shadows, cold blue desperation tones, 9:16 vertical format, high contrast on desperate hands, Invincible animation aesthetic, 1940s furniture destruction, survival horror detail
+```
+
+**Seedance:**
+```
+Slow tilt down from hands to pile of scraped glue, knife scraping motion, atmospheric dust particles, film grain, desperation noir aesthetic, smooth controlled movement, dramatic lighting on desperate act, cold blue survival horror, resourcefulness tragedy
+
+Negative: fast movement, camera shake, distortion, blurry, modern elements, bright cheerful colors, unrealistic physics, morphing, glitches
+```
+
+---
+
+### КАДР 7 (40.2-48.9s) - ОТКРЫТИЕ: ОБОИ!
+**Текст:**  
+"Обои держатся на стенах благодаря крахмальному клейстеру. Крахмал, это углеводы. Это калории. Это шанс дожить до завтра."
+
+**Визуальный фокус:**  
+Крупный план старых обоев с узором, рука касается
+
+**Nano Banana:**
+```
+Extreme close-up of ornate vintage wallpaper with faded floral pattern, emaciated hand touching surface in realization, dark graphic novel illustration, noir cinematography, dramatic revelation lighting, cold blue with hints of faded wallpaper colors, 9:16 vertical format, high contrast, Invincible animation aesthetic, 1900s-1940s layered wallpaper, desperate epiphany moment
+```
+
+**Seedance:**
+```
+Slow push in on wallpaper texture, hand slowly rising into frame with trembling hope, atmospheric particles of desperation, film grain, revelation noir aesthetic, lighting shifts from darkness to desperate hope, cold blue with warm undertones of survival chance, epiphany atmosphere
+
+Negative: fast movement, camera shake, distortion, blurry, modern elements, bright cheerful colors, unrealistic physics, morphing, glitches
+```
+
+---
+
+Продолжать **ВСЕ 28 КАДРОВ**? Или ты понял логику?
+
+---
+
+## КЛЮЧЕВАЯ ИДЕЯ:
+
+### ❌ НЕПРАВИЛЬНО (механически):
+```
+Кадр 1: предложения 1-2
+Кадр 2: предложения 3-4
+Кадр 3: предложения 5-6
+```
+
+### ✅ ПРАВИЛЬНО (по смыслу):
+```
+Кадр 1: ХУК (одно мощное предложение)
+Кадр 2: КОНТЕКСТ блокады (3 предложения вместе - одна сцена)
+Кадр 3: Надежда угасает (2 предложения - один момент)
+Кадр 4: Голод (3 предложения о хлебе - одна трагедия)
