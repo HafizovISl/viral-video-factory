@@ -1277,6 +1277,20 @@ function ImagesGalleryCollapsible({ images, projectId }: { images: string[]; pro
   const [overrides, setOverrides] = useState<Map<number, string>>(new Map());
   const { toast } = useToast();
 
+  useEffect(() => {
+    if (overrides.size > 0) {
+      const newOverrides = new Map(overrides);
+      let changed = false;
+      for (const [idx, url] of overrides) {
+        if (images[idx] === url) {
+          newOverrides.delete(idx);
+          changed = true;
+        }
+      }
+      if (changed) setOverrides(newOverrides);
+    }
+  }, [images]);
+
   const mergedImages = images.map((url, i) => overrides.has(i) ? overrides.get(i)! : url);
   const validCount = mergedImages.filter((u) => u && !u.startsWith("error:")).length;
 
@@ -1293,6 +1307,7 @@ function ImagesGalleryCollapsible({ images, projectId }: { images: string[]; pro
       const data = await response.json();
       if (data.success && data.url) {
         setOverrides(prev => new Map(prev).set(originalIndex, data.url));
+        await queryClient.invalidateQueries({ queryKey: ["/api/projects", projectId] });
         toast({ title: `Кадр ${originalIndex + 1} перегенерирован` });
       }
     } catch (err: any) {
