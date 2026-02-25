@@ -562,8 +562,8 @@ ${excludedBlock}
         if (!prompt.toLowerCase().includes("vertical")) {
           prompt += ", STRICTLY 9:16 VERTICAL portrait orientation, taller than wide";
         }
-        if (!prompt.toLowerCase().includes("no text")) {
-          prompt += ", absolutely NO text, NO words, NO letters, NO numbers, NO captions, NO titles, NO watermarks on the image";
+        if (!prompt.toLowerCase().includes("no english")) {
+          prompt += ", absolutely NO English text, NO Latin letters, NO English words, NO English captions on the image. Russian Cyrillic text is allowed";
         }
         return prompt;
       };
@@ -574,7 +574,7 @@ ${excludedBlock}
       } else if (allScenes[frameIndex]?.image_prompt) {
         prompt = enforceRules(allScenes[frameIndex].image_prompt);
       } else {
-        prompt = "dark graphic novel illustration, cinematic noir, 9:16 VERTICAL portrait orientation, absolutely NO text NO words NO letters on image";
+        prompt = "dark graphic novel illustration, cinematic noir, 9:16 VERTICAL portrait orientation, NO English text, Russian Cyrillic allowed";
       }
 
       console.log(`[Regenerate] Frame ${frameIndex + 1} for project ${projectId}`);
@@ -1318,8 +1318,8 @@ async function generateImagesProcess(projectId: number) {
       if (!prompt.toLowerCase().includes("vertical")) {
         prompt += ", STRICTLY 9:16 VERTICAL portrait orientation, taller than wide";
       }
-      if (!prompt.toLowerCase().includes("no text")) {
-        prompt += ", absolutely NO text, NO words, NO letters, NO numbers, NO captions, NO titles, NO watermarks on the image";
+      if (!prompt.toLowerCase().includes("no english")) {
+        prompt += ", absolutely NO English text, NO Latin letters, NO English words, NO English captions on the image. Russian Cyrillic text is allowed";
       }
       return prompt;
     };
@@ -1329,7 +1329,7 @@ async function generateImagesProcess(projectId: number) {
         return enforcePromptRules(timingFrames[i].image_prompt);
       }
       const scene = allScenes[i];
-      if (!scene) return "dark graphic novel illustration, cinematic noir, 9:16 VERTICAL portrait orientation, absolutely NO text NO words NO letters on image";
+      if (!scene) return "dark graphic novel illustration, cinematic noir, 9:16 VERTICAL portrait orientation, NO English text, Russian Cyrillic allowed";
       return enforcePromptRules(scene.image_prompt);
     };
 
