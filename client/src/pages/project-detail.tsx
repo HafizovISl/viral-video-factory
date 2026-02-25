@@ -1273,7 +1273,7 @@ function SubtitlesReadySection({ project, projectId, onDownloadJSON }: { project
 
 function ImagesGalleryCollapsible({ images, projectId }: { images: string[]; projectId?: number }) {
   const [open, setOpen] = useState(false);
-  const [regeneratingIdx, setRegeneratingIdx] = useState<number | null>(null);
+  const [regeneratingSet, setRegeneratingSet] = useState<Set<number>>(new Set());
   const [localImages, setLocalImages] = useState(images);
   const { toast } = useToast();
 
@@ -1286,8 +1286,8 @@ function ImagesGalleryCollapsible({ images, projectId }: { images: string[]; pro
   if (validCount === 0) return null;
 
   const handleRegenerate = async (originalIndex: number) => {
-    if (!projectId || regeneratingIdx !== null) return;
-    setRegeneratingIdx(originalIndex);
+    if (!projectId || regeneratingSet.has(originalIndex)) return;
+    setRegeneratingSet(prev => new Set(prev).add(originalIndex));
     try {
       const response = await apiRequest("POST", "/api/regenerate-image", {
         projectId,
@@ -1295,16 +1295,22 @@ function ImagesGalleryCollapsible({ images, projectId }: { images: string[]; pro
       });
       const data = await response.json();
       if (data.success && data.url) {
-        const updated = [...localImages];
-        updated[originalIndex] = data.url;
-        setLocalImages(updated);
+        setLocalImages(prev => {
+          const updated = [...prev];
+          updated[originalIndex] = data.url;
+          return updated;
+        });
         queryClient.invalidateQueries({ queryKey: ["/api/projects", projectId] });
         toast({ title: `Кадр ${originalIndex + 1} перегенерирован` });
       }
     } catch (err: any) {
-      toast({ title: "Ошибка перегенерации", description: err.message, variant: "destructive" });
+      toast({ title: `Ошибка кадра ${originalIndex + 1}`, description: err.message, variant: "destructive" });
     } finally {
-      setRegeneratingIdx(null);
+      setRegeneratingSet(prev => {
+        const next = new Set(prev);
+        next.delete(originalIndex);
+        return next;
+      });
     }
   };
 
@@ -1320,53 +1326,60 @@ function ImagesGalleryCollapsible({ images, projectId }: { images: string[]; pro
       </button>
 
       {open && (
-        <div className="mt-3 grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 gap-2">
-          {localImages.map((url, i) => {
-            if (!url || url.startsWith("error:")) return null;
-            const isRegenerating = regeneratingIdx === i;
-            return (
-              <div key={i} className="relative group">
-                <a
-                  href={url}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="block aspect-[9/16] rounded-md overflow-hidden bg-muted hover-elevate"
-                  data-testid={`gallery-image-${i}`}
-                >
-                  <img
-                    src={url}
-                    alt={`Кадр ${i + 1}`}
-                    className={`w-full h-full object-cover ${isRegenerating ? "opacity-30" : ""}`}
-                    loading="lazy"
-                  />
-                </a>
-                {isRegenerating && (
-                  <div className="absolute inset-0 flex items-center justify-center">
-                    <Loader2 className="h-6 w-6 animate-spin text-primary" />
-                  </div>
-                )}
-                {projectId && (
-                  <button
-                    onClick={(e) => {
-                      e.preventDefault();
-                      e.stopPropagation();
-                      handleRegenerate(i);
-                    }}
-                    disabled={regeneratingIdx !== null}
-                    className="absolute top-1 right-1 p-1 rounded-full bg-black/60 text-white opacity-0 group-hover:opacity-100 transition-opacity hover:bg-black/80 disabled:opacity-50"
-                    title="Перегенерировать"
-                    data-testid={`button-regenerate-image-${i}`}
+        <>
+          {regeneratingSet.size > 0 && (
+            <div className="mt-2 text-xs text-muted-foreground">
+              Перегенерация: {regeneratingSet.size} кадр(ов)...
+            </div>
+          )}
+          <div className="mt-3 grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 gap-2">
+            {localImages.map((url, i) => {
+              if (!url || url.startsWith("error:")) return null;
+              const isRegenerating = regeneratingSet.has(i);
+              return (
+                <div key={i} className="relative group">
+                  <a
+                    href={url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="block aspect-[9/16] rounded-md overflow-hidden bg-muted hover-elevate"
+                    data-testid={`gallery-image-${i}`}
                   >
-                    <RefreshCw className="h-3.5 w-3.5" />
-                  </button>
-                )}
-                <span className="absolute bottom-1 left-1 text-[10px] bg-black/60 text-white px-1 rounded">
-                  {i + 1}
-                </span>
-              </div>
-            );
-          })}
-        </div>
+                    <img
+                      src={url}
+                      alt={`Кадр ${i + 1}`}
+                      className={`w-full h-full object-cover ${isRegenerating ? "opacity-30" : ""}`}
+                      loading="lazy"
+                    />
+                  </a>
+                  {isRegenerating && (
+                    <div className="absolute inset-0 flex items-center justify-center">
+                      <Loader2 className="h-6 w-6 animate-spin text-primary" />
+                    </div>
+                  )}
+                  {projectId && (
+                    <button
+                      onClick={(e) => {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        handleRegenerate(i);
+                      }}
+                      disabled={isRegenerating}
+                      className="absolute top-1 right-1 p-1 rounded-full bg-black/60 text-white opacity-0 group-hover:opacity-100 transition-opacity hover:bg-black/80 disabled:opacity-50"
+                      title="Перегенерировать"
+                      data-testid={`button-regenerate-image-${i}`}
+                    >
+                      <RefreshCw className={`h-3.5 w-3.5 ${isRegenerating ? "animate-spin" : ""}`} />
+                    </button>
+                  )}
+                  <span className="absolute bottom-1 left-1 text-[10px] bg-black/60 text-white px-1 rounded">
+                    {i + 1}
+                  </span>
+                </div>
+              );
+            })}
+          </div>
+        </>
       )}
     </div>
   );
