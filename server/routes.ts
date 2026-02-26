@@ -18,6 +18,7 @@ import OpenAI from "openai";
 import fs from "fs";
 import path from "path";
 import ffmpeg from "fluent-ffmpeg";
+import { uploadVideoToStorage, streamVideoFromStorage, videoExistsInStorage } from "./video-storage";
 
 const cancelledProjects = new Set<number>();
 
@@ -1106,8 +1107,16 @@ ${rawSentences.map((s, i) => `[${i + 1}] ${s.start.toFixed(1)}-${s.end.toFixed(1
       if (!project || !project.finalVideo) {
         return res.status(404).json({ message: "Final video not found" });
       }
+      const isLocalPath = project.finalVideo.startsWith("/tmp/");
+      if (!isLocalPath) {
+        const exists = await videoExistsInStorage(project.finalVideo);
+        if (!exists) return res.status(404).json({ message: "Final video not found in storage" });
+        return streamVideoFromStorage(project.finalVideo, res, `final_video_${projectId}.mp4`);
+      }
       if (!fs.existsSync(project.finalVideo)) {
-        return res.status(404).json({ message: "Final video file not found on disk" });
+        await storage.updateProject(projectId, { status: "videos_ready", finalVideo: null });
+        await storage.updateProductionStatus(projectId, { status: "cancelled", progress: 0, currentStep: "Файл потерян — требуется пересборка", error: null });
+        return res.status(404).json({ message: "Файл видео не найден. Статус сброшен — запустите склейку заново." });
       }
       res.download(project.finalVideo, `final_video_${projectId}.mp4`);
     } catch (error: any) {
@@ -1294,6 +1303,12 @@ ${rawSentences.map((s, i) => `[${i + 1}] ${s.start.toFixed(1)}-${s.end.toFixed(1
       if (isNaN(projectId)) return res.status(400).json({ message: "Invalid project ID" });
       const project = await storage.getProject(projectId);
       if (!project || !project.subtitledVideo) return res.status(404).json({ message: "Subtitled video not found" });
+      const isLocalPath2 = project.subtitledVideo.startsWith("/tmp/");
+      if (!isLocalPath2) {
+        const exists = await videoExistsInStorage(project.subtitledVideo);
+        if (!exists) return res.status(404).json({ message: "Subtitled video not found in storage" });
+        return streamVideoFromStorage(project.subtitledVideo, res, `subtitled_video_${projectId}.mp4`);
+      }
       if (!fs.existsSync(project.subtitledVideo)) return res.status(404).json({ message: "File not found on disk" });
       res.download(project.subtitledVideo, `subtitled_video_${projectId}.mp4`);
     } catch (error: any) {
@@ -1739,8 +1754,18 @@ async function assembleVideoProcess(projectId: number, audioPath: string) {
     const stats = fs.statSync(finalPath);
     const fileSizeMB = parseFloat((stats.size / (1024 * 1024)).toFixed(1));
 
+    await updateProgress("Сохранение видео...");
+    let storedPath = finalPath;
+    try {
+      const storageKey = `videos/project_${projectId}/final_video.mp4`;
+      storedPath = await uploadVideoToStorage(finalPath, storageKey);
+      console.log(`[Assembly] Uploaded to storage: ${storedPath}`);
+    } catch (uploadErr: any) {
+      console.warn(`[Assembly] Storage upload failed, using local path: ${uploadErr.message}`);
+    }
+
     await storage.updateProject(projectId, {
-      finalVideo: finalPath,
+      finalVideo: storedPath,
       status: "completed",
     });
 
@@ -1754,7 +1779,7 @@ async function assembleVideoProcess(projectId: number, audioPath: string) {
       fs.rmSync(tempDir, { recursive: true });
     } catch {}
 
-    console.log(`[Assembly] Project ${projectId} complete: ${finalPath} (${fileSizeMB} MB)`);
+    console.log(`[Assembly] Project ${projectId} complete: ${storedPath} (${fileSizeMB} MB)`);
   } catch (error: any) {
     console.error("Assembly process error:", error);
     await storage.updateProductionStatus(projectId, {
@@ -1854,8 +1879,17 @@ async function addSubtitlesProcess(projectId: number, videoPath: string, styleId
     const stats = fs.statSync(subtitledPath);
     const fileSizeMB = parseFloat((stats.size / (1024 * 1024)).toFixed(1));
 
+    let storedSubtitledPath = subtitledPath;
+    try {
+      const storageKey = `videos/project_${projectId}/subtitled_video.mp4`;
+      storedSubtitledPath = await uploadVideoToStorage(subtitledPath, storageKey);
+      console.log(`[Subtitles] Uploaded to storage: ${storedSubtitledPath}`);
+    } catch (uploadErr: any) {
+      console.warn(`[Subtitles] Storage upload failed, using local path: ${uploadErr.message}`);
+    }
+
     await storage.updateProject(projectId, {
-      subtitledVideo: subtitledPath,
+      subtitledVideo: storedSubtitledPath,
       status: "subtitles_ready",
     });
 
@@ -1866,7 +1900,7 @@ async function addSubtitlesProcess(projectId: number, videoPath: string, styleId
     });
 
     try { fs.rmSync(tempDir, { recursive: true }); } catch {}
-    console.log(`[Subtitles] Project ${projectId} complete: ${subtitledPath} (${fileSizeMB} MB)`);
+    console.log(`[Subtitles] Project ${projectId} complete: ${storedSubtitledPath} (${fileSizeMB} MB)`);
   } catch (error: any) {
     console.error("Subtitles process error:", error);
     await storage.updateProductionStatus(projectId, {

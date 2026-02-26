@@ -44,4 +44,4 @@ waitForPort = 5000
 outputType = "webview"
 
 [agent]
-integrations = ["javascript_anthropic_ai_integrations:2.0.0"]
+integrations = ["javascript_anthropic_ai_integrations:2.0.0", "javascript_object_storage:2.0.0"]
