@@ -686,11 +686,16 @@ ${excludedBlock}
 
       const previousStatus = project.status;
       let newStatus = "timings_ready";
-      if (previousStatus === "videos_generating" && project.images && project.images.length > 0) {
+      if (previousStatus === "assembling" && project.videos && project.videos.length > 0) {
+        newStatus = "videos_ready";
+      } else if (previousStatus === "videos_generating" && project.images && project.images.length > 0) {
         newStatus = "images_ready";
       }
       if (!project.timings) {
         newStatus = "scenario_ready";
+      }
+      if (previousStatus === "assembling") {
+        await storage.updateProject(id, { finalVideo: null });
       }
 
       await storage.updateProject(id, { status: newStatus });
