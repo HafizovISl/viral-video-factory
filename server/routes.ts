@@ -749,7 +749,10 @@ ${excludedBlock}
 
       const previousStatus = project.status;
       let newStatus = "timings_ready";
-      if (previousStatus === "assembling" && project.videos && project.videos.length > 0) {
+      if (previousStatus === "subtitles_adding") {
+        // Revert to completed so user can try again with different style
+        newStatus = "completed";
+      } else if (previousStatus === "assembling" && project.videos && project.videos.length > 0) {
         newStatus = "videos_ready";
       } else if (previousStatus === "videos_generating" && project.images && project.images.length > 0) {
         newStatus = "images_ready";
@@ -1991,6 +1994,13 @@ async function addSubtitlesProcess(projectId: number, videoPath: string, styleId
     const frames = timings.frames || [];
 
     const style = SUBTITLE_STYLES_PROCESS[styleId] || SUBTITLE_STYLES_PROCESS.classic;
+    const isCancelled = () => cancelledProjects.has(projectId);
+
+    if (isCancelled()) {
+      console.log(`[Subtitles] Project ${projectId} cancelled before starting`);
+      cancelledProjects.delete(projectId);
+      return;
+    }
 
     await storage.updateProductionStatus(projectId, {
       status: "subtitles_adding",
@@ -2027,6 +2037,15 @@ async function addSubtitlesProcess(projectId: number, videoPath: string, styleId
     const assContent = buildAssContent(subtitleEvents, style);
     const assPath = path.join(tempDir, "subtitles.ass");
     fs.writeFileSync(assPath, assContent, "utf-8");
+
+    if (isCancelled()) {
+      console.log(`[Subtitles] Project ${projectId} cancelled before FFmpeg`);
+      cancelledProjects.delete(projectId);
+      await storage.updateProject(projectId, { status: "completed" });
+      await storage.updateProductionStatus(projectId, { status: "cancelled", progress: 0, currentStep: "Генерация отменена", error: null });
+      try { fs.rmSync(tempDir, { recursive: true }); } catch {}
+      return;
+    }
 
     await storage.updateProductionStatus(projectId, {
       progress: 30,

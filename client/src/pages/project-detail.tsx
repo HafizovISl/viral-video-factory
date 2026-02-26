@@ -324,6 +324,8 @@ export default function ProjectDetail() {
           currentStep={productionStatus.currentStep || productionStatus.current_step || "Подготовка..."}
           generated={0}
           total={0}
+          onCancel={() => cancelGenerationMutation.mutate()}
+          isCancelling={cancelGenerationMutation.isPending}
         />
       )}
 
