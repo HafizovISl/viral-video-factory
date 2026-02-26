@@ -1232,17 +1232,19 @@ ${rawSentences.map((s, i) => `[${i + 1}] ${s.start.toFixed(1)}-${s.end.toFixed(1
     },
   });
 
-  const SUBTITLE_STYLES: Record<string, { name: string; fontsize: number; fontcolor: string; borderw: number; shadowcolor: string; shadowx: number; shadowy: number; boxEnabled: boolean; boxcolor: string; bold: boolean }> = {
-    classic: { name: "Классический белый", fontsize: 28, fontcolor: "white", borderw: 3, shadowcolor: "black", shadowx: 2, shadowy: 2, boxEnabled: false, boxcolor: "", bold: true },
-    bold_yellow: { name: "Жёлтый жирный", fontsize: 32, fontcolor: "yellow", borderw: 4, shadowcolor: "black@0.8", shadowx: 3, shadowy: 3, boxEnabled: false, boxcolor: "", bold: true },
-    box_black: { name: "С чёрной подложкой", fontsize: 26, fontcolor: "white", borderw: 0, shadowcolor: "black", shadowx: 0, shadowy: 0, boxEnabled: true, boxcolor: "black@0.7", bold: false },
-    box_red: { name: "Красная подложка", fontsize: 26, fontcolor: "white", borderw: 0, shadowcolor: "black", shadowx: 0, shadowy: 0, boxEnabled: true, boxcolor: "#CC0000@0.8", bold: true },
-    neon_cyan: { name: "Неон голубой", fontsize: 30, fontcolor: "#00FFFF", borderw: 2, shadowcolor: "#005555@0.8", shadowx: 2, shadowy: 2, boxEnabled: false, boxcolor: "", bold: true },
-    minimal_gray: { name: "Минимализм серый", fontsize: 24, fontcolor: "#CCCCCC", borderw: 1, shadowcolor: "black@0.5", shadowx: 1, shadowy: 1, boxEnabled: false, boxcolor: "", bold: false },
-    gradient_purple: { name: "Фиолетовый акцент", fontsize: 30, fontcolor: "#E0B0FF", borderw: 3, shadowcolor: "#4B0082@0.8", shadowx: 2, shadowy: 2, boxEnabled: false, boxcolor: "", bold: true },
-    outline_thick: { name: "Толстая обводка", fontsize: 34, fontcolor: "white", borderw: 6, shadowcolor: "black", shadowx: 0, shadowy: 0, boxEnabled: false, boxcolor: "", bold: true },
-    box_gradient: { name: "Градиентная подложка", fontsize: 26, fontcolor: "white", borderw: 1, shadowcolor: "black", shadowx: 1, shadowy: 1, boxEnabled: true, boxcolor: "#1a1a2e@0.85", bold: false },
-    fire_orange: { name: "Огненный оранжевый", fontsize: 30, fontcolor: "#FF6600", borderw: 3, shadowcolor: "#331100@0.9", shadowx: 2, shadowy: 2, boxEnabled: false, boxcolor: "", bold: true },
+  const SUBTITLE_STYLES: Record<string, { name: string; fontsize: number; fontcolor: string; outlineColor: string; outline: number; shadow: number; boxEnabled: boolean; boxcolor: string; bold: boolean; italic: boolean }> = {
+    classic:          { name: "Классический белый",   fontsize: 26, fontcolor: "#FFFFFF", outlineColor: "#000000", outline: 3, shadow: 2, boxEnabled: false, boxcolor: "",            bold: true,  italic: false },
+    bold_yellow:      { name: "Жёлтый жирный",        fontsize: 30, fontcolor: "#FFFF00", outlineColor: "#000000", outline: 4, shadow: 3, boxEnabled: false, boxcolor: "",            bold: true,  italic: false },
+    tiktok_bold:      { name: "ТикТок белый",          fontsize: 28, fontcolor: "#FFFFFF", outlineColor: "#000000", outline: 5, shadow: 0, boxEnabled: false, boxcolor: "",            bold: true,  italic: false },
+    tiktok_yellow:    { name: "ТикТок жёлтый",         fontsize: 30, fontcolor: "#FFE500", outlineColor: "#1A1400", outline: 5, shadow: 0, boxEnabled: false, boxcolor: "",            bold: true,  italic: false },
+    tiktok_big:       { name: "Крупный ударный",       fontsize: 38, fontcolor: "#FFFF00", outlineColor: "#000000", outline: 6, shadow: 3, boxEnabled: false, boxcolor: "",            bold: true,  italic: false },
+    box_black:        { name: "Чёрная подложка",       fontsize: 24, fontcolor: "#FFFFFF", outlineColor: "#000000", outline: 0, shadow: 0, boxEnabled: true,  boxcolor: "#000000@0.75",bold: true,  italic: false },
+    box_red:          { name: "Красная подложка",      fontsize: 24, fontcolor: "#FFFFFF", outlineColor: "#000000", outline: 0, shadow: 0, boxEnabled: true,  boxcolor: "#CC0000@0.85",bold: true,  italic: false },
+    neon_cyan:        { name: "Неон голубой",           fontsize: 28, fontcolor: "#00FFFF", outlineColor: "#003333", outline: 2, shadow: 2, boxEnabled: false, boxcolor: "",            bold: true,  italic: false },
+    cinema:           { name: "Кино-стиль",             fontsize: 23, fontcolor: "#FFFFFF", outlineColor: "#000000", outline: 1, shadow: 1, boxEnabled: true,  boxcolor: "#000000@0.65",bold: false, italic: false },
+    gradient_purple:  { name: "Фиолетовый акцент",     fontsize: 28, fontcolor: "#E0B0FF", outlineColor: "#2D0050", outline: 3, shadow: 2, boxEnabled: false, boxcolor: "",            bold: true,  italic: false },
+    outline_thick:    { name: "Толстая обводка",        fontsize: 32, fontcolor: "#FFFFFF", outlineColor: "#000000", outline: 7, shadow: 0, boxEnabled: false, boxcolor: "",            bold: true,  italic: false },
+    fire_orange:      { name: "Огненный оранжевый",    fontsize: 29, fontcolor: "#FF6600", outlineColor: "#1A0A00", outline: 4, shadow: 2, boxEnabled: false, boxcolor: "",            bold: true,  italic: false },
   };
 
   app.get("/api/subtitle-styles", (_req, res) => {
@@ -1269,13 +1271,26 @@ ${rawSentences.map((s, i) => `[${i + 1}] ${s.start.toFixed(1)}-${s.end.toFixed(1
       if (!project) return res.status(404).json({ message: "Project not found" });
       if (!project.timings) return res.status(400).json({ message: "No timings data" });
 
-      let videoPath = project.finalVideo;
+      const uploadsDir = path.join(process.cwd(), "uploads");
+      if (!fs.existsSync(uploadsDir)) fs.mkdirSync(uploadsDir, { recursive: true });
+
+      let videoPath: string | null = project.finalVideo;
       if (req.file) {
-        const uploadsDir = path.join(process.cwd(), "uploads");
-        if (!fs.existsSync(uploadsDir)) fs.mkdirSync(uploadsDir, { recursive: true });
-        videoPath = path.join(uploadsDir, `project_${projectId}_for_subtitles.mp4`);
-        fs.copyFileSync(req.file.path, videoPath);
+        const destPath = path.join(uploadsDir, `project_${projectId}_for_subtitles.mp4`);
+        fs.copyFileSync(req.file.path, destPath);
         try { fs.unlinkSync(req.file.path); } catch {}
+        videoPath = destPath;
+      } else if (videoPath && !videoPath.startsWith("/tmp/")) {
+        // Video is in cloud storage — download it first
+        console.log(`[Subtitles] Downloading video from storage for project ${projectId}...`);
+        const localPath = path.join(uploadsDir, `project_${projectId}_for_subtitles.mp4`);
+        const signedUrl = await getSignedDownloadUrl(videoPath, 3600);
+        const videoRes = await fetch(signedUrl);
+        if (!videoRes.ok) throw new Error(`Failed to download video from storage: ${videoRes.status}`);
+        const buffer = Buffer.from(await videoRes.arrayBuffer());
+        fs.writeFileSync(localPath, buffer);
+        videoPath = localPath;
+        console.log(`[Subtitles] Downloaded ${(buffer.length / 1024 / 1024).toFixed(1)} MB`);
       }
 
       if (!videoPath || !fs.existsSync(videoPath)) {
@@ -1793,12 +1808,97 @@ async function assembleVideoProcess(projectId: number, audioPath: string) {
   }
 }
 
+// Convert CSS/hex color to ASS &HAABBGGRR format
+function toAssColor(color: string, defaultAlpha = "00"): string {
+  let alpha = defaultAlpha;
+  let hex = color.trim().replace("#", "").toUpperCase();
+
+  // Handle "color@opacity" like "black@0.8"
+  if (hex.includes("@")) {
+    const [c, a] = hex.split("@");
+    hex = c.replace("#", "");
+    const opacity = parseFloat(a);
+    alpha = Math.round((1 - opacity) * 255).toString(16).padStart(2, "0").toUpperCase();
+  }
+
+  // Named colors → hex
+  const named: Record<string, string> = {
+    WHITE: "FFFFFF", BLACK: "000000", YELLOW: "FFFF00",
+    RED: "FF0000", CYAN: "00FFFF", ORANGE: "FF6600",
+  };
+  if (named[hex]) hex = named[hex];
+
+  // 3-digit shorthand
+  if (hex.length === 3) hex = hex[0]+hex[0]+hex[1]+hex[1]+hex[2]+hex[2];
+  if (hex.length !== 6) hex = "FFFFFF";
+
+  const r = hex.slice(0, 2);
+  const g = hex.slice(2, 4);
+  const b = hex.slice(4, 6);
+  return `&H${alpha}${b}${g}${r}`;
+}
+
+// ASS time format: H:MM:SS.cs
+function toAssTime(seconds: number): string {
+  const h = Math.floor(seconds / 3600);
+  const m = Math.floor((seconds % 3600) / 60);
+  const s = Math.floor(seconds % 60);
+  const cs = Math.round((seconds % 1) * 100);
+  return `${h}:${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}.${String(cs).padStart(2, "0")}`;
+}
+
+// Build ASS subtitle file content with correct PlayRes for 9:16 video
+function buildAssContent(
+  events: Array<{ start: number; end: number; text: string }>,
+  style: { fontsize: number; fontcolor: string; outlineColor: string; outline: number; shadow: number; boxEnabled: boolean; boxcolor: string; bold: boolean; italic: boolean }
+): string {
+  const primary = toAssColor(style.fontcolor);
+  const outline = toAssColor(style.outlineColor);
+  const back = style.boxEnabled ? toAssColor(style.boxcolor) : "&H80000000";
+  const borderStyle = style.boxEnabled ? 3 : 1;
+  const boldFlag = style.bold ? -1 : 0;
+  const italicFlag = style.italic ? -1 : 0;
+
+  const header = `[Script Info]
+ScriptType: v4.00+
+PlayResX: 720
+PlayResY: 1280
+WrapStyle: 1
+ScaledBorderAndShadow: yes
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+Style: Default,Arial,${style.fontsize},${primary},&H000000FF,${outline},${back},${boldFlag},${italicFlag},0,0,100,100,0,0,${borderStyle},${style.outline},${style.shadow},2,10,10,80,1
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text`;
+
+  const dialogues = events.map(ev =>
+    `Dialogue: 0,${toAssTime(ev.start)},${toAssTime(ev.end)},Default,,0,0,0,,${ev.text}`
+  );
+
+  return header + "\n" + dialogues.join("\n") + "\n";
+}
+
+const SUBTITLE_STYLES_PROCESS: Record<string, { name: string; fontsize: number; fontcolor: string; outlineColor: string; outline: number; shadow: number; boxEnabled: boolean; boxcolor: string; bold: boolean; italic: boolean }> = {
+  classic:          { name: "Классический белый",   fontsize: 26, fontcolor: "#FFFFFF", outlineColor: "#000000", outline: 3, shadow: 2, boxEnabled: false, boxcolor: "",            bold: true,  italic: false },
+  bold_yellow:      { name: "Жёлтый жирный",        fontsize: 30, fontcolor: "#FFFF00", outlineColor: "#000000", outline: 4, shadow: 3, boxEnabled: false, boxcolor: "",            bold: true,  italic: false },
+  tiktok_bold:      { name: "ТикТок белый",          fontsize: 28, fontcolor: "#FFFFFF", outlineColor: "#000000", outline: 5, shadow: 0, boxEnabled: false, boxcolor: "",            bold: true,  italic: false },
+  tiktok_yellow:    { name: "ТикТок жёлтый",         fontsize: 30, fontcolor: "#FFE500", outlineColor: "#1A1400", outline: 5, shadow: 0, boxEnabled: false, boxcolor: "",            bold: true,  italic: false },
+  tiktok_big:       { name: "Крупный ударный",       fontsize: 38, fontcolor: "#FFFF00", outlineColor: "#000000", outline: 6, shadow: 3, boxEnabled: false, boxcolor: "",            bold: true,  italic: false },
+  box_black:        { name: "Чёрная подложка",       fontsize: 24, fontcolor: "#FFFFFF", outlineColor: "#000000", outline: 0, shadow: 0, boxEnabled: true,  boxcolor: "#000000@0.75",bold: true,  italic: false },
+  box_red:          { name: "Красная подложка",      fontsize: 24, fontcolor: "#FFFFFF", outlineColor: "#000000", outline: 0, shadow: 0, boxEnabled: true,  boxcolor: "#CC0000@0.85",bold: true,  italic: false },
+  neon_cyan:        { name: "Неон голубой",           fontsize: 28, fontcolor: "#00FFFF", outlineColor: "#003333", outline: 2, shadow: 2, boxEnabled: false, boxcolor: "",            bold: true,  italic: false },
+  cinema:           { name: "Кино-стиль",             fontsize: 23, fontcolor: "#FFFFFF", outlineColor: "#000000", outline: 1, shadow: 1, boxEnabled: true,  boxcolor: "#000000@0.65",bold: false, italic: false },
+  gradient_purple:  { name: "Фиолетовый акцент",     fontsize: 28, fontcolor: "#E0B0FF", outlineColor: "#2D0050", outline: 3, shadow: 2, boxEnabled: false, boxcolor: "",            bold: true,  italic: false },
+  outline_thick:    { name: "Толстая обводка",        fontsize: 32, fontcolor: "#FFFFFF", outlineColor: "#000000", outline: 7, shadow: 0, boxEnabled: false, boxcolor: "",            bold: true,  italic: false },
+  fire_orange:      { name: "Огненный оранжевый",    fontsize: 29, fontcolor: "#FF6600", outlineColor: "#1A0A00", outline: 4, shadow: 2, boxEnabled: false, boxcolor: "",            bold: true,  italic: false },
+};
+
 async function addSubtitlesProcess(projectId: number, videoPath: string, styleId: string) {
   const tempDir = `/tmp/subtitles_${projectId}`;
   try {
-    if (!fs.existsSync(tempDir)) {
-      fs.mkdirSync(tempDir, { recursive: true });
-    }
+    if (!fs.existsSync(tempDir)) fs.mkdirSync(tempDir, { recursive: true });
 
     const project = await storage.getProject(projectId);
     if (!project || !project.timings) return;
@@ -1806,20 +1906,7 @@ async function addSubtitlesProcess(projectId: number, videoPath: string, styleId
     const timings = project.timings as any;
     const frames = timings.frames || [];
 
-    const SUBTITLE_STYLES: Record<string, any> = {
-      classic: { fontsize: 28, fontcolor: "white", borderw: 3, shadowcolor: "black", shadowx: 2, shadowy: 2, boxEnabled: false, boxcolor: "", bold: true },
-      bold_yellow: { fontsize: 32, fontcolor: "yellow", borderw: 4, shadowcolor: "black@0.8", shadowx: 3, shadowy: 3, boxEnabled: false, boxcolor: "", bold: true },
-      box_black: { fontsize: 26, fontcolor: "white", borderw: 0, shadowcolor: "black", shadowx: 0, shadowy: 0, boxEnabled: true, boxcolor: "black@0.7", bold: false },
-      box_red: { fontsize: 26, fontcolor: "white", borderw: 0, shadowcolor: "black", shadowx: 0, shadowy: 0, boxEnabled: true, boxcolor: "#CC0000@0.8", bold: true },
-      neon_cyan: { fontsize: 30, fontcolor: "#00FFFF", borderw: 2, shadowcolor: "#005555@0.8", shadowx: 2, shadowy: 2, boxEnabled: false, boxcolor: "", bold: true },
-      minimal_gray: { fontsize: 24, fontcolor: "#CCCCCC", borderw: 1, shadowcolor: "black@0.5", shadowx: 1, shadowy: 1, boxEnabled: false, boxcolor: "", bold: false },
-      gradient_purple: { fontsize: 30, fontcolor: "#E0B0FF", borderw: 3, shadowcolor: "#4B0082@0.8", shadowx: 2, shadowy: 2, boxEnabled: false, boxcolor: "", bold: true },
-      outline_thick: { fontsize: 34, fontcolor: "white", borderw: 6, shadowcolor: "black", shadowx: 0, shadowy: 0, boxEnabled: false, boxcolor: "", bold: true },
-      box_gradient: { fontsize: 26, fontcolor: "white", borderw: 1, shadowcolor: "black", shadowx: 1, shadowy: 1, boxEnabled: true, boxcolor: "#1a1a2e@0.85", bold: false },
-      fire_orange: { fontsize: 30, fontcolor: "#FF6600", borderw: 3, shadowcolor: "#331100@0.9", shadowx: 2, shadowy: 2, boxEnabled: false, boxcolor: "", bold: true },
-    };
-
-    const style = SUBTITLE_STYLES[styleId] || SUBTITLE_STYLES.classic;
+    const style = SUBTITLE_STYLES_PROCESS[styleId] || SUBTITLE_STYLES_PROCESS.classic;
 
     await storage.updateProductionStatus(projectId, {
       status: "subtitles_adding",
@@ -1827,27 +1914,35 @@ async function addSubtitlesProcess(projectId: number, videoPath: string, styleId
       currentStep: "Создание субтитров...",
     });
 
-    let srtContent = "";
-    for (let i = 0; i < frames.length; i++) {
-      const frame = frames[i];
-      const startTime = formatSrtTime(frame.start);
-      const endTime = formatSrtTime(frame.end);
-      const text = frame.text.replace(/\n/g, " ").trim();
-      const words = text.split(" ");
-      let line1 = "";
-      let line2 = "";
-      if (words.length > 5) {
-        const mid = Math.ceil(words.length / 2);
-        line1 = words.slice(0, mid).join(" ");
-        line2 = words.slice(mid).join(" ");
-      } else {
-        line1 = text;
+    // Build TikTok-style word-group subtitle events (3 words per entry)
+    // Estimate per-word timing by dividing each frame duration evenly
+    const WORDS_PER_GROUP = 3;
+    const subtitleEvents: Array<{ start: number; end: number; text: string }> = [];
+
+    for (const frame of frames) {
+      const text = (frame.text || "").replace(/\n/g, " ").trim();
+      const words = text.split(/\s+/).filter((w: string) => w.length > 0);
+      if (words.length === 0) continue;
+
+      const frameDuration = (frame.end || 0) - (frame.start || 0);
+      if (frameDuration <= 0) continue;
+      const timePerWord = frameDuration / words.length;
+
+      for (let i = 0; i < words.length; i += WORDS_PER_GROUP) {
+        const groupWords = words.slice(i, i + WORDS_PER_GROUP);
+        const groupStart = frame.start + i * timePerWord;
+        const groupEnd = Math.min(frame.start + (i + WORDS_PER_GROUP) * timePerWord, frame.end);
+        subtitleEvents.push({
+          start: Math.max(0, groupStart),
+          end: Math.max(0, groupEnd + 0.05), // tiny overlap to avoid gaps
+          text: groupWords.join(" "),
+        });
       }
-      srtContent += `${i + 1}\n${startTime} --> ${endTime}\n${line1}${line2 ? "\n" + line2 : ""}\n\n`;
     }
 
-    const srtPath = path.join(tempDir, "subtitles.srt");
-    fs.writeFileSync(srtPath, srtContent, "utf-8");
+    const assContent = buildAssContent(subtitleEvents, style);
+    const assPath = path.join(tempDir, "subtitles.ass");
+    fs.writeFileSync(assPath, assContent, "utf-8");
 
     await storage.updateProductionStatus(projectId, {
       progress: 30,
@@ -1855,18 +1950,15 @@ async function addSubtitlesProcess(projectId: number, videoPath: string, styleId
     });
 
     const outputDir = `/tmp/outputs/project_${projectId}`;
-    if (!fs.existsSync(outputDir)) {
-      fs.mkdirSync(outputDir, { recursive: true });
-    }
+    if (!fs.existsSync(outputDir)) fs.mkdirSync(outputDir, { recursive: true });
     const subtitledPath = path.join(outputDir, "subtitled_video.mp4");
 
-    const escapedSrtPath = srtPath.replace(/\\/g, "/").replace(/:/g, "\\:");
-
-    let subtitleFilter = `subtitles='${escapedSrtPath}':force_style='FontSize=${style.fontsize},PrimaryColour=${ffmpegColor(style.fontcolor)},Bold=${style.bold ? 1 : 0},BorderStyle=${style.boxEnabled ? 3 : 1},OutlineColour=${ffmpegColor(style.shadowcolor)},Outline=${style.borderw},Shadow=${style.shadowy},Alignment=2,MarginV=60${style.boxEnabled ? ",BackColour=" + ffmpegColor(style.boxcolor) : ""}'`;
+    // Escape path for FFmpeg filter: backslashes and colons must be escaped
+    const escapedAssPath = assPath.replace(/\\/g, "/").replace(/:/g, "\\:").replace(/'/g, "\\'");
 
     await new Promise<void>((resolve, reject) => {
       ffmpeg(videoPath)
-        .videoFilters(subtitleFilter)
+        .videoFilters(`ass='${escapedAssPath}'`)
         .outputOptions(["-c:v", "libx264", "-c:a", "copy", "-preset", "fast", "-pix_fmt", "yuv420p"])
         .output(subtitledPath)
         .on("end", () => resolve())
@@ -1909,14 +2001,6 @@ async function addSubtitlesProcess(projectId: number, videoPath: string, styleId
     await storage.updateProject(projectId, { status: "error" });
     try { fs.rmSync(tempDir, { recursive: true }); } catch {}
   }
-}
-
-function formatSrtTime(seconds: number): string {
-  const h = Math.floor(seconds / 3600);
-  const m = Math.floor((seconds % 3600) / 60);
-  const s = Math.floor(seconds % 60);
-  const ms = Math.round((seconds % 1) * 1000);
-  return `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")},${String(ms).padStart(3, "0")}`;
 }
 
 function ffmpegColor(color: string): string {
