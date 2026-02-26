@@ -1629,6 +1629,17 @@ async function assembleVideoProcess(projectId: number, audioPath: string) {
     const SOURCE_VIDEO_DURATION = 4.0;
     const totalDuration = timings.totalDuration || frames[frames.length - 1].end;
 
+    // Download all videos in parallel first
+    console.log(`[Assembly] Downloading ${validPairs.length} videos in parallel...`);
+    await Promise.all(validPairs.map(async (pair) => {
+      const downloadPath = path.join(tempDir, `source_${pair.index}.mp4`);
+      const response = await fetch(pair.videoUrl);
+      if (!response.ok) throw new Error(`Failed to download video ${pair.index + 1}`);
+      const buffer = Buffer.from(await response.arrayBuffer());
+      fs.writeFileSync(downloadPath, buffer);
+    }));
+    console.log(`[Assembly] All videos downloaded`);
+
     for (let i = 0; i < validPairs.length; i++) {
       const pair = validPairs[i];
       const frame = frames[pair.index];
@@ -1641,11 +1652,6 @@ async function assembleVideoProcess(projectId: number, audioPath: string) {
       console.log(`[Assembly] Frame ${pair.index + 1}: ${segmentStart.toFixed(1)}s-${segmentEnd.toFixed(1)}s = ${segmentDuration.toFixed(1)}s (original frame: ${pair.duration.toFixed(1)}s)`);
 
       const downloadPath = path.join(tempDir, `source_${pair.index}.mp4`);
-      const response = await fetch(pair.videoUrl);
-      if (!response.ok) throw new Error(`Failed to download video ${pair.index + 1}`);
-      const buffer = Buffer.from(await response.arrayBuffer());
-      fs.writeFileSync(downloadPath, buffer);
-
       const trimmedPath = path.join(tempDir, `trimmed_${pair.index}.mp4`);
       const fadeOutStart = Math.max(0, segmentDuration - FADE_DURATION);
       const fadeFilter = `fade=in:st=0:d=${FADE_DURATION},fade=out:st=${fadeOutStart}:d=${FADE_DURATION}`;
@@ -1656,7 +1662,7 @@ async function assembleVideoProcess(projectId: number, audioPath: string) {
             .setStartTime(0)
             .setDuration(segmentDuration)
             .videoFilters(fadeFilter)
-            .outputOptions(["-c:v", "libx264", "-c:a", "aac", "-preset", "fast", "-pix_fmt", "yuv420p"])
+            .outputOptions(["-c:v", "libx264", "-c:a", "aac", "-preset", "ultrafast", "-pix_fmt", "yuv420p"])
             .output(trimmedPath)
             .on("end", () => resolve())
             .on("error", (err: any) => reject(err))
@@ -1670,7 +1676,7 @@ async function assembleVideoProcess(projectId: number, audioPath: string) {
         await new Promise<void>((resolve, reject) => {
           ffmpeg(downloadPath)
             .videoFilters(slowFilter)
-            .outputOptions(["-c:v", "libx264", "-an", "-preset", "fast", "-pix_fmt", "yuv420p", "-t", segmentDuration.toFixed(2)])
+            .outputOptions(["-c:v", "libx264", "-an", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-t", segmentDuration.toFixed(2)])
             .output(trimmedPath)
             .on("end", () => resolve())
             .on("error", (err: any) => reject(err))
@@ -1692,7 +1698,7 @@ async function assembleVideoProcess(projectId: number, audioPath: string) {
       ffmpeg()
         .input(fileListPath)
         .inputOptions(["-f", "concat", "-safe", "0"])
-        .outputOptions(["-c:v", "libx264", "-c:a", "aac", "-preset", "fast", "-pix_fmt", "yuv420p"])
+        .outputOptions(["-c:v", "copy", "-c:a", "copy"])
         .output(combinedPath)
         .on("end", () => resolve())
         .on("error", (err: any) => reject(err))
@@ -1711,14 +1717,12 @@ async function assembleVideoProcess(projectId: number, audioPath: string) {
         .input(combinedPath)
         .input(audioPath)
         .outputOptions([
-          "-c:v", "libx264",
+          "-c:v", "copy",
           "-c:a", "aac",
           "-b:a", "192k",
           "-map", "0:v:0",
           "-map", "1:a:0",
           "-movflags", "+faststart",
-          "-preset", "fast",
-          "-pix_fmt", "yuv420p",
         ])
         .output(finalPath)
         .on("end", () => resolve())
