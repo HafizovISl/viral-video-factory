@@ -18,7 +18,7 @@ import OpenAI from "openai";
 import fs from "fs";
 import path from "path";
 import ffmpeg from "fluent-ffmpeg";
-import { uploadVideoToStorage, streamVideoFromStorage, videoExistsInStorage } from "./video-storage";
+import { uploadVideoToStorage, getSignedDownloadUrl, videoExistsInStorage } from "./video-storage";
 
 const cancelledProjects = new Set<number>();
 
@@ -1109,9 +1109,8 @@ ${rawSentences.map((s, i) => `[${i + 1}] ${s.start.toFixed(1)}-${s.end.toFixed(1
       }
       const isLocalPath = project.finalVideo.startsWith("/tmp/");
       if (!isLocalPath) {
-        const exists = await videoExistsInStorage(project.finalVideo);
-        if (!exists) return res.status(404).json({ message: "Final video not found in storage" });
-        return streamVideoFromStorage(project.finalVideo, res, `final_video_${projectId}.mp4`);
+        const signedUrl = await getSignedDownloadUrl(project.finalVideo, 1800);
+        return res.redirect(signedUrl);
       }
       if (!fs.existsSync(project.finalVideo)) {
         await storage.updateProject(projectId, { status: "videos_ready", finalVideo: null });
@@ -1305,9 +1304,8 @@ ${rawSentences.map((s, i) => `[${i + 1}] ${s.start.toFixed(1)}-${s.end.toFixed(1
       if (!project || !project.subtitledVideo) return res.status(404).json({ message: "Subtitled video not found" });
       const isLocalPath2 = project.subtitledVideo.startsWith("/tmp/");
       if (!isLocalPath2) {
-        const exists = await videoExistsInStorage(project.subtitledVideo);
-        if (!exists) return res.status(404).json({ message: "Subtitled video not found in storage" });
-        return streamVideoFromStorage(project.subtitledVideo, res, `subtitled_video_${projectId}.mp4`);
+        const signedUrl2 = await getSignedDownloadUrl(project.subtitledVideo, 1800);
+        return res.redirect(signedUrl2);
       }
       if (!fs.existsSync(project.subtitledVideo)) return res.status(404).json({ message: "File not found on disk" });
       res.download(project.subtitledVideo, `subtitled_video_${projectId}.mp4`);

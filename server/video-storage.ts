@@ -1,6 +1,4 @@
 import { Storage } from "@google-cloud/storage";
-import fs from "fs";
-import { Response } from "express";
 
 const REPLIT_SIDECAR_ENDPOINT = "http://127.0.0.1:1106";
 
@@ -54,35 +52,33 @@ export async function uploadVideoToStorage(
   return fullPath;
 }
 
-export async function streamVideoFromStorage(
+export async function getSignedDownloadUrl(
   storagePath: string,
-  res: Response,
-  filename: string
-): Promise<void> {
+  ttlSeconds: number = 1800
+): Promise<string> {
   const { bucketName, objectName } = getBucketAndPath(storagePath);
-  const file = storageClient.bucket(bucketName).file(objectName);
 
-  const [exists] = await file.exists();
-  if (!exists) {
-    res.status(404).json({ message: "Video file not found in storage" });
-    return;
+  const response = await fetch(
+    `${REPLIT_SIDECAR_ENDPOINT}/object-storage/signed-object-url`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        bucket_name: bucketName,
+        object_name: objectName,
+        method: "GET",
+        expires_at: new Date(Date.now() + ttlSeconds * 1000).toISOString(),
+      }),
+    }
+  );
+
+  if (!response.ok) {
+    const text = await response.text();
+    throw new Error(`Failed to sign URL: ${response.status} ${text}`);
   }
 
-  const [metadata] = await file.getMetadata();
-  res.setHeader("Content-Type", "video/mp4");
-  res.setHeader("Content-Disposition", `attachment; filename="${filename}"`);
-  if (metadata.size) {
-    res.setHeader("Content-Length", String(metadata.size));
-  }
-
-  file.createReadStream()
-    .on("error", (err) => {
-      console.error("[Storage] Stream error:", err);
-      if (!res.headersSent) {
-        res.status(500).json({ message: "Error streaming video" });
-      }
-    })
-    .pipe(res);
+  const data = await response.json();
+  return data.signed_url;
 }
 
 export async function videoExistsInStorage(storagePath: string): Promise<boolean> {
