@@ -125,10 +125,21 @@ async function pollUntilDone(taskId: string, maxWaitMs = 600000): Promise<string
   throw new Error(`Task ${taskId} timed out after ${maxWaitMs / 1000}s`);
 }
 
-export async function generateImage(prompt: string, aspectRatio = "9:16"): Promise<string> {
+const IMAGE_NEGATIVE_PROMPT =
+  "blurry, low quality, distorted, deformed, artifacts, watermark, signature, " +
+  "caption text overlay, subtitle text overlay, movie title overlay, decorative text overlay, " +
+  "centered large text, words overlaid on image, text banner, text at bottom of image as overlay, " +
+  "horizontal orientation, landscape format, extra limbs, disfigured, bad anatomy";
+
+export async function generateImage(
+  prompt: string,
+  aspectRatio = "9:16",
+  referenceImages: string[] = []
+): Promise<string> {
   const taskId = await createTask("nano-banana-pro", {
     prompt,
-    image_input: [],
+    negative_prompt: IMAGE_NEGATIVE_PROMPT,
+    image_input: referenceImages,
     aspect_ratio: aspectRatio,
     resolution: "1K",
     output_format: "png",

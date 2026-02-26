@@ -48,6 +48,60 @@ const anthropic = new Anthropic({
   apiKey: process.env.CLAUDE_API_KEY,
 });
 
+// Claude Vision quality review for generated images
+async function reviewImageQuality(
+  imageUrl: string,
+  imagePrompt: string
+): Promise<{ pass: boolean; score: number; hasCaptionText: boolean; feedback: string }> {
+  try {
+    const response = await anthropic.messages.create({
+      model: "claude-3-5-haiku-20241022",
+      max_tokens: 300,
+      messages: [
+        {
+          role: "user",
+          content: [
+            {
+              type: "image",
+              source: { type: "url", url: imageUrl },
+            },
+            {
+              type: "text",
+              text: `Analyze this AI-generated image. Respond ONLY in valid JSON, nothing else.
+
+Prompt used: "${imagePrompt.slice(0, 400)}"
+
+Check these issues:
+1. Does the image match the described scene? (score 0-10)
+2. Is there LARGE decorative/caption text overlaid on the image?
+   - BAD: movie-title-style text, subtitle text at bottom, artistic text overlay across the face/scene (like "ТРАНС ТАНЦА", "DANCE OF PAIN" plastered over the image)
+   - ACCEPTABLE: small text on shop signs, street signs, building labels as part of the scene environment
+3. Is the image vertically oriented (taller than wide)?
+4. Are there obvious quality issues (blurry, distorted, wrong aspect ratio)?
+
+Respond ONLY with JSON: {"score": 7, "pass": true, "hasCaptionText": false, "feedback": ""}`,
+            },
+          ],
+        },
+      ],
+    });
+
+    const text = response.content[0].type === "text" ? response.content[0].text : "{}";
+    const jsonMatch = text.match(/\{[\s\S]*?\}/);
+    if (jsonMatch) {
+      const result = JSON.parse(jsonMatch[0]);
+      const hasCaptionText = !!result.hasCaptionText;
+      const score = typeof result.score === "number" ? result.score : 7;
+      const pass = score >= 6 && !hasCaptionText;
+      return { pass, score, hasCaptionText, feedback: result.feedback || "" };
+    }
+    return { pass: true, score: 7, hasCaptionText: false, feedback: "" };
+  } catch (err: any) {
+    console.warn("[Vision Review] Error (defaulting to pass):", err.message?.slice(0, 100));
+    return { pass: true, score: 7, hasCaptionText: false, feedback: "" };
+  }
+}
+
 function getFallbackTopics() {
   return [
     {
@@ -564,7 +618,7 @@ ${excludedBlock}
           prompt += ", STRICTLY 9:16 VERTICAL portrait orientation, taller than wide";
         }
         if (!prompt.toLowerCase().includes("no english")) {
-          prompt += ", NO text overlays of any kind on the image - no English, no Russian, no numbers as inscriptions, no captions, no labels, no title cards";
+          prompt += ", NO caption text overlays, NO subtitle text overlaid on the image, NO decorative title text over the scene";
         }
         return prompt;
       };
@@ -575,12 +629,20 @@ ${excludedBlock}
       } else if (allScenes[frameIndex]?.image_prompt) {
         prompt = enforceRules(allScenes[frameIndex].image_prompt);
       } else {
-        prompt = "dark graphic novel illustration, cinematic noir, 9:16 VERTICAL portrait orientation, NO text overlays of any kind - no English, no Russian, no captions";
+        prompt = "dark graphic novel illustration, cinematic noir, 9:16 VERTICAL portrait orientation, NO caption overlays, NO subtitle text, NO decorative title text on the image";
       }
 
       console.log(`[Regenerate] Frame ${frameIndex + 1} for project ${projectId}`);
 
-      const url = await generateImage(prompt, "9:16");
+      let url = await generateImage(prompt, "9:16");
+
+      // Claude Vision review — auto-retry once if caption text detected
+      const review = await reviewImageQuality(url, prompt);
+      console.log(`[Regenerate] Vision score: ${review.score}${review.hasCaptionText ? " ⚠️ caption text detected" : ""}`);
+      if (!review.pass) {
+        console.log(`[Regenerate] Retrying frame ${frameIndex + 1} due to: ${review.feedback}`);
+        url = await generateImage(prompt, "9:16");
+      }
 
       while (images.length <= frameIndex) {
         images.push("");
@@ -589,7 +651,7 @@ ${excludedBlock}
 
       await storage.updateProject(projectId, { images });
 
-      console.log(`[Regenerate] Frame ${frameIndex + 1} done: ${url.substring(0, 60)}...`);
+      console.log(`[Regenerate] Frame ${frameIndex + 1} done (score: ${review.score}): ${url.substring(0, 60)}...`);
 
       res.json({ success: true, url, frameIndex });
     } catch (error: any) {
@@ -1382,7 +1444,7 @@ async function generateImagesProcess(projectId: number) {
         prompt += ", STRICTLY 9:16 VERTICAL portrait orientation, taller than wide";
       }
       if (!prompt.toLowerCase().includes("no english")) {
-        prompt += ", NO text overlays of any kind on the image - no English, no Russian, no numbers as inscriptions, no captions, no labels, no title cards";
+        prompt += ", NO caption text overlays, NO subtitle text overlaid on the image, NO decorative title text over the scene";
       }
       return prompt;
     };
@@ -1392,25 +1454,47 @@ async function generateImagesProcess(projectId: number) {
         return enforcePromptRules(timingFrames[i].image_prompt);
       }
       const scene = allScenes[i];
-      if (!scene) return "dark graphic novel illustration, cinematic noir, 9:16 VERTICAL portrait orientation, NO text overlays of any kind - no English, no Russian, no captions";
+      if (!scene) return "dark graphic novel illustration, cinematic noir, 9:16 VERTICAL portrait orientation, NO caption overlays, NO subtitle text, NO decorative title text on the image";
       return enforcePromptRules(scene.image_prompt);
     };
 
+    let styleReferenceUrl: string | null = null; // Used for visual consistency after frame 0 is done
+
     const generateWithRetry = async (i: number) => {
       const prompt = getImagePrompt(i);
-      for (let attempt = 0; attempt <= MAX_RETRIES; attempt++) {
+      const VISION_RETRIES = 1; // Extra retries if Claude Vision rejects image
+      for (let attempt = 0; attempt <= MAX_RETRIES + VISION_RETRIES; attempt++) {
         if (isCancelled()) return;
         try {
-          const url = await generateImage(prompt, "9:16");
+          // Use style reference from frame 0 for all subsequent frames
+          const refImages = (i > 0 && styleReferenceUrl) ? [styleReferenceUrl] : [];
+          const url = await generateImage(prompt, "9:16", refImages);
+
+          // Claude Vision quality check
+          const review = await reviewImageQuality(url, prompt);
+          console.log(`[Image ${i + 1}/${totalScenes}] Vision score: ${review.score}${review.hasCaptionText ? " ⚠️ caption text" : ""}${review.feedback ? ` — ${review.feedback}` : ""}`);
+
+          if (!review.pass && attempt < MAX_RETRIES + VISION_RETRIES) {
+            const reason = review.hasCaptionText ? "caption text overlay detected" : `low quality score ${review.score}/10`;
+            console.warn(`[Image ${i + 1}/${totalScenes}] Rejected: ${reason}. Retrying (attempt ${attempt + 2})...`);
+            await new Promise(r => setTimeout(r, 3000));
+            continue;
+          }
+
           images[i] = url;
-          console.log(`[Image ${i + 1}/${totalScenes}] Done${attempt > 0 ? ` (retry ${attempt})` : ""}: ${url.substring(0, 60)}...`);
+          // Store first successful image as style reference for consistency
+          if (i === 0 && !styleReferenceUrl) {
+            styleReferenceUrl = url;
+            console.log(`[Images] Style reference set from frame 1`);
+          }
+          console.log(`[Image ${i + 1}/${totalScenes}] ✓ Done (score: ${review.score})${attempt > 0 ? ` after ${attempt + 1} attempts` : ""}`);
           return;
         } catch (err: any) {
           if (attempt < MAX_RETRIES) {
             console.warn(`[Image ${i + 1}/${totalScenes}] Attempt ${attempt + 1} failed, retrying: ${err.message}`);
             await new Promise(r => setTimeout(r, 5000));
           } else {
-            console.error(`[Image ${i + 1}/${totalScenes}] Failed after ${MAX_RETRIES + 1} attempts:`, err.message);
+            console.error(`[Image ${i + 1}/${totalScenes}] Failed after ${attempt + 1} attempts:`, err.message);
             images[i] = `error:${err.message}`;
           }
         }
