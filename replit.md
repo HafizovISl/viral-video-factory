@@ -63,7 +63,7 @@ All services use the same unified Kie.ai Market API:
 ## Project Statuses (Step-by-Step Workflow)
 - `draft` — Initial state
 - `scenario_ready` — Scenario generated, next: upload MP3 for Whisper
-- `timings_ready` — Whisper timings extracted, next: generate frame prompts (optional) → generate images
+- `timings_ready` — Whisper timings extracted, next: generate frame prompts (STRONGLY RECOMMENDED) → generate images
 - `images_generating` — Image generation in progress (async)
 - `images_ready` — Images done, next: generate videos
 - `videos_generating` — Video animation in progress (async)

@@ -25,6 +25,7 @@ import {
   Type,
   Wand2,
   RefreshCw,
+  AlertTriangle,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -709,6 +710,17 @@ function TimingsReadySection({
           )}
         </CardContent>
       </Card>
+
+      {!promptsGenerated && (
+        <div className="flex items-start gap-2 rounded-md border border-amber-500/40 bg-amber-500/10 p-3 text-xs text-amber-300">
+          <AlertTriangle className="h-4 w-4 mt-0.5 shrink-0 text-amber-400" />
+          <div>
+            <span className="font-semibold">Рекомендуется создать промпты по озвучке</span>
+            <br />
+            Без этого шага изображения генерируются по сценарию, а не по реальному тексту аудио — порядок кадров может не совпасть с тем, что звучит на записи.
+          </div>
+        </div>
+      )}
 
       <Button
         onClick={onGenerateImages}

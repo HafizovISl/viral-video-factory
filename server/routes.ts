@@ -1425,9 +1425,11 @@ async function generateImagesProcess(projectId: number) {
     const timingFrames = timings?.frames || [];
     const hasFramePrompts = timings?.promptsGenerated && timingFrames.length > 0 && timingFrames[0]?.image_prompt;
 
-    const totalScenes = hasFramePrompts ? timingFrames.length : Math.min(allScenes.length, frameCount);
+    // Always generate enough images to cover all timing frames (never truncate)
+    // If frameCount > scenario scenes, we'll use fallback prompts for extra frames
+    const totalScenes = hasFramePrompts ? timingFrames.length : Math.max(frameCount, allScenes.length);
 
-    console.log(`[Images] Generating ${totalScenes} images (source: ${hasFramePrompts ? "frame prompts" : "scenario scenes"}, ${frameCount} timing frames)`);
+    console.log(`[Images] Generating ${totalScenes} images (source: ${hasFramePrompts ? "frame prompts" : "scenario scenes"}, ${frameCount} timing frames, ${allScenes.length} scenario scenes)`);
 
     await storage.updateProductionStatus(projectId, {
       currentStep: `Генерация изображений (0/${totalScenes})...`,
@@ -1456,9 +1458,19 @@ async function generateImagesProcess(projectId: number) {
       if (hasFramePrompts && timingFrames[i]?.image_prompt) {
         return enforcePromptRules(timingFrames[i].image_prompt);
       }
-      const scene = allScenes[i];
-      if (!scene) return "dark graphic novel illustration, cinematic noir, 9:16 VERTICAL portrait orientation, NO caption overlays, NO subtitle text, NO decorative title text on the image";
-      return enforcePromptRules(scene.image_prompt);
+      // Use scene prompt if available for this index
+      if (i < allScenes.length && allScenes[i]?.image_prompt) {
+        return enforcePromptRules(allScenes[i].image_prompt);
+      }
+      // Extra frames beyond scenario scenes: use timing frame text if available
+      if (timingFrames[i]?.text) {
+        const baseStyle = `${scenario.visual_style || "dark graphic novel illustration, noir cinematography, dramatic chiaroscuro lighting"}, STRICTLY 9:16 VERTICAL portrait orientation`;
+        return enforcePromptRules(`${baseStyle}: cinematic scene depicting — ${timingFrames[i].text}. NO caption text overlays, NO subtitle text`);
+      }
+      // Last resort: reuse last scenario scene's prompt
+      const lastScene = allScenes[allScenes.length - 1];
+      if (lastScene?.image_prompt) return enforcePromptRules(lastScene.image_prompt);
+      return "dark graphic novel illustration, cinematic noir, 9:16 VERTICAL portrait orientation, NO caption overlays, NO subtitle text, NO decorative title text on the image";
     };
 
     let styleReferenceUrl: string | null = null; // Used for visual consistency after frame 0 is done
