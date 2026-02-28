@@ -282,7 +282,7 @@ export async function registerRoutes(
 
   app.post("/api/topics/generate", async (req, res) => {
     try {
-      const { category = "mixed", excludeTopics = [] } = req.body;
+      const { category = "mixed", excludeTopics = [], dislikedPatterns = [] } = req.body;
 
       const validCategories = ["mixed", "history", "science", "crime", "nature", "mystery", "survival", "medical", "military", "space"];
       const safeCategory = validCategories.includes(category) ? category : "mixed";
@@ -295,6 +295,17 @@ export async function registerRoutes(
       const allExcluded = [...new Set([...usedTopics, ...(Array.isArray(excludeTopics) ? excludeTopics : [])])];
       const excludedBlock = allExcluded.length > 0
         ? `\n\nЗАПРЕЩЁННЫЕ ТЕМЫ (уже показаны или использованы — НЕ предлагай их и ПОХОЖИЕ на них):\n${allExcluded.map((t) => `- "${t}"`).join("\n")}\n\nВАЖНО: Не предлагай темы даже БЛИЗКИЕ по смыслу к запрещённым! Если показана тема про Эйхмана — не предлагай другие темы про охоту на нацистов. Если показана Кольская скважина — не предлагай другие темы про глубокие раскопки. Ищи ПРИНЦИПИАЛЬНО ДРУГИЕ события.`
+        : "";
+
+      const validDisliked = Array.isArray(dislikedPatterns) ? dislikedPatterns.filter((d: any) => d && d.title) : [];
+      const dislikedBlock = validDisliked.length > 0
+        ? `\n\nТЕМЫ КОТОРЫЕ ПОЛЬЗОВАТЕЛЮ НЕ НРАВЯТСЯ — избегай похожих:\n${validDisliked.map((d: any) => {
+            const parts = [`- "${d.title}"`];
+            if (d.structure_type) parts.push(`(тип: ${d.structure_type})`);
+            if (d.keywords && d.keywords.length > 0) parts.push(`[ключевые слова: ${d.keywords.join(", ")}]`);
+            if (d.reason) parts.push(`— причина отказа: ${d.reason}`);
+            return parts.join(" ");
+          }).join("\n")}\n\nПравило: избегай тем с похожими ключевыми словами, событиями, персонажами или атмосферой. Предлагай ПРИНЦИПИАЛЬНО ДРУГОЙ контент по тону и тематике.`
         : "";
 
       const eraPool = [
@@ -454,7 +465,7 @@ ${ancientThemes.map((t) => `- ${t}`).join("\n")}
 - Реальные цифры жертв, даты, имена, места — никаких абстракций
 - Треш, кровь, катастрофы, безумие, предательство — если это реально было
 - ЗАПРЕЩЁННЫЕ БАНАЛЬНОСТИ: Чернобыль, Титаник, Помпеи, Гитлер, перевал Дятлова — это уже все знают
-${excludedBlock}
+${excludedBlock}${dislikedBlock}
 
 7 КАТЕГОРИЙ (по 3 темы каждая):
 

@@ -1,6 +1,6 @@
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { useMutation } from "@tanstack/react-query";
-import { Sparkles, RefreshCw, ArrowRight, Check, Star, Skull, Sword, Laugh, Trophy, Eye, Plus, Hammer, Landmark } from "lucide-react";
+import { Sparkles, RefreshCw, ArrowRight, Check, Star, Skull, Sword, Laugh, Trophy, Eye, Plus, Hammer, Landmark, ThumbsDown, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Textarea } from "@/components/ui/textarea";
@@ -17,111 +17,93 @@ export interface TopicItem {
   why_viral?: string;
 }
 
+interface DislikedPattern {
+  title: string;
+  structure_type: string;
+  keywords: string[];
+  atmosphere: string;
+  dislikedAt: number;
+}
+
 interface TopicSelectorProps {
   onSelect: (topic: string, metadata?: Partial<TopicItem>) => void;
+}
+
+const DISLIKED_STORAGE_KEY = "vvf_disliked_topics";
+const MAX_DISLIKED = 50;
+
+function loadDisliked(): DislikedPattern[] {
+  try {
+    const raw = localStorage.getItem(DISLIKED_STORAGE_KEY);
+    if (!raw) return [];
+    return JSON.parse(raw) as DislikedPattern[];
+  } catch {
+    return [];
+  }
+}
+
+function saveDisliked(list: DislikedPattern[]) {
+  try {
+    const trimmed = list.slice(-MAX_DISLIKED);
+    localStorage.setItem(DISLIKED_STORAGE_KEY, JSON.stringify(trimmed));
+  } catch {}
+}
+
+function topicToDisliked(topic: TopicItem): DislikedPattern {
+  const words = topic.title.split(/[\s—–,]+/).filter(w => w.length > 3).slice(0, 4);
+  const factWords = topic.key_facts[0]?.split(/[\s,]+/).filter(w => w.length > 3).slice(0, 3) ?? [];
+  return {
+    title: topic.title,
+    structure_type: topic.structure_type,
+    keywords: [...new Set([...words, ...factWords])],
+    atmosphere: topic.atmosphere,
+    dislikedAt: Date.now(),
+  };
 }
 
 const COLUMN_CONFIG: Record<string, {
   label: string;
   emoji: string;
-  icon: React.ReactNode;
   color: string;
   headerBg: string;
   border: string;
   selectedBorder: string;
   cardBg: string;
 }> = {
-  shock: {
-    label: "Шоковый факт",
-    emoji: "💀",
-    icon: <Skull className="w-3.5 h-3.5" />,
-    color: "text-red-400",
-    headerBg: "bg-red-950/60 border-red-500/40",
-    border: "border-red-900/40",
-    selectedBorder: "border-red-400 ring-1 ring-red-400/30 bg-red-950/30",
-    cardBg: "hover:bg-red-950/20",
-  },
-  hero: {
-    label: "История героя",
-    emoji: "⚔️",
-    icon: <Sword className="w-3.5 h-3.5" />,
-    color: "text-blue-400",
-    headerBg: "bg-blue-950/60 border-blue-500/40",
-    border: "border-blue-900/40",
-    selectedBorder: "border-blue-400 ring-1 ring-blue-400/30 bg-blue-950/30",
-    cardBg: "hover:bg-blue-950/20",
-  },
-  mystery: {
-    label: "Загадка",
-    emoji: "👁",
-    icon: <Eye className="w-3.5 h-3.5" />,
-    color: "text-purple-400",
-    headerBg: "bg-purple-950/60 border-purple-500/40",
-    border: "border-purple-900/40",
-    selectedBorder: "border-purple-400 ring-1 ring-purple-400/30 bg-purple-950/30",
-    cardBg: "hover:bg-purple-950/20",
-  },
-  absurd: {
-    label: "Абсурд",
-    emoji: "😂",
-    icon: <Laugh className="w-3.5 h-3.5" />,
-    color: "text-amber-400",
-    headerBg: "bg-amber-950/60 border-amber-500/40",
-    border: "border-amber-900/40",
-    selectedBorder: "border-amber-400 ring-1 ring-amber-400/30 bg-amber-950/30",
-    cardBg: "hover:bg-amber-950/20",
-  },
-  triumph: {
-    label: "Триумф",
-    emoji: "🏆",
-    icon: <Trophy className="w-3.5 h-3.5" />,
-    color: "text-emerald-400",
-    headerBg: "bg-emerald-950/60 border-emerald-500/40",
-    border: "border-emerald-900/40",
-    selectedBorder: "border-emerald-400 ring-1 ring-emerald-400/30 bg-emerald-950/30",
-    cardBg: "hover:bg-emerald-950/20",
-  },
-  russia: {
-    label: "Россия / СССР",
-    emoji: "🐻",
-    icon: <Hammer className="w-3.5 h-3.5" />,
-    color: "text-orange-400",
-    headerBg: "bg-orange-950/60 border-orange-500/40",
-    border: "border-orange-900/40",
-    selectedBorder: "border-orange-400 ring-1 ring-orange-400/30 bg-orange-950/30",
-    cardBg: "hover:bg-orange-950/20",
-  },
-  ancient: {
-    label: "Древний мир",
-    emoji: "🏛",
-    icon: <Landmark className="w-3.5 h-3.5" />,
-    color: "text-yellow-400",
-    headerBg: "bg-yellow-950/60 border-yellow-500/40",
-    border: "border-yellow-900/40",
-    selectedBorder: "border-yellow-400 ring-1 ring-yellow-400/30 bg-yellow-950/30",
-    cardBg: "hover:bg-yellow-950/20",
-  },
+  shock: { label: "Шоковый факт", emoji: "💀", color: "text-red-400", headerBg: "bg-red-950/60 border-red-500/40", border: "border-red-900/40", selectedBorder: "border-red-400 ring-1 ring-red-400/30 bg-red-950/30", cardBg: "hover:bg-red-950/20" },
+  hero: { label: "История героя", emoji: "⚔️", color: "text-blue-400", headerBg: "bg-blue-950/60 border-blue-500/40", border: "border-blue-900/40", selectedBorder: "border-blue-400 ring-1 ring-blue-400/30 bg-blue-950/30", cardBg: "hover:bg-blue-950/20" },
+  mystery: { label: "Загадка", emoji: "👁", color: "text-purple-400", headerBg: "bg-purple-950/60 border-purple-500/40", border: "border-purple-900/40", selectedBorder: "border-purple-400 ring-1 ring-purple-400/30 bg-purple-950/30", cardBg: "hover:bg-purple-950/20" },
+  absurd: { label: "Абсурд", emoji: "😂", color: "text-amber-400", headerBg: "bg-amber-950/60 border-amber-500/40", border: "border-amber-900/40", selectedBorder: "border-amber-400 ring-1 ring-amber-400/30 bg-amber-950/30", cardBg: "hover:bg-amber-950/20" },
+  triumph: { label: "Триумф", emoji: "🏆", color: "text-emerald-400", headerBg: "bg-emerald-950/60 border-emerald-500/40", border: "border-emerald-900/40", selectedBorder: "border-emerald-400 ring-1 ring-emerald-400/30 bg-emerald-950/30", cardBg: "hover:bg-emerald-950/20" },
+  russia: { label: "Россия / СССР", emoji: "🐻", color: "text-orange-400", headerBg: "bg-orange-950/60 border-orange-500/40", border: "border-orange-900/40", selectedBorder: "border-orange-400 ring-1 ring-orange-400/30 bg-orange-950/30", cardBg: "hover:bg-orange-950/20" },
+  ancient: { label: "Древний мир", emoji: "🏛", color: "text-yellow-400", headerBg: "bg-yellow-950/60 border-yellow-500/40", border: "border-yellow-900/40", selectedBorder: "border-yellow-400 ring-1 ring-yellow-400/30 bg-yellow-950/30", cardBg: "hover:bg-yellow-950/20" },
 };
 
-const COLUMN_ORDER: (keyof typeof COLUMN_CONFIG)[] = [
-  "shock", "hero", "mystery", "absurd", "triumph", "russia", "ancient"
-];
+const COLUMN_ORDER = ["shock", "hero", "mystery", "absurd", "triumph", "russia", "ancient"] as const;
 
 export function TopicSelector({ onSelect }: TopicSelectorProps) {
   const { toast } = useToast();
   const [showTopics, setShowTopics] = useState(false);
   const [topics, setTopics] = useState<TopicItem[]>([]);
+  const [hiddenTitles, setHiddenTitles] = useState<Set<string>>(new Set());
   const [selectedTopic, setSelectedTopic] = useState<string | null>(null);
   const [selectedMetadata, setSelectedMetadata] = useState<Partial<TopicItem> | null>(null);
   const [showManualInput, setShowManualInput] = useState(false);
   const [manualInput, setManualInput] = useState("");
   const [rejectedTopics, setRejectedTopics] = useState<string[]>([]);
+  const [dislikedPatterns, setDislikedPatterns] = useState<DislikedPattern[]>([]);
+  const [showDislikedPanel, setShowDislikedPanel] = useState(false);
+
+  useEffect(() => {
+    setDislikedPatterns(loadDisliked());
+  }, []);
 
   const generateMutation = useMutation({
     mutationFn: async () => {
       const res = await apiRequest("POST", "/api/topics/generate", {
         category: "mixed",
         excludeTopics: rejectedTopics,
+        dislikedPatterns,
       });
       return res.json();
     },
@@ -129,6 +111,7 @@ export function TopicSelector({ onSelect }: TopicSelectorProps) {
       if (data.topics && data.topics.length > 0) {
         setRejectedTopics(prev => [...prev, ...topics.map(t => t.title)]);
         setTopics(data.topics);
+        setHiddenTitles(new Set());
         setShowTopics(true);
         setSelectedTopic(null);
         setSelectedMetadata(null);
@@ -138,6 +121,37 @@ export function TopicSelector({ onSelect }: TopicSelectorProps) {
       toast({ title: "Ошибка генерации тем", description: error.message, variant: "destructive" });
     },
   });
+
+  const handleDislike = (topic: TopicItem, e: React.MouseEvent) => {
+    e.stopPropagation();
+    const pattern = topicToDisliked(topic);
+    const updated = [...dislikedPatterns.filter(d => d.title !== topic.title), pattern];
+    setDislikedPatterns(updated);
+    saveDisliked(updated);
+    setHiddenTitles(prev => new Set([...prev, topic.title]));
+    if (selectedTopic === topic.title) {
+      setSelectedTopic(null);
+      setSelectedMetadata(null);
+    }
+    toast({
+      title: "Тема скрыта",
+      description: "Claude запомнил — больше таких не предложит",
+      duration: 2000,
+    });
+  };
+
+  const handleRemoveDislike = (title: string) => {
+    const updated = dislikedPatterns.filter(d => d.title !== title);
+    setDislikedPatterns(updated);
+    saveDisliked(updated);
+  };
+
+  const handleClearAllDislikes = () => {
+    setDislikedPatterns([]);
+    saveDisliked([]);
+    setShowDislikedPanel(false);
+    toast({ title: "Память очищена", description: "Claude снова предложит любые темы", duration: 2000 });
+  };
 
   const handleTopicClick = (topic: TopicItem) => {
     setSelectedTopic(topic.title);
@@ -157,12 +171,8 @@ export function TopicSelector({ onSelect }: TopicSelectorProps) {
       <div className="flex flex-col items-center justify-center h-full p-6">
         <div className="max-w-2xl w-full text-center space-y-8">
           <div>
-            <h1 className="text-3xl font-bold mb-3" data-testid="text-topic-title">
-              Создать вирусный ролик
-            </h1>
-            <p className="text-muted-foreground text-lg" data-testid="text-topic-subtitle">
-              AI генерирует 21 тему — по 3 в каждой категории
-            </p>
+            <h1 className="text-3xl font-bold mb-3" data-testid="text-topic-title">Создать вирусный ролик</h1>
+            <p className="text-muted-foreground text-lg" data-testid="text-topic-subtitle">AI генерирует 21 тему — по 3 в каждой категории</p>
           </div>
 
           <div className="grid grid-cols-4 gap-2 max-w-lg mx-auto">
@@ -170,7 +180,7 @@ export function TopicSelector({ onSelect }: TopicSelectorProps) {
               const cfg = COLUMN_CONFIG[type];
               return (
                 <div key={type} className={`rounded-lg border ${cfg.headerBg} p-2.5 flex flex-col items-center gap-1.5 text-center`}>
-                  <span className={`text-lg`}>{cfg.emoji}</span>
+                  <span className="text-lg">{cfg.emoji}</span>
                   <span className="text-[10px] font-medium leading-tight text-muted-foreground">{cfg.label}</span>
                 </div>
               );
@@ -179,7 +189,7 @@ export function TopicSelector({ onSelect }: TopicSelectorProps) {
               const cfg = COLUMN_CONFIG[type];
               return (
                 <div key={type} className={`rounded-lg border ${cfg.headerBg} p-2.5 flex flex-col items-center gap-1.5 text-center`}>
-                  <span className={`text-lg`}>{cfg.emoji}</span>
+                  <span className="text-lg">{cfg.emoji}</span>
                   <span className="text-[10px] font-medium leading-tight text-muted-foreground">{cfg.label}</span>
                 </div>
               );
@@ -187,75 +197,112 @@ export function TopicSelector({ onSelect }: TopicSelectorProps) {
           </div>
 
           <Card
-            className="cursor-pointer overflow-visible hover-elevate active-elevate-2 border-primary/30 bg-gradient-to-br from-primary/5 to-primary/10"
+            className="cursor-pointer overflow-visible hover:border-primary/50 transition-all border-primary/30 bg-gradient-to-br from-primary/5 to-primary/10"
             onClick={() => generateMutation.mutate()}
             data-testid="card-generate-topics"
           >
             <CardContent className="p-8 flex flex-col items-center gap-4">
-              {generateMutation.isPending ? (
-                <RefreshCw className="w-10 h-10 text-primary animate-spin" />
-              ) : (
-                <Sparkles className="w-10 h-10 text-primary" />
-              )}
+              {generateMutation.isPending ? <RefreshCw className="w-10 h-10 text-primary animate-spin" /> : <Sparkles className="w-10 h-10 text-primary" />}
               <div>
                 <p className="text-xl font-bold" data-testid="text-generate-label">
                   {generateMutation.isPending ? "Генерирую 21 тему..." : "Сгенерировать 21 вирусную тему"}
                 </p>
                 {!generateMutation.isPending && (
-                  <p className="text-muted-foreground mt-1 text-sm">
-                    7 категорий × 3 темы: шок, герои, загадки, абсурд, триумф, Россия/СССР, Древний мир
-                  </p>
+                  <p className="text-muted-foreground mt-1 text-sm">7 категорий × 3 темы: шок, герои, загадки, абсурд, триумф, Россия/СССР, Древний мир</p>
                 )}
               </div>
             </CardContent>
           </Card>
 
-          {!generateMutation.isPending && (
-            <button
-              onClick={() => setShowManualInput(true)}
-              className="text-muted-foreground hover:text-foreground transition text-sm underline underline-offset-4"
-              data-testid="button-manual-input"
-            >
-              или ввести свою тему
-            </button>
-          )}
+          <div className="flex items-center justify-center gap-4">
+            {!generateMutation.isPending && (
+              <button onClick={() => setShowManualInput(true)} className="text-muted-foreground hover:text-foreground transition text-sm underline underline-offset-4" data-testid="button-manual-input">
+                или ввести свою тему
+              </button>
+            )}
+            {dislikedPatterns.length > 0 && (
+              <button
+                onClick={() => setShowDislikedPanel(true)}
+                className="text-muted-foreground/60 hover:text-muted-foreground transition text-xs flex items-center gap-1"
+                data-testid="button-show-disliked"
+              >
+                <ThumbsDown className="w-3 h-3" />
+                {dislikedPatterns.length} скрытых тем
+              </button>
+            )}
+          </div>
         </div>
+
+        {showDislikedPanel && (
+          <div className="fixed inset-0 bg-black/60 z-50 flex items-center justify-center p-4" onClick={() => setShowDislikedPanel(false)}>
+            <div className="bg-card border border-border rounded-xl max-w-lg w-full max-h-[80vh] flex flex-col shadow-2xl" onClick={e => e.stopPropagation()}>
+              <div className="flex items-center justify-between p-4 border-b border-border">
+                <div>
+                  <h3 className="font-bold flex items-center gap-2"><ThumbsDown className="w-4 h-4 text-muted-foreground" /> Скрытые темы</h3>
+                  <p className="text-xs text-muted-foreground mt-0.5">Claude избегает похожих. Удали чтобы снова видеть.</p>
+                </div>
+                <Button variant="ghost" size="sm" onClick={() => setShowDislikedPanel(false)}>✕</Button>
+              </div>
+              <div className="flex-1 overflow-y-auto p-3 space-y-2">
+                {dislikedPatterns.map((d, i) => (
+                  <div key={i} className="flex items-center justify-between gap-2 p-2.5 rounded-lg bg-muted/30 border border-border/50 group">
+                    <div className="flex-1 min-w-0">
+                      <p className="text-xs font-medium truncate">{d.title}</p>
+                      <p className="text-[10px] text-muted-foreground mt-0.5">{COLUMN_CONFIG[d.structure_type]?.emoji} {COLUMN_CONFIG[d.structure_type]?.label}</p>
+                    </div>
+                    <button
+                      onClick={() => handleRemoveDislike(d.title)}
+                      className="opacity-0 group-hover:opacity-100 transition text-muted-foreground hover:text-destructive"
+                      title="Убрать из скрытых"
+                      data-testid={`button-remove-dislike-${i}`}
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+              <div className="p-3 border-t border-border">
+                <Button variant="outline" size="sm" className="w-full text-destructive hover:text-destructive" onClick={handleClearAllDislikes} data-testid="button-clear-all-dislikes">
+                  Очистить всё
+                </Button>
+              </div>
+            </div>
+          </div>
+        )}
       </div>
     );
   }
 
   if (showTopics) {
     const grouped = COLUMN_ORDER.reduce<Record<string, TopicItem[]>>((acc, type) => {
-      acc[type] = topics.filter(t => t.structure_type === type);
+      acc[type] = topics.filter(t => t.structure_type === type && !hiddenTitles.has(t.title));
       return acc;
     }, {});
+
+    const visibleCount = topics.filter(t => !hiddenTitles.has(t.title)).length;
 
     return (
       <div className="h-full flex flex-col">
         <div className="flex-shrink-0 px-4 pt-4 pb-2 flex items-center justify-between">
           <div>
             <h1 className="text-xl font-bold" data-testid="text-topics-list-title">
-              {topics.length} вирусных тем
+              {visibleCount} вирусных тем
             </h1>
-            <p className="text-muted-foreground text-xs mt-0.5">Нажми на тему → Создать ролик</p>
+            <p className="text-muted-foreground text-xs mt-0.5 flex items-center gap-1.5">
+              Нажми на тему → Создать ролик
+              {dislikedPatterns.length > 0 && (
+                <button onClick={() => setShowDislikedPanel(true)} className="text-muted-foreground/50 hover:text-muted-foreground transition flex items-center gap-0.5 text-[10px]" data-testid="button-show-disliked-board">
+                  <ThumbsDown className="w-2.5 h-2.5" />
+                  {dislikedPatterns.length} скрытых
+                </button>
+              )}
+            </p>
           </div>
           <div className="flex gap-2">
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => setShowManualInput(true)}
-              data-testid="button-manual-col-top"
-            >
-              <Plus className="w-3.5 h-3.5 mr-1" />
-              Своя тема
+            <Button variant="outline" size="sm" onClick={() => setShowManualInput(true)} data-testid="button-manual-col-top">
+              <Plus className="w-3.5 h-3.5 mr-1" />Своя тема
             </Button>
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => generateMutation.mutate()}
-              disabled={generateMutation.isPending}
-              data-testid="button-refresh-topics"
-            >
+            <Button variant="outline" size="sm" onClick={() => generateMutation.mutate()} disabled={generateMutation.isPending} data-testid="button-refresh-topics">
               <RefreshCw className={`w-3.5 h-3.5 mr-1.5 ${generateMutation.isPending ? "animate-spin" : ""}`} />
               {generateMutation.isPending ? "Генерирую..." : "Другие темы"}
             </Button>
@@ -263,20 +310,19 @@ export function TopicSelector({ onSelect }: TopicSelectorProps) {
         </div>
 
         <div className="flex-1 overflow-x-auto px-4 pb-2 min-h-0">
-          <div
-            className="flex gap-2.5 h-full pb-1"
-            style={{ minWidth: `${COLUMN_ORDER.length * 230}px` }}
-          >
+          <div className="flex gap-2.5 h-full pb-1" style={{ minWidth: `${COLUMN_ORDER.length * 230}px` }}>
             {COLUMN_ORDER.map(type => {
               const cfg = COLUMN_CONFIG[type];
               const colTopics = grouped[type] || [];
+              const hiddenInCol = topics.filter(t => t.structure_type === type && hiddenTitles.has(t.title)).length;
               return (
                 <div key={type} className="flex flex-col gap-2 flex-shrink-0" style={{ width: 225 }}>
                   <div className={`flex items-center gap-2 rounded-lg border px-3 py-2 ${cfg.headerBg}`}>
                     <span className="text-base">{cfg.emoji}</span>
                     <span className={`text-xs font-bold uppercase tracking-wide ${cfg.color}`}>{cfg.label}</span>
-                    <span className={`ml-auto text-xs font-medium ${colTopics.length === 3 ? cfg.color : "text-muted-foreground/50"}`}>
+                    <span className={`ml-auto text-xs font-medium ${colTopics.length > 0 ? cfg.color : "text-muted-foreground/50"}`}>
                       {colTopics.length}/3
+                      {hiddenInCol > 0 && <span className="text-muted-foreground/40 ml-1">(-{hiddenInCol})</span>}
                     </span>
                   </div>
 
@@ -287,47 +333,38 @@ export function TopicSelector({ onSelect }: TopicSelectorProps) {
                       return (
                         <Card
                           key={i}
-                          className={`cursor-pointer transition-all border ${isSelected ? cfg.selectedBorder : `${cfg.border} ${cfg.cardBg}`}`}
+                          className={`cursor-pointer transition-all border group/card ${isSelected ? cfg.selectedBorder : `${cfg.border} ${cfg.cardBg}`}`}
                           onClick={() => handleTopicClick(topic)}
                           data-testid={`card-topic-${globalIdx}`}
                         >
                           <CardContent className="p-3">
                             <div className="flex items-start gap-2 mb-2">
-                              <div
-                                className={`w-4 h-4 rounded border-2 flex items-center justify-center flex-shrink-0 mt-0.5 transition-colors ${
-                                  isSelected ? "bg-primary border-primary" : "border-muted-foreground/40"
-                                }`}
-                              >
+                              <div className={`w-4 h-4 rounded border-2 flex items-center justify-center flex-shrink-0 mt-0.5 transition-colors ${isSelected ? "bg-primary border-primary" : "border-muted-foreground/40"}`}>
                                 {isSelected && <Check className="w-2.5 h-2.5 text-primary-foreground" />}
                               </div>
-                              <h3 className="font-semibold text-xs leading-snug" data-testid={`text-topic-title-${globalIdx}`}>
-                                {topic.title}
-                              </h3>
+                              <h3 className="font-semibold text-xs leading-snug flex-1" data-testid={`text-topic-title-${globalIdx}`}>{topic.title}</h3>
+                              <button
+                                onClick={e => handleDislike(topic, e)}
+                                className="opacity-0 group-hover/card:opacity-100 transition-opacity flex-shrink-0 p-0.5 rounded text-muted-foreground/50 hover:text-red-400 hover:bg-red-950/30"
+                                title="Не нравится — Claude больше не предложит похожие"
+                                data-testid={`button-dislike-${globalIdx}`}
+                              >
+                                <ThumbsDown className="w-3 h-3" />
+                              </button>
                             </div>
 
-                            <p className="text-[11px] text-muted-foreground mb-2 leading-relaxed line-clamp-3" data-testid={`text-topic-desc-${globalIdx}`}>
-                              {topic.description}
-                            </p>
+                            <p className="text-[11px] text-muted-foreground mb-2 leading-relaxed line-clamp-3" data-testid={`text-topic-desc-${globalIdx}`}>{topic.description}</p>
 
                             <div className="flex flex-wrap gap-1 mb-2">
                               {topic.key_facts.slice(0, 2).map((fact, idx) => (
-                                <span
-                                  key={idx}
-                                  className="text-[10px] text-muted-foreground bg-muted/40 rounded px-1.5 py-0.5 leading-tight"
-                                  data-testid={`badge-fact-${globalIdx}-${idx}`}
-                                >
-                                  {fact}
-                                </span>
+                                <span key={idx} className="text-[10px] text-muted-foreground bg-muted/40 rounded px-1.5 py-0.5 leading-tight" data-testid={`badge-fact-${globalIdx}-${idx}`}>{fact}</span>
                               ))}
                             </div>
 
                             <div className="flex items-center justify-between">
                               <div className="flex gap-0.5">
                                 {Array.from({ length: 5 }).map((_, idx) => (
-                                  <Star
-                                    key={idx}
-                                    className={`w-2.5 h-2.5 ${idx < topic.viral_potential ? "fill-yellow-500 text-yellow-500" : "text-muted-foreground/20"}`}
-                                  />
+                                  <Star key={idx} className={`w-2.5 h-2.5 ${idx < topic.viral_potential ? "fill-yellow-500 text-yellow-500" : "text-muted-foreground/20"}`} />
                                 ))}
                               </div>
                               {topic.why_viral && (
@@ -342,8 +379,11 @@ export function TopicSelector({ onSelect }: TopicSelectorProps) {
                     })}
 
                     {colTopics.length === 0 && (
-                      <div className="flex items-center justify-center h-20 rounded-lg border border-dashed border-muted-foreground/20">
-                        <span className="text-[11px] text-muted-foreground/50">нет тем</span>
+                      <div className="flex flex-col items-center justify-center h-20 rounded-lg border border-dashed border-muted-foreground/20">
+                        <span className="text-[11px] text-muted-foreground/50">скрыты</span>
+                        {hiddenInCol > 0 && (
+                          <span className="text-[10px] text-muted-foreground/30 mt-0.5">{hiddenInCol} 👎</span>
+                        )}
                       </div>
                     )}
                   </div>
@@ -367,6 +407,38 @@ export function TopicSelector({ onSelect }: TopicSelectorProps) {
             <ArrowRight className="w-4 h-4 ml-2" />
           </Button>
         </div>
+
+        {showDislikedPanel && (
+          <div className="fixed inset-0 bg-black/60 z-50 flex items-center justify-center p-4" onClick={() => setShowDislikedPanel(false)}>
+            <div className="bg-card border border-border rounded-xl max-w-lg w-full max-h-[80vh] flex flex-col shadow-2xl" onClick={e => e.stopPropagation()}>
+              <div className="flex items-center justify-between p-4 border-b border-border">
+                <div>
+                  <h3 className="font-bold flex items-center gap-2"><ThumbsDown className="w-4 h-4 text-muted-foreground" /> Скрытые темы</h3>
+                  <p className="text-xs text-muted-foreground mt-0.5">Claude избегает похожих. Удали чтобы снова видеть.</p>
+                </div>
+                <Button variant="ghost" size="sm" onClick={() => setShowDislikedPanel(false)}>✕</Button>
+              </div>
+              <div className="flex-1 overflow-y-auto p-3 space-y-2">
+                {dislikedPatterns.map((d, i) => (
+                  <div key={i} className="flex items-center justify-between gap-2 p-2.5 rounded-lg bg-muted/30 border border-border/50 group">
+                    <div className="flex-1 min-w-0">
+                      <p className="text-xs font-medium truncate">{d.title}</p>
+                      <p className="text-[10px] text-muted-foreground mt-0.5">{COLUMN_CONFIG[d.structure_type]?.emoji} {COLUMN_CONFIG[d.structure_type]?.label}</p>
+                    </div>
+                    <button onClick={() => handleRemoveDislike(d.title)} className="opacity-0 group-hover:opacity-100 transition text-muted-foreground hover:text-destructive" data-testid={`button-remove-dislike-${i}`}>
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+              <div className="p-3 border-t border-border">
+                <Button variant="outline" size="sm" className="w-full text-destructive hover:text-destructive" onClick={handleClearAllDislikes} data-testid="button-clear-all-dislikes">
+                  Очистить всё
+                </Button>
+              </div>
+            </div>
+          </div>
+        )}
       </div>
     );
   }
@@ -375,19 +447,13 @@ export function TopicSelector({ onSelect }: TopicSelectorProps) {
     return (
       <div className="flex flex-col items-center justify-center h-full p-6">
         <div className="max-w-xl w-full space-y-6">
-          <button
-            onClick={() => { setShowManualInput(false); setManualInput(""); }}
-            className="text-muted-foreground hover:text-foreground transition text-sm"
-            data-testid="button-back-to-ai"
-          >
+          <button onClick={() => { setShowManualInput(false); setManualInput(""); }} className="text-muted-foreground hover:text-foreground transition text-sm" data-testid="button-back-to-ai">
             ← Назад к AI генерации
           </button>
-
           <div>
             <h2 className="text-2xl font-bold mb-1" data-testid="text-manual-title">Своя тема</h2>
             <p className="text-muted-foreground text-sm">Опишите реальное историческое событие</p>
           </div>
-
           <Textarea
             value={manualInput}
             onChange={(e) => setManualInput(e.target.value)}
@@ -395,10 +461,8 @@ export function TopicSelector({ onSelect }: TopicSelectorProps) {
             className="min-h-[120px] text-base resize-none"
             data-testid="input-manual-topic"
           />
-
           <Button onClick={handleContinue} disabled={!manualInput.trim()} className="w-full" data-testid="button-continue-manual">
-            Создать ролик
-            <ArrowRight className="w-4 h-4 ml-2" />
+            Создать ролик<ArrowRight className="w-4 h-4 ml-2" />
           </Button>
         </div>
       </div>
