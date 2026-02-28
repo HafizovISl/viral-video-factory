@@ -57,22 +57,6 @@ async function reviewImageQuality(
     const response = await anthropic.messages.create({
       model: "claude-haiku-4-5",
       max_tokens: 300,
-      output_config: {
-        format: {
-          type: "json_schema",
-          name: "image_review",
-          schema: {
-            type: "object",
-            properties: {
-              score: { type: "number" },
-              hasCaptionText: { type: "boolean" },
-              isGeneric: { type: "boolean" },
-              feedback: { type: "string" },
-            },
-            required: ["score", "hasCaptionText", "isGeneric", "feedback"],
-          },
-        },
-      },
       messages: [
         {
           role: "user",
@@ -83,13 +67,17 @@ async function reviewImageQuality(
             },
             {
               type: "text",
-              text: `Analyze this AI-generated image for a video frame. Prompt used: "${imagePrompt.slice(0, 400)}"
+              text: `Analyze this AI-generated image for a video frame. Respond ONLY with valid JSON, nothing else.
+
+Prompt used: "${imagePrompt.slice(0, 400)}"
 
 Check:
 1. score (0-10): Does the image match the described scene specifically?
 2. hasCaptionText: Is there LARGE decorative/caption/subtitle text overlaid on the image? (NOT small signs/labels as part of scene)
-3. isGeneric: Is this a generic, non-specific scene that could represent ANY frame in this story, rather than the specific moment described? Mark true if the image shows a vague/symbolic scene instead of the exact described action/object/person.
-4. feedback: Brief explanation if score < 7 or issues found.`,
+3. isGeneric: Is this a vague/generic scene that could represent ANY frame in this story, instead of the specific moment described?
+4. feedback: Brief note if score < 7 or issues found, else empty string.
+
+Respond ONLY with JSON: {"score": 7, "hasCaptionText": false, "isGeneric": false, "feedback": ""}`,
             },
           ],
         },
@@ -97,12 +85,16 @@ Check:
     });
 
     const text = response.content.filter((b: any) => b.type === "text").map((b: any) => b.text).join("");
-    const result = JSON.parse(text);
-    const hasCaptionText = !!result.hasCaptionText;
-    const isGeneric = !!result.isGeneric;
-    const score = typeof result.score === "number" ? result.score : 7;
-    const pass = score >= 6 && !hasCaptionText && !isGeneric;
-    return { pass, score, hasCaptionText, isGeneric, feedback: result.feedback || "" };
+    const jsonMatch = text.match(/\{[\s\S]*?\}/);
+    if (jsonMatch) {
+      const result = JSON.parse(jsonMatch[0]);
+      const hasCaptionText = !!result.hasCaptionText;
+      const isGeneric = !!result.isGeneric;
+      const score = typeof result.score === "number" ? result.score : 7;
+      const pass = score >= 6 && !hasCaptionText && !isGeneric;
+      return { pass, score, hasCaptionText, isGeneric, feedback: result.feedback || "" };
+    }
+    return { pass: true, score: 7, hasCaptionText: false, isGeneric: false, feedback: "" };
   } catch (err: any) {
     console.warn("[Vision Review] Error (defaulting to pass):", err.message?.slice(0, 100));
     return { pass: true, score: 7, hasCaptionText: false, isGeneric: false, feedback: "" };
@@ -539,34 +531,6 @@ atmosphere: "dark", "mysterious", "tense", "inspiring", "absurd", "funny", "triu
         model: "claude-sonnet-4-6",
         max_tokens: 8192,
         temperature: 1.0,
-        output_config: {
-          format: {
-            type: "json_schema",
-            name: "topics_result",
-            schema: {
-              type: "object",
-              properties: {
-                topics: {
-                  type: "array",
-                  items: {
-                    type: "object",
-                    properties: {
-                      title: { type: "string" },
-                      description: { type: "string" },
-                      key_facts: { type: "array", items: { type: "string" } },
-                      viral_potential: { type: "number" },
-                      structure_type: { type: "string" },
-                      atmosphere: { type: "string" },
-                      why_viral: { type: "string" },
-                    },
-                    required: ["title", "description", "key_facts", "viral_potential", "structure_type", "atmosphere", "why_viral"],
-                  },
-                },
-              },
-              required: ["topics"],
-            },
-          },
-        },
         messages: [
           {
             role: "user",
@@ -578,9 +542,14 @@ atmosphere: "dark", "mysterious", "tense", "inspiring", "absurd", "funny", "triu
       const content =
         response.content.filter((b: any) => b.type === "text").map((b: any) => b.text).join("");
 
+      const jsonMatch = content.match(/\{[\s\S]*\}/);
+      if (!jsonMatch) {
+        return res.status(500).json({ success: false, message: "AI did not return valid JSON", topics: getFallbackTopics() });
+      }
+
       let data: any;
       try {
-        data = JSON.parse(content);
+        data = JSON.parse(jsonMatch[0]);
       } catch {
         return res.status(500).json({ success: false, message: "Failed to parse AI response", topics: getFallbackTopics() });
       }
@@ -1063,23 +1032,6 @@ ${rawSentences.map((s, i) => `[${i + 1}] ${s.start.toFixed(1)}-${s.end.toFixed(1
         model: "claude-sonnet-4-6",
         max_tokens: 4096,
         temperature: 0.3,
-        output_config: {
-          format: {
-            type: "json_schema",
-            name: "frame_groups",
-            schema: {
-              type: "array",
-              items: {
-                type: "object",
-                properties: {
-                  sentences: { type: "array", items: { type: "number" } },
-                  text: { type: "string" },
-                },
-                required: ["sentences", "text"],
-              },
-            },
-          },
-        },
         messages: [{ role: "user", content: groupingPrompt }],
       });
 
@@ -1087,7 +1039,10 @@ ${rawSentences.map((s, i) => `[${i + 1}] ${s.start.toFixed(1)}-${s.end.toFixed(1
       let claudeFrames: any[] = [];
 
       try {
-        claudeFrames = JSON.parse(claudeContent);
+        const jsonMatch = claudeContent.match(/\[[\s\S]*\]/);
+        if (jsonMatch) {
+          claudeFrames = JSON.parse(jsonMatch[0]);
+        }
       } catch (e) {
         console.warn(`[Whisper] Claude grouping parse failed, falling back to mechanical grouping`);
       }
@@ -1381,26 +1336,6 @@ ${rawSentences.map((s, i) => `[${i + 1}] ${s.start.toFixed(1)}-${s.end.toFixed(1
         model: "claude-sonnet-4-6",
         max_tokens: 16000,
         system: systemPrompt,
-        output_config: {
-          format: {
-            type: "json_schema",
-            name: "frame_prompts",
-            schema: {
-              type: "array",
-              items: {
-                type: "object",
-                properties: {
-                  frameNumber: { type: "number" },
-                  image_prompt: { type: "string" },
-                  animation_prompt: { type: "string" },
-                  shot_type: { type: "string" },
-                  subject_focus: { type: "string" },
-                },
-                required: ["frameNumber", "image_prompt", "animation_prompt", "shot_type", "subject_focus"],
-              },
-            },
-          },
-        },
         messages: [{ role: "user", content: userMessage }],
       });
 
@@ -1409,9 +1344,14 @@ ${rawSentences.map((s, i) => `[${i + 1}] ${s.start.toFixed(1)}-${s.end.toFixed(1
         .map((b: any) => b.text)
         .join("");
 
+      const jsonMatch = text.match(/\[[\s\S]*\]/);
+      if (!jsonMatch) {
+        return res.status(500).json({ message: "Claude did not return valid JSON array" });
+      }
+
       let promptsArray: any[];
       try {
-        promptsArray = JSON.parse(text);
+        promptsArray = JSON.parse(jsonMatch[0]);
       } catch {
         return res.status(500).json({ message: "Claude did not return valid JSON array" });
       }
