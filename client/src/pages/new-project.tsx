@@ -15,7 +15,7 @@ import { TopicSelector, type TopicItem } from "@/components/topic-selector";
 type Step = "topic" | "generating";
 
 interface TopicMetadata {
-  structure_type?: "shock" | "hero";
+  structure_type?: "shock" | "hero" | "absurd" | "triumph" | "mystery";
   atmosphere?: string;
   viral_potential?: number;
 }
@@ -144,9 +144,11 @@ export default function NewProject() {
               <ProgressStep
                 done={progress >= 30}
                 label={`Выбор структуры (${
-                  topicMetadata.structure_type === "hero"
-                    ? "ИСТОРИЯ ГЕРОЯ"
-                    : "ШОКОВЫЙ ФАКТ"
+                  topicMetadata.structure_type === "hero" ? "ИСТОРИЯ ГЕРОЯ" :
+                  topicMetadata.structure_type === "absurd" ? "АБСУРД" :
+                  topicMetadata.structure_type === "triumph" ? "ТРИУМФ" :
+                  topicMetadata.structure_type === "mystery" ? "ЗАГАДКА" :
+                  "ШОКОВЫЙ ФАКТ"
                 })`}
               />
               <ProgressStep done={progress >= 50} label="Создание сцен" />

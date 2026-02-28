@@ -13,7 +13,7 @@ export interface TopicItem {
   description: string;
   key_facts: string[];
   viral_potential: number;
-  structure_type: "shock" | "hero";
+  structure_type: "shock" | "hero" | "absurd" | "triumph" | "mystery";
   atmosphere: string;
   why_viral?: string;
 }
@@ -176,7 +176,12 @@ export function TopicSelector({ onSelect }: TopicSelectorProps) {
                           {topic.title}
                         </h3>
                         <Badge variant="secondary" className="shrink-0 text-xs" data-testid={`badge-type-${i}`}>
-                          {topic.structure_type === "shock" ? "ШОКОВЫЙ ФАКТ" : "ИСТОРИЯ ГЕРОЯ"}
+                          {topic.structure_type === "shock" ? "ШОКОВЫЙ ФАКТ" :
+                           topic.structure_type === "hero" ? "ИСТОРИЯ ГЕРОЯ" :
+                           topic.structure_type === "absurd" ? "АБСУРД" :
+                           topic.structure_type === "triumph" ? "ТРИУМФ" :
+                           topic.structure_type === "mystery" ? "ЗАГАДКА" :
+                           "ШОКОВЫЙ ФАКТ"}
                         </Badge>
                       </div>
 

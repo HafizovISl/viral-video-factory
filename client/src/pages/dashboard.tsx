@@ -123,7 +123,11 @@ function ProjectCard({ project }: { project: Project }) {
           {scenario?.structure && (
             <div className="mt-2">
               <Badge variant="outline" className="text-[10px]">
-                {scenario.structure === "HERO" ? "История героя" : "Шок-факты"}
+                {scenario.structure === "HERO" ? "История героя" :
+                 scenario.structure === "ABSURD" ? "Абсурд" :
+                 scenario.structure === "TRIUMPH" ? "Триумф" :
+                 scenario.structure === "MYSTERY" ? "Загадка" :
+                 "Шок-факты"}
               </Badge>
             </div>
           )}
