@@ -251,6 +251,71 @@ export async function registerRoutes(
         console.warn("Scenario validation warnings:", parsed.error.issues);
       }
 
+      // Word count check — if over 200 words, ask Claude to compress intelligently
+      if (scenarioData.scenes && Array.isArray(scenarioData.scenes)) {
+        const totalWords = scenarioData.scenes.reduce((sum: number, scene: any) => {
+          const text = (scene.voiceover_text || "").trim();
+          return sum + (text ? text.split(/\s+/).length : 0);
+        }, 0);
+
+        console.log(`[Scenario] Total voiceover words: ${totalWords}`);
+
+        if (totalWords > 200) {
+          console.log(`[Scenario] Over 200 words (${totalWords}), requesting compression...`);
+          try {
+            const compressionPrompt = `Вот сценарий видео в JSON формате. Суммарно в полях voiceover_text — ${totalWords} слов. Это слишком много.
+
+ЗАДАЧА: Сократи сценарий до максимум 200 слов суммарно по всем voiceover_text.
+
+ПРАВИЛА СЖАТИЯ:
+1. Сохрани ВСЕ ключевые WTF-факты и неожиданные детали — это главное
+2. Убери лишние финальные кадры (их часто бывает 3-4, оставь максимум 2)
+3. Объедини похожие кадры если это не ломает логику
+4. Укорачивай предложения: длинное в 20 слов → ёмкое в 12 слов
+5. НЕ удаляй хук (первые 1-2 кадра) и финальный вопрос зрителю
+6. Сохрани точно такую же структуру JSON — только сокращай voiceover_text и voiceover_ssml
+
+Верни ТОЛЬКО чистый JSON без markdown. Начни сразу с {.
+
+СЦЕНАРИЙ:
+${JSON.stringify(scenarioData)}`;
+
+            const compressionResponse = await anthropic.messages.create({
+              model: "claude-sonnet-4-6",
+              max_tokens: 16384,
+              temperature: 0.3,
+              messages: [{ role: "user", content: compressionPrompt }],
+            });
+
+            const compressedContent = compressionResponse.content
+              .filter((b: any) => b.type === "text")
+              .map((b: any) => b.text)
+              .join("");
+
+            let compressedJson = compressedContent.trim();
+            const codeBlockMatch2 = compressedJson.match(/```(?:json)?\s*([\s\S]*?)```/);
+            if (codeBlockMatch2) compressedJson = codeBlockMatch2[1].trim();
+            else {
+              const fb = compressedJson.indexOf("{");
+              const lb = compressedJson.lastIndexOf("}");
+              if (fb !== -1 && lb > fb) compressedJson = compressedJson.substring(fb, lb + 1);
+            }
+
+            if (compressedJson && compressedJson.startsWith("{")) {
+              const compressedData = JSON.parse(compressedJson);
+              const newWords = compressedData.scenes?.reduce((sum: number, scene: any) => {
+                const text = (scene.voiceover_text || "").trim();
+                return sum + (text ? text.split(/\s+/).length : 0);
+              }, 0) || 0;
+              console.log(`[Scenario] Compressed: ${totalWords} → ${newWords} words`);
+              scenarioData = compressedData;
+            }
+          } catch (compressionErr: any) {
+            console.warn("[Scenario] Compression failed, using original:", compressionErr.message);
+          }
+        }
+      }
+
       const totalScenes = scenarioData.scenes?.length || 0;
       const totalDuration =
         scenarioData.total_duration ||
