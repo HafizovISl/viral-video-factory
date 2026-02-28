@@ -191,35 +191,6 @@ export async function registerRoutes(
         max_tokens: 16384,
         thinking: { type: "adaptive", budget_tokens: 5000 },
         system: CLAUDE_MASTER_SYSTEM_PROMPT,
-        output_config: {
-          format: {
-            type: "json_schema",
-            name: "scenario",
-            schema: {
-              type: "object",
-              properties: {
-                title: { type: "string" },
-                structure_type: { type: "string" },
-                total_duration: { type: "number" },
-                scenes: {
-                  type: "array",
-                  items: {
-                    type: "object",
-                    properties: {
-                      scene_number: { type: "number" },
-                      voiceover_text: { type: "string" },
-                      visual_description: { type: "string" },
-                      duration: { type: "number" },
-                      emotion: { type: "string" },
-                    },
-                    required: ["scene_number", "voiceover_text", "visual_description", "duration", "emotion"],
-                  },
-                },
-              },
-              required: ["title", "structure_type", "total_duration", "scenes"],
-            },
-          },
-        },
         messages: [
           {
             role: "user",
@@ -229,8 +200,9 @@ export async function registerRoutes(
 Атмосфера: ${atmosphereMap[atmosphere] || atmosphere}
 
 ВАЖНО:
-1. Каждый кадр МИНИМУМ 5 слов в voiceover_text! Не делай кадры из 1-2 слов типа "1839 год." — это плохо!
-2. Текст должен РАССКАЗЫВАТЬ историю, а не перечислять факты телеграфным стилем.`,
+1. Верни ТОЛЬКО чистый JSON без markdown, без \`\`\`json, без комментариев. Начни сразу с { и закончи }.
+2. Каждый кадр МИНИМУМ 5 слов в voiceover_text! Не делай кадры из 1-2 слов типа "1839 год." — это плохо!
+3. Текст должен РАССКАЗЫВАТЬ историю, а не перечислять факты телеграфным стилем.`,
           },
         ],
       });
