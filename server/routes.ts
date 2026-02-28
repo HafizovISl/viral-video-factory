@@ -159,6 +159,7 @@ export async function registerRoutes(
   });
 
   app.post("/api/projects/generate", async (req, res) => {
+    let project: any = null;
     try {
       const { topic, atmosphere = "dramatic" } = req.body;
 
@@ -166,7 +167,7 @@ export async function registerRoutes(
         return res.status(400).json({ message: "Topic is required" });
       }
 
-      const project = await storage.createProject({
+      project = await storage.createProject({
         topic: topic.trim(),
         status: "draft",
       });
@@ -181,7 +182,7 @@ export async function registerRoutes(
       const response = await anthropic.messages.create({
         model: "claude-sonnet-4-6",
         max_tokens: 16384,
-        thinking: { type: "adaptive", budget_tokens: 5000 },
+        temperature: 0.7,
         system: CLAUDE_MASTER_SYSTEM_PROMPT,
         messages: [
           {
@@ -273,6 +274,9 @@ export async function registerRoutes(
       });
     } catch (error: any) {
       console.error("Error generating scenario:", error);
+      if (project?.id) {
+        try { await storage.updateProject(project.id, { status: "error" }); } catch {}
+      }
       res
         .status(500)
         .json({ message: error.message || "Failed to generate scenario" });
