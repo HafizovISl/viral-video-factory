@@ -375,8 +375,8 @@ SSML (РАЗМЕТКА ДЛЯ ОЗВУЧКИ):
 
 ВАЖНЫЕ ПОЛЯ В JSON:
 
-- "structure": "SHOCK" | "HERO" | "ABSURD" | "TRIUMPH" | "MYSTERY" — Какая структура
-- "structure_type": "shock" | "hero" | "absurd" | "triumph" | "mystery" — То же самое в нижнем регистре
+- "structure": "SHOCK" | "HERO" | "ABSURD" | "TRIUMPH" | "MYSTERY" | "RUSSIA" | "ANCIENT" — Какая структура
+- "structure_type": "shock" | "hero" | "absurd" | "triumph" | "mystery" | "russia" | "ancient" — То же самое в нижнем регистре
 - "use_style_reference": true — ОБЯЗАТЕЛЬНО true для единого визуала
 - "character": { ... } — Заполнять ТОЛЬКО если есть центральный персонаж, иначе null
 - "voice_style": "narrative" | "dramatic" | "calm" — Стиль озвучки

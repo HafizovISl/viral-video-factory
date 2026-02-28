@@ -127,6 +127,8 @@ function ProjectCard({ project }: { project: Project }) {
                  scenario.structure === "ABSURD" ? "Абсурд" :
                  scenario.structure === "TRIUMPH" ? "Триумф" :
                  scenario.structure === "MYSTERY" ? "Загадка" :
+                 scenario.structure === "RUSSIA" ? "Россия / СССР" :
+                 scenario.structure === "ANCIENT" ? "Древний мир" :
                  "Шок-факты"}
               </Badge>
             </div>
