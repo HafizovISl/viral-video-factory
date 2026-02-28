@@ -156,6 +156,24 @@ export default function ProjectDetail() {
     },
   });
 
+  const regenerateScenarioMutation = useMutation({
+    mutationFn: async () => {
+      const res = await apiRequest("POST", `/api/projects/${projectId}/regenerate-scenario`, {});
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        throw new Error(err.message || "Ошибка перегенерации");
+      }
+      return res.json();
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/projects", projectId] });
+      toast({ title: "Готово", description: "Сценарий перегенерирован" });
+    },
+    onError: (err: any) => {
+      toast({ title: "Ошибка", description: err.message || "Не удалось перегенерировать", variant: "destructive" });
+    },
+  });
+
   if (isLoading) {
     return (
       <div className="p-6 max-w-3xl mx-auto">
@@ -227,6 +245,19 @@ export default function ProjectDetail() {
             )}
           </div>
         </div>
+        {(status === "scenario_ready" || status === "timings_ready" || status === "draft" || status === "error") && (
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => regenerateScenarioMutation.mutate()}
+            disabled={regenerateScenarioMutation.isPending}
+            data-testid="button-regenerate-scenario"
+            className="shrink-0"
+          >
+            <RefreshCw className={`h-4 w-4 mr-2 ${regenerateScenarioMutation.isPending ? "animate-spin" : ""}`} />
+            {regenerateScenarioMutation.isPending ? "Генерация..." : "Перегенерировать"}
+          </Button>
+        )}
       </div>
 
       <StepProgress status={status} />

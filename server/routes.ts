@@ -348,6 +348,155 @@ ${JSON.stringify(scenarioData)}`;
     }
   });
 
+  app.post("/api/projects/:id/regenerate-scenario", async (req, res) => {
+    try {
+      const id = parseInt(req.params.id);
+      if (isNaN(id)) return res.status(400).json({ message: "Invalid project id" });
+
+      const project = await storage.getProject(id);
+      if (!project) return res.status(404).json({ message: "Project not found" });
+
+      const topic = project.topic;
+      const atmosphere = "dramatic";
+
+      const atmosphereMap: Record<string, string> = {
+        dramatic: "Dramatic, gripping, intense",
+        dark: "Dark, noir, unsettling",
+        historical: "Historical, documentary, authentic",
+        mystical: "Mystical, ethereal, cosmic",
+      };
+
+      await storage.updateProject(id, { status: "draft" });
+
+      const response = await anthropic.messages.create({
+        model: "claude-sonnet-4-6",
+        max_tokens: 16384,
+        temperature: 0.7,
+        system: CLAUDE_MASTER_SYSTEM_PROMPT,
+        messages: [
+          {
+            role: "user",
+            content: `Создай вирусный ролик на тему: "${topic}".
+
+Длина: 70-90 секунд (точная длительность будет определена по аудио)
+Атмосфера: ${atmosphereMap[atmosphere] || atmosphere}
+
+ВАЖНО:
+1. Верни ТОЛЬКО чистый JSON без markdown, без \`\`\`json, без комментариев. Начни сразу с { и закончи }.
+2. Каждый кадр МИНИМУМ 5 слов в voiceover_text! Не делай кадры из 1-2 слов типа "1839 год." — это плохо!
+3. Текст должен РАССКАЗЫВАТЬ историю, а не перечислять факты телеграфным стилем.`,
+          },
+        ],
+      });
+
+      const content = response.content.filter((b: any) => b.type === "text").map((b: any) => b.text).join("");
+
+      let jsonString = content.trim();
+      const codeBlockMatch = jsonString.match(/```(?:json)?\s*([\s\S]*?)```/);
+      if (codeBlockMatch) {
+        jsonString = codeBlockMatch[1].trim();
+      } else {
+        const firstBrace = jsonString.indexOf("{");
+        const lastBrace = jsonString.lastIndexOf("}");
+        if (firstBrace !== -1 && lastBrace > firstBrace) {
+          jsonString = jsonString.substring(firstBrace, lastBrace + 1);
+        }
+      }
+
+      if (!jsonString || !jsonString.startsWith("{")) {
+        await storage.updateProject(id, { status: "error" });
+        return res.status(500).json({ message: "AI did not return valid JSON" });
+      }
+
+      let scenarioData;
+      try {
+        scenarioData = JSON.parse(jsonString);
+      } catch {
+        await storage.updateProject(id, { status: "error" });
+        return res.status(500).json({ message: "Failed to parse AI response" });
+      }
+
+      // Word count check — compress if over 200 words
+      if (scenarioData.scenes && Array.isArray(scenarioData.scenes)) {
+        const totalWords = scenarioData.scenes.reduce((sum: number, scene: any) => {
+          const text = (scene.voiceover_text || "").trim();
+          return sum + (text ? text.split(/\s+/).length : 0);
+        }, 0);
+
+        if (totalWords > 200) {
+          try {
+            const compressionPrompt = `Вот сценарий видео в JSON формате. Суммарно в полях voiceover_text — ${totalWords} слов. Это слишком много.
+
+ЗАДАЧА: Сократи сценарий до максимум 200 слов суммарно по всем voiceover_text.
+
+ПРАВИЛА СЖАТИЯ:
+1. Сохрани ВСЕ ключевые WTF-факты и неожиданные детали — это главное
+2. Убери лишние финальные кадры (их часто бывает 3-4, оставь максимум 2)
+3. Объедини похожие кадры если это не ломает логику
+4. Укорачивай предложения: длинное в 20 слов → ёмкое в 12 слов
+5. НЕ удаляй хук (первые 1-2 кадра) и финальный вопрос зрителю
+6. Сохрани точно такую же структуру JSON — только сокращай voiceover_text и voiceover_ssml
+
+Верни ТОЛЬКО чистый JSON без markdown. Начни сразу с {.
+
+СЦЕНАРИЙ:
+${JSON.stringify(scenarioData)}`;
+
+            const compressionResponse = await anthropic.messages.create({
+              model: "claude-sonnet-4-6",
+              max_tokens: 16384,
+              temperature: 0.3,
+              messages: [{ role: "user", content: compressionPrompt }],
+            });
+
+            const compressedContent = compressionResponse.content
+              .filter((b: any) => b.type === "text")
+              .map((b: any) => b.text)
+              .join("");
+
+            let compressedJson = compressedContent.trim();
+            const cb2 = compressedJson.match(/```(?:json)?\s*([\s\S]*?)```/);
+            if (cb2) compressedJson = cb2[1].trim();
+            else {
+              const fb = compressedJson.indexOf("{");
+              const lb = compressedJson.lastIndexOf("}");
+              if (fb !== -1 && lb > fb) compressedJson = compressedJson.substring(fb, lb + 1);
+            }
+
+            if (compressedJson && compressedJson.startsWith("{")) {
+              const compressedData = JSON.parse(compressedJson);
+              scenarioData = compressedData;
+            }
+          } catch (err: any) {
+            console.warn("[Regenerate] Compression failed:", err.message);
+          }
+        }
+      }
+
+      const totalScenes = scenarioData.scenes?.length || 0;
+      const totalDuration = scenarioData.total_duration ||
+        scenarioData.scenes?.reduce((sum: number, s: any) => sum + (s.duration || 0), 0) || 0;
+
+      await storage.updateProject(id, {
+        scenario: scenarioData,
+        status: "scenario_ready",
+        totalScenes,
+        totalDuration,
+        timings: null,
+        images: null,
+        videos: null,
+        audio: null,
+        finalVideo: null,
+        subtitledVideo: null,
+      });
+
+      res.json({ success: true, data: scenarioData });
+    } catch (error: any) {
+      console.error("Error regenerating scenario:", error);
+      res.status(500).json({ message: error.message || "Failed to regenerate scenario" });
+    }
+  });
+
   app.post("/api/topics/generate", async (req, res) => {
     try {
       const { category = "mixed", excludeTopics = [], dislikedPatterns = [], preferredPatterns = [] } = req.body;
