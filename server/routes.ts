@@ -52,11 +52,27 @@ const anthropic = new Anthropic({
 async function reviewImageQuality(
   imageUrl: string,
   imagePrompt: string
-): Promise<{ pass: boolean; score: number; hasCaptionText: boolean; feedback: string }> {
+): Promise<{ pass: boolean; score: number; hasCaptionText: boolean; isGeneric: boolean; feedback: string }> {
   try {
     const response = await anthropic.messages.create({
-      model: "claude-3-5-haiku-20241022",
+      model: "claude-haiku-4-5",
       max_tokens: 300,
+      output_config: {
+        format: {
+          type: "json_schema",
+          name: "image_review",
+          schema: {
+            type: "object",
+            properties: {
+              score: { type: "number" },
+              hasCaptionText: { type: "boolean" },
+              isGeneric: { type: "boolean" },
+              feedback: { type: "string" },
+            },
+            required: ["score", "hasCaptionText", "isGeneric", "feedback"],
+          },
+        },
+      },
       messages: [
         {
           role: "user",
@@ -67,38 +83,29 @@ async function reviewImageQuality(
             },
             {
               type: "text",
-              text: `Analyze this AI-generated image. Respond ONLY in valid JSON, nothing else.
+              text: `Analyze this AI-generated image for a video frame. Prompt used: "${imagePrompt.slice(0, 400)}"
 
-Prompt used: "${imagePrompt.slice(0, 400)}"
-
-Check these issues:
-1. Does the image match the described scene? (score 0-10)
-2. Is there LARGE decorative/caption text overlaid on the image?
-   - BAD: movie-title-style text, subtitle text at bottom, artistic text overlay across the face/scene (like "ТРАНС ТАНЦА", "DANCE OF PAIN" plastered over the image)
-   - ACCEPTABLE: small text on shop signs, street signs, building labels as part of the scene environment
-3. Is the image vertically oriented (taller than wide)?
-4. Are there obvious quality issues (blurry, distorted, wrong aspect ratio)?
-
-Respond ONLY with JSON: {"score": 7, "pass": true, "hasCaptionText": false, "feedback": ""}`,
+Check:
+1. score (0-10): Does the image match the described scene specifically?
+2. hasCaptionText: Is there LARGE decorative/caption/subtitle text overlaid on the image? (NOT small signs/labels as part of scene)
+3. isGeneric: Is this a generic, non-specific scene that could represent ANY frame in this story, rather than the specific moment described? Mark true if the image shows a vague/symbolic scene instead of the exact described action/object/person.
+4. feedback: Brief explanation if score < 7 or issues found.`,
             },
           ],
         },
       ],
     });
 
-    const text = response.content[0].type === "text" ? response.content[0].text : "{}";
-    const jsonMatch = text.match(/\{[\s\S]*?\}/);
-    if (jsonMatch) {
-      const result = JSON.parse(jsonMatch[0]);
-      const hasCaptionText = !!result.hasCaptionText;
-      const score = typeof result.score === "number" ? result.score : 7;
-      const pass = score >= 6 && !hasCaptionText;
-      return { pass, score, hasCaptionText, feedback: result.feedback || "" };
-    }
-    return { pass: true, score: 7, hasCaptionText: false, feedback: "" };
+    const text = response.content.filter((b: any) => b.type === "text").map((b: any) => b.text).join("");
+    const result = JSON.parse(text);
+    const hasCaptionText = !!result.hasCaptionText;
+    const isGeneric = !!result.isGeneric;
+    const score = typeof result.score === "number" ? result.score : 7;
+    const pass = score >= 6 && !hasCaptionText && !isGeneric;
+    return { pass, score, hasCaptionText, isGeneric, feedback: result.feedback || "" };
   } catch (err: any) {
     console.warn("[Vision Review] Error (defaulting to pass):", err.message?.slice(0, 100));
-    return { pass: true, score: 7, hasCaptionText: false, feedback: "" };
+    return { pass: true, score: 7, hasCaptionText: false, isGeneric: false, feedback: "" };
   }
 }
 
@@ -180,10 +187,39 @@ export async function registerRoutes(
       };
 
       const response = await anthropic.messages.create({
-        model: "claude-sonnet-4-5",
+        model: "claude-sonnet-4-6",
         max_tokens: 16384,
-        temperature: 0.7,
+        thinking: { type: "adaptive", budget_tokens: 5000 },
         system: CLAUDE_MASTER_SYSTEM_PROMPT,
+        output_config: {
+          format: {
+            type: "json_schema",
+            name: "scenario",
+            schema: {
+              type: "object",
+              properties: {
+                title: { type: "string" },
+                structure_type: { type: "string" },
+                total_duration: { type: "number" },
+                scenes: {
+                  type: "array",
+                  items: {
+                    type: "object",
+                    properties: {
+                      scene_number: { type: "number" },
+                      voiceover_text: { type: "string" },
+                      visual_description: { type: "string" },
+                      duration: { type: "number" },
+                      emotion: { type: "string" },
+                    },
+                    required: ["scene_number", "voiceover_text", "visual_description", "duration", "emotion"],
+                  },
+                },
+              },
+              required: ["title", "structure_type", "total_duration", "scenes"],
+            },
+          },
+        },
         messages: [
           {
             role: "user",
@@ -193,15 +229,14 @@ export async function registerRoutes(
 Атмосфера: ${atmosphereMap[atmosphere] || atmosphere}
 
 ВАЖНО:
-1. Верни ТОЛЬКО чистый JSON без markdown, без \`\`\`json, без комментариев. Начни сразу с { и закончи }.
-2. Каждый кадр МИНИМУМ 5 слов в voiceover_text! Не делай кадры из 1-2 слов типа "1839 год." — это плохо!
-3. Текст должен РАССКАЗЫВАТЬ историю, а не перечислять факты телеграфным стилем.`,
+1. Каждый кадр МИНИМУМ 5 слов в voiceover_text! Не делай кадры из 1-2 слов типа "1839 год." — это плохо!
+2. Текст должен РАССКАЗЫВАТЬ историю, а не перечислять факты телеграфным стилем.`,
           },
         ],
       });
 
       const content =
-        response.content[0].type === "text" ? response.content[0].text : "";
+        response.content.filter((b: any) => b.type === "text").map((b: any) => b.text).join("");
 
       console.log(`[Scenario] Claude response length: ${content.length} chars, stop_reason: ${response.stop_reason}`);
 
@@ -529,9 +564,37 @@ atmosphere: "dark", "mysterious", "tense", "inspiring", "absurd", "funny", "triu
 Верни ТОЛЬКО JSON, без markdown блоков и комментариев.`;
 
       const response = await anthropic.messages.create({
-        model: "claude-sonnet-4-5",
+        model: "claude-sonnet-4-6",
         max_tokens: 8192,
         temperature: 1.0,
+        output_config: {
+          format: {
+            type: "json_schema",
+            name: "topics_result",
+            schema: {
+              type: "object",
+              properties: {
+                topics: {
+                  type: "array",
+                  items: {
+                    type: "object",
+                    properties: {
+                      title: { type: "string" },
+                      description: { type: "string" },
+                      key_facts: { type: "array", items: { type: "string" } },
+                      viral_potential: { type: "number" },
+                      structure_type: { type: "string" },
+                      atmosphere: { type: "string" },
+                      why_viral: { type: "string" },
+                    },
+                    required: ["title", "description", "key_facts", "viral_potential", "structure_type", "atmosphere", "why_viral"],
+                  },
+                },
+              },
+              required: ["topics"],
+            },
+          },
+        },
         messages: [
           {
             role: "user",
@@ -541,16 +604,11 @@ atmosphere: "dark", "mysterious", "tense", "inspiring", "absurd", "funny", "triu
       });
 
       const content =
-        response.content[0].type === "text" ? response.content[0].text : "";
-
-      const jsonMatch = content.match(/\{[\s\S]*\}/);
-      if (!jsonMatch) {
-        return res.status(500).json({ success: false, message: "AI did not return valid JSON", topics: getFallbackTopics() });
-      }
+        response.content.filter((b: any) => b.type === "text").map((b: any) => b.text).join("");
 
       let data: any;
       try {
-        data = JSON.parse(jsonMatch[0]);
+        data = JSON.parse(content);
       } catch {
         return res.status(500).json({ success: false, message: "Failed to parse AI response", topics: getFallbackTopics() });
       }
@@ -717,11 +775,12 @@ atmosphere: "dark", "mysterious", "tense", "inspiring", "absurd", "funny", "triu
 
       let url = await generateImage(prompt, "9:16");
 
-      // Claude Vision review — auto-retry once if caption text detected
+      // Claude Vision review — auto-retry once if issues detected
       const review = await reviewImageQuality(url, prompt);
-      console.log(`[Regenerate] Vision score: ${review.score}${review.hasCaptionText ? " ⚠️ caption text detected" : ""}`);
+      const regenFlags = [review.hasCaptionText ? "⚠️ caption text" : null, review.isGeneric ? "⚠️ generic scene" : null].filter(Boolean).join(" ");
+      console.log(`[Regenerate] Vision score: ${review.score}${regenFlags ? " " + regenFlags : ""}`);
       if (!review.pass) {
-        console.log(`[Regenerate] Retrying frame ${frameIndex + 1} due to: ${review.feedback}`);
+        console.log(`[Regenerate] Retrying frame ${frameIndex + 1} due to: ${review.feedback || (review.isGeneric ? "generic scene" : "low score")}`);
         url = await generateImage(prompt, "9:16");
       }
 
@@ -1029,20 +1088,34 @@ ${rawSentences.map((s, i) => `[${i + 1}] ${s.start.toFixed(1)}-${s.end.toFixed(1
 - Верни ТОЛЬКО JSON массив, без markdown`;
 
       const claudeResponse = await anthropic.messages.create({
-        model: "claude-sonnet-4-5",
+        model: "claude-sonnet-4-6",
         max_tokens: 4096,
         temperature: 0.3,
+        output_config: {
+          format: {
+            type: "json_schema",
+            name: "frame_groups",
+            schema: {
+              type: "array",
+              items: {
+                type: "object",
+                properties: {
+                  sentences: { type: "array", items: { type: "number" } },
+                  text: { type: "string" },
+                },
+                required: ["sentences", "text"],
+              },
+            },
+          },
+        },
         messages: [{ role: "user", content: groupingPrompt }],
       });
 
-      const claudeContent = claudeResponse.content[0].type === "text" ? claudeResponse.content[0].text : "";
+      const claudeContent = claudeResponse.content.filter((b: any) => b.type === "text").map((b: any) => b.text).join("");
       let claudeFrames: any[] = [];
 
       try {
-        const jsonMatch = claudeContent.match(/\[[\s\S]*\]/);
-        if (jsonMatch) {
-          claudeFrames = JSON.parse(jsonMatch[0]);
-        }
+        claudeFrames = JSON.parse(claudeContent);
       } catch (e) {
         console.warn(`[Whisper] Claude grouping parse failed, falling back to mechanical grouping`);
       }
@@ -1333,9 +1406,29 @@ ${rawSentences.map((s, i) => `[${i + 1}] ${s.start.toFixed(1)}-${s.end.toFixed(1
       console.log(`[FramePrompts] Generating prompts for ${frameTexts.length} frames, project ${id}`);
 
       const response = await anthropic.messages.create({
-        model: "claude-sonnet-4-20250514",
+        model: "claude-sonnet-4-6",
         max_tokens: 16000,
         system: systemPrompt,
+        output_config: {
+          format: {
+            type: "json_schema",
+            name: "frame_prompts",
+            schema: {
+              type: "array",
+              items: {
+                type: "object",
+                properties: {
+                  frameNumber: { type: "number" },
+                  image_prompt: { type: "string" },
+                  animation_prompt: { type: "string" },
+                  shot_type: { type: "string" },
+                  subject_focus: { type: "string" },
+                },
+                required: ["frameNumber", "image_prompt", "animation_prompt", "shot_type", "subject_focus"],
+              },
+            },
+          },
+        },
         messages: [{ role: "user", content: userMessage }],
       });
 
@@ -1344,12 +1437,12 @@ ${rawSentences.map((s, i) => `[${i + 1}] ${s.start.toFixed(1)}-${s.end.toFixed(1
         .map((b: any) => b.text)
         .join("");
 
-      const jsonMatch = text.match(/\[[\s\S]*\]/);
-      if (!jsonMatch) {
+      let promptsArray: any[];
+      try {
+        promptsArray = JSON.parse(text);
+      } catch {
         return res.status(500).json({ message: "Claude did not return valid JSON array" });
       }
-
-      const promptsArray = JSON.parse(jsonMatch[0]);
       console.log(`[FramePrompts] Got ${promptsArray.length} prompts from Claude`);
 
       const updatedFrames = timings.frames.map((frame: any, i: number) => {
@@ -1564,35 +1657,31 @@ async function generateImagesProcess(projectId: number) {
       return "dark graphic novel illustration, cinematic noir, 9:16 VERTICAL portrait orientation, NO caption overlays, NO subtitle text, NO decorative title text on the image";
     };
 
-    let styleReferenceUrl: string | null = null; // Used for visual consistency after frame 0 is done
-
     const generateWithRetry = async (i: number) => {
       const prompt = getImagePrompt(i);
       const VISION_RETRIES = 1; // Extra retries if Claude Vision rejects image
       for (let attempt = 0; attempt <= MAX_RETRIES + VISION_RETRIES; attempt++) {
         if (isCancelled()) return;
         try {
-          // Use style reference from frame 0 for all subsequent frames
-          const refImages = (i > 0 && styleReferenceUrl) ? [styleReferenceUrl] : [];
-          const url = await generateImage(prompt, "9:16", refImages);
+          const url = await generateImage(prompt, "9:16");
 
           // Claude Vision quality check
           const review = await reviewImageQuality(url, prompt);
-          console.log(`[Image ${i + 1}/${totalScenes}] Vision score: ${review.score}${review.hasCaptionText ? " ⚠️ caption text" : ""}${review.feedback ? ` — ${review.feedback}` : ""}`);
+          const flags = [
+            review.hasCaptionText ? "⚠️ caption text" : null,
+            review.isGeneric ? "⚠️ generic scene" : null,
+            review.feedback ? `— ${review.feedback}` : null,
+          ].filter(Boolean).join(" ");
+          console.log(`[Image ${i + 1}/${totalScenes}] Vision score: ${review.score}${flags ? " " + flags : ""}`);
 
           if (!review.pass && attempt < MAX_RETRIES + VISION_RETRIES) {
-            const reason = review.hasCaptionText ? "caption text overlay detected" : `low quality score ${review.score}/10`;
+            const reason = review.hasCaptionText ? "caption text overlay" : review.isGeneric ? "generic/non-specific scene" : `low quality score ${review.score}/10`;
             console.warn(`[Image ${i + 1}/${totalScenes}] Rejected: ${reason}. Retrying (attempt ${attempt + 2})...`);
             await new Promise(r => setTimeout(r, 3000));
             continue;
           }
 
           images[i] = url;
-          // Store first successful image as style reference for consistency
-          if (i === 0 && !styleReferenceUrl) {
-            styleReferenceUrl = url;
-            console.log(`[Images] Style reference set from frame 1`);
-          }
           console.log(`[Image ${i + 1}/${totalScenes}] ✓ Done (score: ${review.score})${attempt > 0 ? ` after ${attempt + 1} attempts` : ""}`);
           return;
         } catch (err: any) {
