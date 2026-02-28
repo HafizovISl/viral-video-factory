@@ -282,7 +282,7 @@ export async function registerRoutes(
 
   app.post("/api/topics/generate", async (req, res) => {
     try {
-      const { category = "mixed", excludeTopics = [], dislikedPatterns = [] } = req.body;
+      const { category = "mixed", excludeTopics = [], dislikedPatterns = [], preferredPatterns = [] } = req.body;
 
       const validCategories = ["mixed", "history", "science", "crime", "nature", "mystery", "survival", "medical", "military", "space"];
       const safeCategory = validCategories.includes(category) ? category : "mixed";
@@ -306,6 +306,17 @@ export async function registerRoutes(
             if (d.reason) parts.push(`— причина отказа: ${d.reason}`);
             return parts.join(" ");
           }).join("\n")}\n\nПравило: избегай тем с похожими ключевыми словами, событиями, персонажами или атмосферой. Предлагай ПРИНЦИПИАЛЬНО ДРУГОЙ контент по тону и тематике.`
+        : "";
+
+      const validPreferred = Array.isArray(preferredPatterns) ? preferredPatterns.filter((p: any) => p && p.title) : [];
+      const preferredBlock = validPreferred.length > 0
+        ? `\n\nТЕМЫ КОТОРЫЕ ПОЛЬЗОВАТЕЛЮ НРАВЯТСЯ — генерируй ПОХОЖИЕ по духу (но не копии!):\n${validPreferred.map((p: any) => {
+            const parts = [`- "${p.title}"`];
+            if (p.structure_type) parts.push(`(тип: ${p.structure_type})`);
+            if (p.keywords && p.keywords.length > 0) parts.push(`[ключевые слова: ${p.keywords.join(", ")}]`);
+            if (p.atmosphere) parts.push(`[атмосфера: ${p.atmosphere}]`);
+            return parts.join(" ");
+          }).join("\n")}\n\nПравило: стремись к похожей атмосфере, типу структуры и эмоциональному тону. Но каждая тема должна быть про ДРУГОЕ событие/место/эпоху.`
         : "";
 
       const eraPool = [
@@ -465,7 +476,7 @@ ${ancientThemes.map((t) => `- ${t}`).join("\n")}
 - Реальные цифры жертв, даты, имена, места — никаких абстракций
 - Треш, кровь, катастрофы, безумие, предательство — если это реально было
 - ЗАПРЕЩЁННЫЕ БАНАЛЬНОСТИ: Чернобыль, Титаник, Помпеи, Гитлер, перевал Дятлова — это уже все знают
-${excludedBlock}${dislikedBlock}
+${excludedBlock}${dislikedBlock}${preferredBlock}
 
 7 КАТЕГОРИЙ (по 3 темы каждая):
 
@@ -1307,13 +1318,23 @@ ${rawSentences.map((s, i) => `[${i + 1}] ${s.start.toFixed(1)}-${s.end.toFixed(1
       const topic = scenario.topic || project.topic;
 
       const systemPrompt = getFramePromptsSystemPrompt(topic, visualStyle, colorAccent, characterDesc);
-      const userMessage = `Тема: ${topic}\n\nКадры (${frameTexts.length} штук):\n\n${frameTexts.map((f: any) => `Кадр ${f.frameNumber} (${f.duration}с): "${f.text}"`).join("\n")}`;
+
+      const SHOT_ROTATION = ["extreme_close_up", "medium", "wide", "close_up", "detail", "medium", "extreme_wide", "close_up", "overhead", "medium", "detail", "wide", "pov", "close_up", "extreme_close_up", "medium", "wide", "detail", "medium", "close_up", "extreme_wide", "overhead", "detail", "medium", "wide", "close_up", "pov", "extreme_close_up", "medium", "detail", "wide", "close_up", "medium", "detail", "overhead", "extreme_close_up", "wide", "medium", "close_up", "detail"];
+      const SUBJECT_ROTATION = ["character_face", "environment", "object", "character_action", "crowd", "architecture", "character_face", "nature_element", "object", "character_action", "environment", "symbolic", "character_face", "object", "crowd", "character_action", "architecture", "character_face", "environment", "detail", "crowd", "object", "character_action", "nature_element", "character_face", "architecture", "symbolic", "object", "character_action", "environment", "crowd", "character_face", "object", "architecture", "nature_element", "character_action", "symbolic", "environment", "crowd", "object"];
+
+      const shotPlan = frameTexts.map((f: any, i: number) => ({
+        frameNumber: f.frameNumber,
+        shot_type: SHOT_ROTATION[i % SHOT_ROTATION.length],
+        subject_focus: SUBJECT_ROTATION[i % SUBJECT_ROTATION.length],
+      }));
+
+      const userMessage = `Тема: ${topic}\n\nОБЯЗАТЕЛЬНЫЙ ПЛАН ЧЕРЕДОВАНИЯ — используй ТОЧНО эти shot_type и subject_focus для каждого кадра:\n${shotPlan.map(s => `Кадр ${s.frameNumber}: shot_type="${s.shot_type}", subject_focus="${s.subject_focus}"`).join("\n")}\n\nКадры (${frameTexts.length} штук):\n\n${frameTexts.map((f: any) => `Кадр ${f.frameNumber} (${f.duration}с): "${f.text}"`).join("\n")}`;
 
       console.log(`[FramePrompts] Generating prompts for ${frameTexts.length} frames, project ${id}`);
 
       const response = await anthropic.messages.create({
         model: "claude-sonnet-4-20250514",
-        max_tokens: 8000,
+        max_tokens: 16000,
         system: systemPrompt,
         messages: [{ role: "user", content: userMessage }],
       });
