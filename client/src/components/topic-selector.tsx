@@ -22,6 +22,8 @@ interface FeedbackPattern {
   structure_type: string;
   keywords: string[];
   atmosphere: string;
+  why_viral?: string;
+  description?: string;
   savedAt: number;
 }
 
@@ -52,6 +54,8 @@ function topicToPattern(topic: TopicItem): FeedbackPattern {
     structure_type: topic.structure_type,
     keywords: [...new Set([...words, ...factWords])],
     atmosphere: topic.atmosphere,
+    why_viral: topic.why_viral,
+    description: topic.description,
     savedAt: Date.now(),
   };
 }

@@ -302,13 +302,14 @@ export async function registerRoutes(
 
       const validDisliked = Array.isArray(dislikedPatterns) ? dislikedPatterns.filter((d: any) => d && d.title) : [];
       const dislikedBlock = validDisliked.length > 0
-        ? `\n\nТЕМЫ КОТОРЫЕ ПОЛЬЗОВАТЕЛЮ НЕ НРАВЯТСЯ — избегай похожих:\n${validDisliked.map((d: any) => {
+        ? `\n\nТЕМЫ КОТОРЫЕ ПОЛЬЗОВАТЕЛЮ НЕ НРАВЯТСЯ — СТРОГО избегай похожих по духу, тематике и тону:\n${validDisliked.map((d: any) => {
             const parts = [`- "${d.title}"`];
             if (d.structure_type) parts.push(`(тип: ${d.structure_type})`);
+            if (d.atmosphere) parts.push(`[атмосфера: ${d.atmosphere}]`);
+            if (d.description) parts.push(`[суть: ${d.description.slice(0, 100)}]`);
             if (d.keywords && d.keywords.length > 0) parts.push(`[ключевые слова: ${d.keywords.join(", ")}]`);
-            if (d.reason) parts.push(`— причина отказа: ${d.reason}`);
             return parts.join(" ");
-          }).join("\n")}\n\nПравило: избегай тем с похожими ключевыми словами, событиями, персонажами или атмосферой. Предлагай ПРИНЦИПИАЛЬНО ДРУГОЙ контент по тону и тематике.`
+          }).join("\n")}\n\nПРАВИЛО ДИЗЛАЙКОВ: Пользователь отверг эти темы — значит ему НЕ нравится такой тип контента, такая атмосфера или тематика. Генерируй ПРИНЦИПИАЛЬНО ДРУГОЙ контент — другой тон, другая эмоция, другой тип событий.`
         : "";
 
       const validPreferred = Array.isArray(preferredPatterns) ? preferredPatterns.filter((p: any) => p && p.title) : [];
@@ -316,10 +317,12 @@ export async function registerRoutes(
         ? `\n\nТЕМЫ КОТОРЫЕ ПОЛЬЗОВАТЕЛЮ НРАВЯТСЯ — генерируй ПОХОЖИЕ по духу (но не копии!):\n${validPreferred.map((p: any) => {
             const parts = [`- "${p.title}"`];
             if (p.structure_type) parts.push(`(тип: ${p.structure_type})`);
-            if (p.keywords && p.keywords.length > 0) parts.push(`[ключевые слова: ${p.keywords.join(", ")}]`);
             if (p.atmosphere) parts.push(`[атмосфера: ${p.atmosphere}]`);
+            if (p.why_viral) parts.push(`[почему вирусно: ${p.why_viral}]`);
+            if (p.description) parts.push(`[суть: ${p.description.slice(0, 100)}]`);
+            if (p.keywords && p.keywords.length > 0) parts.push(`[ключевые слова: ${p.keywords.join(", ")}]`);
             return parts.join(" ");
-          }).join("\n")}\n\nПравило: стремись к похожей атмосфере, типу структуры и эмоциональному тону. Но каждая тема должна быть про ДРУГОЕ событие/место/эпоху.`
+          }).join("\n")}\n\nПРАВИЛО ЛАЙКОВ: Пользователь оценил эти темы — ему нравится ИМЕННО такой тип контента, атмосфера и эмоциональный крючок. Особенно обращай внимание на поле "почему вирусно" — именно это и нужно воспроизвести в новых темах. Каждая новая тема должна быть про ДРУГОЕ событие/место/эпоху, но с похожим эмоциональным зарядом.`
         : "";
 
       const eraPool = [
