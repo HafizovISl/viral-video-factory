@@ -1393,6 +1393,7 @@ ${rawSentences.map((s, i) => `[${i + 1}] ${s.start.toFixed(1)}-${s.end.toFixed(1
         frameCount: validFrames.length,
         avgFrameDuration: parseFloat((totalDuration / validFrames.length).toFixed(2)),
         frames: validFrames,
+        words: words.map((w: any) => ({ word: (w.word || "").trim(), start: w.start, end: w.end })),
       };
 
       await storage.updateProject(id, {
@@ -2343,7 +2344,7 @@ ScaledBorderAndShadow: yes
 
 [V4+ Styles]
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
-Style: Default,Arial,${style.fontsize},${primary},&H000000FF,${outline},${back},${boldFlag},${italicFlag},0,0,100,100,0,0,${borderStyle},${style.outline},${style.shadow},2,10,10,80,1
+Style: Default,Arial,${style.fontsize},${primary},&H000000FF,${outline},${back},${boldFlag},${italicFlag},0,0,100,100,0,0,${borderStyle},${style.outline},${style.shadow},8,10,10,150,1
 
 [Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text`;
@@ -2396,30 +2397,54 @@ async function addSubtitlesProcess(projectId: number, videoPath: string, styleId
       currentStep: "Создание субтитров...",
     });
 
-    // Build TikTok-style word-group subtitle events (3 words per entry)
-    // Estimate per-word timing by dividing each frame duration evenly
-    const WORDS_PER_GROUP = 3;
     const subtitleEvents: Array<{ start: number; end: number; text: string }> = [];
+    const whisperWords: Array<{ word: string; start: number; end: number }> = (timings.words || []);
 
-    for (const frame of frames) {
-      const text = (frame.text || "").replace(/\n/g, " ").trim();
-      const words = text.split(/\s+/).filter((w: string) => w.length > 0);
-      if (words.length === 0) continue;
+    if (whisperWords.length > 0) {
+      // Real karaoke mode: accumulate words within each frame using actual Whisper timestamps
+      for (const frame of frames) {
+        const frameWords = whisperWords.filter(w =>
+          w.start >= (frame.start - 0.15) && w.start < frame.end
+        );
+        if (frameWords.length === 0) continue;
 
-      const frameDuration = (frame.end || 0) - (frame.start || 0);
-      if (frameDuration <= 0) continue;
-      const timePerWord = frameDuration / words.length;
-
-      for (let i = 0; i < words.length; i += WORDS_PER_GROUP) {
-        const groupWords = words.slice(i, i + WORDS_PER_GROUP);
-        const groupStart = frame.start + i * timePerWord;
-        const groupEnd = Math.min(frame.start + (i + WORDS_PER_GROUP) * timePerWord, frame.end);
-        subtitleEvents.push({
-          start: Math.max(0, groupStart),
-          end: Math.max(0, groupEnd + 0.05), // tiny overlap to avoid gaps
-          text: groupWords.join(" "),
-        });
+        const accumulated: string[] = [];
+        for (let i = 0; i < frameWords.length; i++) {
+          const w = frameWords[i];
+          const clean = (w.word || "").replace(/[^\wа-яёА-ЯЁ\-]/gu, "").trim();
+          if (!clean) continue;
+          accumulated.push(clean);
+          const nextStart = i + 1 < frameWords.length ? frameWords[i + 1].start : frame.end;
+          subtitleEvents.push({
+            start: Math.max(0, w.start),
+            end: Math.min(nextStart + 0.04, frame.end),
+            text: accumulated.join(" "),
+          });
+        }
       }
+      console.log(`[Subtitles] Karaoke mode: ${subtitleEvents.length} events from ${whisperWords.length} Whisper words`);
+    } else {
+      // Fallback: estimate per-word timing by dividing each frame duration evenly
+      const WORDS_PER_GROUP = 3;
+      for (const frame of frames) {
+        const text = (frame.text || "").replace(/\n/g, " ").trim();
+        const frameWordList = text.split(/\s+/).filter((w: string) => w.length > 0);
+        if (frameWordList.length === 0) continue;
+        const frameDuration = (frame.end || 0) - (frame.start || 0);
+        if (frameDuration <= 0) continue;
+        const timePerWord = frameDuration / frameWordList.length;
+        for (let i = 0; i < frameWordList.length; i += WORDS_PER_GROUP) {
+          const groupWords = frameWordList.slice(i, i + WORDS_PER_GROUP);
+          const groupStart = frame.start + i * timePerWord;
+          const groupEnd = Math.min(frame.start + (i + WORDS_PER_GROUP) * timePerWord, frame.end);
+          subtitleEvents.push({
+            start: Math.max(0, groupStart),
+            end: Math.max(0, groupEnd + 0.05),
+            text: groupWords.join(" "),
+          });
+        }
+      }
+      console.log(`[Subtitles] Estimated mode: ${subtitleEvents.length} events (no Whisper word data)`);
     }
 
     const assContent = buildAssContent(subtitleEvents, style);
