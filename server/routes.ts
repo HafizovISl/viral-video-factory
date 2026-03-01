@@ -1009,6 +1009,45 @@ atmosphere: "dark", "mysterious", "tense", "inspiring", "absurd", "funny", "triu
     }
   });
 
+  app.post("/api/soften-video-prompt", async (req, res) => {
+    try {
+      const { prompt, frameText } = req.body;
+      if (!prompt) return res.status(400).json({ message: "prompt is required" });
+
+      const client = new Anthropic({ apiKey: process.env.CLAUDE_API_KEY });
+
+      const systemPrompt = `You rewrite Kie.ai animation prompts that were flagged as sensitive content (E005 policy violation).
+
+Rules:
+- Keep the emotional atmosphere, cinematic style, and scene context
+- Remove ALL mentions of: blood, gore, violence, weapons, guns, rifles, shooting, massacre, death, murder, war crimes, victims, suffering, injuries, flames on people, panic, screaming crowd
+- Replace with: cinematic camera movements, atmospheric lighting, fog, shadows, emotional faces, documentary style, dramatic skies, moody color grading
+- Keep similar scene energy (historical, epic, dramatic) but visually safe
+- Output 40-70 words max
+- Always include: 9:16 vertical, cinematic
+- Return ONLY the rewritten prompt, no explanation, no quotes`;
+
+      const userMsg = frameText
+        ? `Original prompt: "${prompt}"\n\nFrame voiceover text (for context): "${frameText}"\n\nRewrite this prompt to pass Kie.ai content moderation.`
+        : `Original prompt: "${prompt}"\n\nRewrite this prompt to pass Kie.ai content moderation.`;
+
+      const response = await client.messages.create({
+        model: "claude-haiku-4-5",
+        max_tokens: 300,
+        system: systemPrompt,
+        messages: [{ role: "user", content: userMsg }],
+      });
+
+      const rewritten = (response.content[0] as any).text?.trim();
+      if (!rewritten) throw new Error("Claude returned empty response");
+
+      res.json({ prompt: rewritten });
+    } catch (error: any) {
+      console.error("Error softening prompt:", error);
+      res.status(500).json({ message: error.message });
+    }
+  });
+
   app.post("/api/generate-videos", async (req, res) => {
     try {
       const parsed = projectIdSchema.safeParse(req.body);

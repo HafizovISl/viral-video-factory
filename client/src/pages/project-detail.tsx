@@ -1452,6 +1452,7 @@ function VideosGalleryCollapsible({
 }) {
   const [open, setOpen] = useState(false);
   const [regeneratingSet, setRegeneratingSet] = useState<Set<number>>(new Set());
+  const [softeningSet, setSofteningSet] = useState<Set<number>>(new Set());
   const [promptEdits, setPromptEdits] = useState<Record<number, string>>({});
   const { toast } = useToast();
 
@@ -1469,6 +1470,27 @@ function VideosGalleryCollapsible({
       : (allScenes[i]?.animation_prompt || "Slow cinematic camera movement, atmospheric lighting, 9:16 vertical");
   };
 
+  const getFrameText = (i: number): string | undefined => {
+    const timingFrames = timings?.frames || [];
+    return timingFrames[i]?.text || timingFrames[i]?.sentences?.join(" ");
+  };
+
+  const handleSoftenPrompt = async (frameIndex: number) => {
+    setSofteningSet((prev) => new Set([...prev, frameIndex]));
+    try {
+      const currentPrompt = promptEdits[frameIndex] ?? getDefaultPrompt(frameIndex);
+      const frameText = getFrameText(frameIndex);
+      const res = await apiRequest("POST", "/api/soften-video-prompt", { prompt: currentPrompt, frameText });
+      const data = await res.json();
+      setPromptEdits((prev) => ({ ...prev, [frameIndex]: data.prompt }));
+      toast({ title: "Промт переписан Claude AI", description: "Теперь нажмите «Регенерировать»" });
+    } catch (err: any) {
+      toast({ title: "Ошибка", description: err.message || "Не удалось переписать промт", variant: "destructive" });
+    } finally {
+      setSofteningSet((prev) => { const n = new Set(prev); n.delete(frameIndex); return n; });
+    }
+  };
+
   const handleRegenerateVideo = async (frameIndex: number) => {
     if (!projectId) return;
     setRegeneratingSet((prev) => new Set([...prev, frameIndex]));
@@ -1484,7 +1506,7 @@ function VideosGalleryCollapsible({
       toast({
         title: isE005 ? "Контент заблокирован Kie.ai" : "Ошибка",
         description: isE005
-          ? "Отредактируйте промт ниже — уберите упоминания насилия, крови, оружия — и попробуйте снова."
+          ? "Нажмите «Переписать промт» — Claude уберёт запрещённый контент и оставит атмосферу."
           : msg,
         variant: "destructive",
       });
@@ -1512,39 +1534,54 @@ function VideosGalleryCollapsible({
 
           {failedFrames.length > 0 && (
             <div className="space-y-2">
-              <p className="text-xs font-medium text-destructive/80 uppercase tracking-wide">Кадры с ошибкой — отредактируйте промт и регенерируйте</p>
+              <p className="text-xs font-medium text-destructive/80 uppercase tracking-wide">Кадры с ошибкой</p>
               {failedFrames.map(({ i }) => {
                 const isRegenerating = regeneratingSet.has(i);
+                const isSoftening = softeningSet.has(i);
                 const currentPrompt = promptEdits[i] ?? getDefaultPrompt(i);
+                const isEdited = promptEdits[i] !== undefined && promptEdits[i] !== getDefaultPrompt(i);
                 return (
-                  <div key={i} className="rounded-lg border border-destructive/30 bg-destructive/5 p-3 space-y-2" data-testid={`gallery-video-failed-${i}`}>
+                  <div key={i} className="rounded-lg border border-destructive/30 bg-destructive/5 p-3 space-y-2.5" data-testid={`gallery-video-failed-${i}`}>
                     <div className="flex items-center gap-2">
                       <AlertCircle className="h-4 w-4 text-destructive/70 shrink-0" />
                       <span className="text-sm font-medium">Кадр {i + 1}</span>
-                      <span className="text-xs text-muted-foreground ml-auto">Промт анимации</span>
+                      {isEdited && <span className="text-[10px] px-1.5 py-0.5 rounded bg-primary/20 text-primary ml-1">промт изменён</span>}
                     </div>
-                    <textarea
-                      className="w-full rounded-md border border-border bg-background px-3 py-2 text-xs text-foreground resize-none focus:outline-none focus:ring-1 focus:ring-primary"
-                      rows={3}
-                      value={currentPrompt}
-                      onChange={(e) => setPromptEdits((prev) => ({ ...prev, [i]: e.target.value }))}
-                      placeholder="Описание анимации для Kie.ai..."
-                      data-testid={`input-video-prompt-${i}`}
-                    />
-                    <p className="text-[10px] text-muted-foreground">
-                      Если кадр заблокирован (E005) — уберите слова про кровь, оружие, насилие. Попробуйте: «cinematic camera pan, atmospheric fog, dramatic lighting».
-                    </p>
-                    {projectId && (
+
+                    <div className="relative">
+                      <textarea
+                        className="w-full rounded-md border border-border bg-background px-3 py-2 text-xs text-foreground resize-none focus:outline-none focus:ring-1 focus:ring-primary"
+                        rows={3}
+                        value={currentPrompt}
+                        onChange={(e) => setPromptEdits((prev) => ({ ...prev, [i]: e.target.value }))}
+                        placeholder="Описание анимации для Kie.ai..."
+                        data-testid={`input-video-prompt-${i}`}
+                      />
+                    </div>
+
+                    <div className="flex items-center gap-2 flex-wrap">
                       <button
-                        onClick={() => handleRegenerateVideo(i)}
-                        disabled={isRegenerating}
-                        className="flex items-center gap-1.5 text-xs px-3 py-1.5 rounded-md bg-primary/20 hover:bg-primary/30 text-primary disabled:opacity-50 transition-colors font-medium"
-                        data-testid={`button-regen-video-${i}`}
+                        onClick={() => handleSoftenPrompt(i)}
+                        disabled={isSoftening || isRegenerating}
+                        className="flex items-center gap-1.5 text-xs px-3 py-1.5 rounded-md bg-amber-500/15 hover:bg-amber-500/25 text-amber-400 disabled:opacity-50 transition-colors font-medium border border-amber-500/20"
+                        data-testid={`button-soften-prompt-${i}`}
                       >
-                        {isRegenerating ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RefreshCw className="h-3.5 w-3.5" />}
-                        {isRegenerating ? "Генерация (~2 мин)..." : "Регенерировать с этим промтом"}
+                        {isSoftening ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Sparkles className="h-3.5 w-3.5" />}
+                        {isSoftening ? "Claude переписывает..." : "Переписать промт (Claude AI)"}
                       </button>
-                    )}
+
+                      {projectId && (
+                        <button
+                          onClick={() => handleRegenerateVideo(i)}
+                          disabled={isRegenerating || isSoftening}
+                          className="flex items-center gap-1.5 text-xs px-3 py-1.5 rounded-md bg-primary/20 hover:bg-primary/30 text-primary disabled:opacity-50 transition-colors font-medium"
+                          data-testid={`button-regen-video-${i}`}
+                        >
+                          {isRegenerating ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RefreshCw className="h-3.5 w-3.5" />}
+                          {isRegenerating ? "Генерация (~2 мин)..." : "Регенерировать с этим промтом"}
+                        </button>
+                      )}
+                    </div>
                   </div>
                 );
               })}
