@@ -1065,6 +1065,21 @@ function CompletedSection({
   const { toast } = useToast();
   const [selectedStyle, setSelectedStyle] = useState("classic");
   const [addingSubtitles, setAddingSubtitles] = useState(false);
+  const [resetting, setResetting] = useState(false);
+
+  const handleReassemble = async () => {
+    setResetting(true);
+    try {
+      await apiRequest("POST", "/api/reset-to-assembly", { projectId });
+      queryClient.invalidateQueries({ queryKey: ["/api/projects", projectId] });
+      queryClient.invalidateQueries({ queryKey: ["/api/production-status", projectId] });
+      toast({ title: "Готово — загрузи аудио и запусти склейку заново" });
+    } catch (err: any) {
+      toast({ title: "Ошибка", description: err.message, variant: "destructive" });
+    } finally {
+      setResetting(false);
+    }
+  };
 
   const { data: subtitleStyles } = useQuery<{ id: string; name: string }[]>({
     queryKey: ["/api/subtitle-styles"],
@@ -1109,7 +1124,7 @@ function CompletedSection({
             <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-green-500/20">
               <CheckCircle2 className="h-5 w-5 text-green-500" />
             </div>
-            <div>
+            <div className="flex-1">
               <h2 className="text-lg font-bold" data-testid="text-completed">
                 Ролик собран!
               </h2>
@@ -1117,6 +1132,16 @@ function CompletedSection({
                 {validImages.length} изображений, {validVideos.length} видео
               </p>
             </div>
+            <button
+              onClick={handleReassemble}
+              disabled={resetting}
+              className="flex items-center gap-1.5 text-xs px-3 py-1.5 rounded-md border border-border hover:bg-muted text-muted-foreground disabled:opacity-50 transition-colors"
+              data-testid="button-reassemble"
+              title="Пересобрать видео с текущими файлами"
+            >
+              {resetting ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RefreshCw className="h-3.5 w-3.5" />}
+              Пересобрать
+            </button>
           </div>
         </CardContent>
       </Card>
@@ -1250,8 +1275,24 @@ function CompletedSection({
 }
 
 function SubtitlesReadySection({ project, projectId, onDownloadJSON }: { project: Project; projectId: number; onDownloadJSON: () => void }) {
+  const { toast } = useToast();
+  const [resetting, setResetting] = useState(false);
   const validImages = (project.images || []).filter((u: string) => u && !u.startsWith("error:"));
   const validVideos = (project.videos || []).filter((u: string) => u && !u.startsWith("error:"));
+
+  const handleReassemble = async () => {
+    setResetting(true);
+    try {
+      await apiRequest("POST", "/api/reset-to-assembly", { projectId });
+      queryClient.invalidateQueries({ queryKey: ["/api/projects", projectId] });
+      queryClient.invalidateQueries({ queryKey: ["/api/production-status", projectId] });
+      toast({ title: "Готово — загрузи аудио и запусти склейку заново" });
+    } catch (err: any) {
+      toast({ title: "Ошибка", description: err.message, variant: "destructive" });
+    } finally {
+      setResetting(false);
+    }
+  };
 
   return (
     <div className="flex flex-col gap-4">
@@ -1261,7 +1302,7 @@ function SubtitlesReadySection({ project, projectId, onDownloadJSON }: { project
             <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-green-500/20">
               <CheckCircle2 className="h-5 w-5 text-green-500" />
             </div>
-            <div>
+            <div className="flex-1">
               <h2 className="text-lg font-bold" data-testid="text-subtitles-done">
                 Всё готово!
               </h2>
@@ -1269,6 +1310,16 @@ function SubtitlesReadySection({ project, projectId, onDownloadJSON }: { project
                 Финальный ролик с субтитрами готов к скачиванию
               </p>
             </div>
+            <button
+              onClick={handleReassemble}
+              disabled={resetting}
+              className="flex items-center gap-1.5 text-xs px-3 py-1.5 rounded-md border border-border hover:bg-muted text-muted-foreground disabled:opacity-50 transition-colors"
+              data-testid="button-reassemble-from-subtitles"
+              title="Пересобрать видео с текущими файлами"
+            >
+              {resetting ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RefreshCw className="h-3.5 w-3.5" />}
+              Пересобрать
+            </button>
           </div>
         </CardContent>
       </Card>
