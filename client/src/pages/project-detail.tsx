@@ -325,7 +325,7 @@ export default function ProjectDetail() {
       {status === "assembling" && productionStatus && (
         <>
           <ImagesGalleryCollapsible images={project.images || []} projectId={projectId!} />
-          <VideosGalleryCollapsible videos={project.videos || []} projectId={projectId!} />
+          <VideosGalleryCollapsible videos={project.videos || []} projectId={projectId!} timings={project.timings} scenario={project.scenario} />
           <GeneratingSection
             title="Финальная склейка"
             icon={<Film className="h-5 w-5 text-primary" />}
@@ -977,7 +977,7 @@ function AssemblySection({
   return (
     <div className="flex flex-col gap-4">
       <ImagesGalleryCollapsible images={project.images || []} projectId={projectId} />
-      <VideosGalleryCollapsible videos={project.videos || []} projectId={projectId!} />
+      <VideosGalleryCollapsible videos={project.videos || []} projectId={projectId!} timings={project.timings} scenario={project.scenario} />
 
       <Card>
         <CardContent className="p-6 flex flex-col gap-4">
@@ -1197,7 +1197,7 @@ function CompletedSection({
       </Card>
 
       <ImagesGalleryCollapsible images={project.images || []} projectId={projectId} />
-      <VideosGalleryCollapsible videos={project.videos || []} projectId={projectId!} />
+      <VideosGalleryCollapsible videos={project.videos || []} projectId={projectId!} timings={project.timings} scenario={project.scenario} />
 
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
         <DownloadCard
@@ -1303,7 +1303,7 @@ function SubtitlesReadySection({ project, projectId, onDownloadJSON }: { project
       )}
 
       <ImagesGalleryCollapsible images={project.images || []} projectId={projectId} />
-      <VideosGalleryCollapsible videos={project.videos || []} projectId={projectId!} />
+      <VideosGalleryCollapsible videos={project.videos || []} projectId={projectId!} timings={project.timings} scenario={project.scenario} />
 
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
         <DownloadCard icon={Image} title="Изображения" subtitle={`${validImages.length} файлов`} buttonText="Скачать ссылки" testId="download-images" onClick={() => {
@@ -1439,9 +1439,20 @@ function ImagesGalleryCollapsible({ images, projectId }: { images: string[]; pro
   );
 }
 
-function VideosGalleryCollapsible({ videos, projectId }: { videos: string[]; projectId?: number }) {
+function VideosGalleryCollapsible({
+  videos,
+  projectId,
+  timings,
+  scenario,
+}: {
+  videos: string[];
+  projectId?: number;
+  timings?: any;
+  scenario?: any;
+}) {
   const [open, setOpen] = useState(false);
   const [regeneratingSet, setRegeneratingSet] = useState<Set<number>>(new Set());
+  const [promptEdits, setPromptEdits] = useState<Record<number, string>>({});
   const { toast } = useToast();
 
   const validCount = videos.filter((u) => u && !u.startsWith("error:")).length;
@@ -1449,20 +1460,41 @@ function VideosGalleryCollapsible({ videos, projectId }: { videos: string[]; pro
 
   if (videos.length === 0) return null;
 
+  const getDefaultPrompt = (i: number) => {
+    const timingFrames = timings?.frames || [];
+    const allScenes = scenario?.scenes || [];
+    const hasFramePrompts = timings?.promptsGenerated && timingFrames[i]?.animation_prompt;
+    return hasFramePrompts
+      ? timingFrames[i].animation_prompt
+      : (allScenes[i]?.animation_prompt || "Slow cinematic camera movement, atmospheric lighting, 9:16 vertical");
+  };
+
   const handleRegenerateVideo = async (frameIndex: number) => {
     if (!projectId) return;
     setRegeneratingSet((prev) => new Set([...prev, frameIndex]));
     try {
-      await apiRequest("POST", "/api/regenerate-video", { projectId, frameIndex });
+      const animationPrompt = promptEdits[frameIndex] ?? getDefaultPrompt(frameIndex);
+      await apiRequest("POST", "/api/regenerate-video", { projectId, frameIndex, animationPrompt });
       queryClient.invalidateQueries({ queryKey: ["/api/projects", projectId] });
       queryClient.invalidateQueries({ queryKey: ["/api/production-status", projectId] });
       toast({ title: `Видео кадра ${frameIndex + 1} перегенерировано` });
     } catch (err: any) {
-      toast({ title: "Ошибка", description: err.message || "Не удалось перегенерировать", variant: "destructive" });
+      const msg = err.message || "Не удалось перегенерировать";
+      const isE005 = msg.includes("CONTENT_FLAGGED") || msg.includes("E005");
+      toast({
+        title: isE005 ? "Контент заблокирован Kie.ai" : "Ошибка",
+        description: isE005
+          ? "Отредактируйте промт ниже — уберите упоминания насилия, крови, оружия — и попробуйте снова."
+          : msg,
+        variant: "destructive",
+      });
     } finally {
       setRegeneratingSet((prev) => { const n = new Set(prev); n.delete(frameIndex); return n; });
     }
   };
+
+  const failedFrames = videos.map((url, i) => ({ url, i })).filter(({ url }) => !url || url.startsWith("error:"));
+  const validFrames = videos.map((url, i) => ({ url, i })).filter(({ url }) => url && !url.startsWith("error:"));
 
   return (
     <div>
@@ -1476,30 +1508,55 @@ function VideosGalleryCollapsible({ videos, projectId }: { videos: string[]; pro
       </button>
 
       {open && (
-        <div className="mt-3 grid grid-cols-2 sm:grid-cols-3 gap-3">
-          {videos.map((url, i) => {
-            const isFailed = !url || url.startsWith("error:");
-            const isRegenerating = regeneratingSet.has(i);
-            return (
-              <div key={i} className="relative group aspect-[9/16] rounded-md overflow-hidden bg-muted" data-testid={`gallery-video-${i}`}>
-                {isFailed ? (
-                  <div className="w-full h-full flex flex-col items-center justify-center gap-2 p-2 text-center border border-dashed border-destructive/40 rounded-md">
-                    <AlertCircle className="h-5 w-5 text-destructive/70" />
-                    <span className="text-[11px] text-muted-foreground">Кадр {i + 1}</span>
+        <div className="mt-3 space-y-4">
+
+          {failedFrames.length > 0 && (
+            <div className="space-y-2">
+              <p className="text-xs font-medium text-destructive/80 uppercase tracking-wide">Кадры с ошибкой — отредактируйте промт и регенерируйте</p>
+              {failedFrames.map(({ i }) => {
+                const isRegenerating = regeneratingSet.has(i);
+                const currentPrompt = promptEdits[i] ?? getDefaultPrompt(i);
+                return (
+                  <div key={i} className="rounded-lg border border-destructive/30 bg-destructive/5 p-3 space-y-2" data-testid={`gallery-video-failed-${i}`}>
+                    <div className="flex items-center gap-2">
+                      <AlertCircle className="h-4 w-4 text-destructive/70 shrink-0" />
+                      <span className="text-sm font-medium">Кадр {i + 1}</span>
+                      <span className="text-xs text-muted-foreground ml-auto">Промт анимации</span>
+                    </div>
+                    <textarea
+                      className="w-full rounded-md border border-border bg-background px-3 py-2 text-xs text-foreground resize-none focus:outline-none focus:ring-1 focus:ring-primary"
+                      rows={3}
+                      value={currentPrompt}
+                      onChange={(e) => setPromptEdits((prev) => ({ ...prev, [i]: e.target.value }))}
+                      placeholder="Описание анимации для Kie.ai..."
+                      data-testid={`input-video-prompt-${i}`}
+                    />
+                    <p className="text-[10px] text-muted-foreground">
+                      Если кадр заблокирован (E005) — уберите слова про кровь, оружие, насилие. Попробуйте: «cinematic camera pan, atmospheric fog, dramatic lighting».
+                    </p>
                     {projectId && (
                       <button
                         onClick={() => handleRegenerateVideo(i)}
                         disabled={isRegenerating}
-                        className="flex items-center gap-1 text-[11px] px-2 py-1 rounded bg-primary/20 hover:bg-primary/30 text-primary disabled:opacity-50 transition-colors"
+                        className="flex items-center gap-1.5 text-xs px-3 py-1.5 rounded-md bg-primary/20 hover:bg-primary/30 text-primary disabled:opacity-50 transition-colors font-medium"
                         data-testid={`button-regen-video-${i}`}
                       >
-                        {isRegenerating ? <Loader2 className="h-3 w-3 animate-spin" /> : <RefreshCw className="h-3 w-3" />}
-                        {isRegenerating ? "Генерация..." : "Регенерировать"}
+                        {isRegenerating ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RefreshCw className="h-3.5 w-3.5" />}
+                        {isRegenerating ? "Генерация (~2 мин)..." : "Регенерировать с этим промтом"}
                       </button>
                     )}
                   </div>
-                ) : (
-                  <>
+                );
+              })}
+            </div>
+          )}
+
+          {validFrames.length > 0 && (
+            <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+              {validFrames.map(({ url, i }) => {
+                const isRegenerating = regeneratingSet.has(i);
+                return (
+                  <div key={i} className="relative group aspect-[9/16] rounded-md overflow-hidden bg-muted" data-testid={`gallery-video-${i}`}>
                     {isRegenerating && (
                       <div className="absolute inset-0 z-10 bg-black/60 flex items-center justify-center">
                         <Loader2 className="h-6 w-6 animate-spin text-white" />
@@ -1512,17 +1569,18 @@ function VideosGalleryCollapsible({ videos, projectId }: { videos: string[]; pro
                         disabled={isRegenerating}
                         className="absolute top-1 right-1 p-1 rounded-full bg-black/60 text-white opacity-0 group-hover:opacity-100 transition-opacity hover:bg-black/80 disabled:opacity-50 z-10"
                         title="Перегенерировать видео"
-                        data-testid={`button-regen-video-${i}`}
+                        data-testid={`button-regen-video-valid-${i}`}
                       >
                         <RefreshCw className={`h-3.5 w-3.5 ${isRegenerating ? "animate-spin" : ""}`} />
                       </button>
                     )}
                     <span className="absolute bottom-1 left-1 text-[10px] bg-black/60 text-white px-1 rounded z-10">{i + 1}</span>
-                  </>
-                )}
-              </div>
-            );
-          })}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
         </div>
       )}
     </div>

@@ -988,11 +988,12 @@ atmosphere: "dark", "mysterious", "tense", "inspiring", "absurd", "funny", "triu
       }
 
       const hasFramePrompts = timings?.promptsGenerated && timingFrames[frameIndex]?.animation_prompt;
-      let animationPrompt = hasFramePrompts
+      const defaultPrompt = hasFramePrompts
         ? timingFrames[frameIndex].animation_prompt
         : (allScenes[frameIndex]?.animation_prompt || "Slow cinematic camera movement, atmospheric lighting, 9:16 vertical");
+      const animationPrompt = req.body.animationPrompt?.trim() || defaultPrompt;
 
-      console.log(`[RegenVideo] Frame ${frameIndex + 1} for project ${projectId}`);
+      console.log(`[RegenVideo] Frame ${frameIndex + 1} for project ${projectId}, prompt: ${animationPrompt.substring(0, 80)}...`);
 
       const url = await generateVideo([imageUrl], animationPrompt, 4);
 
