@@ -136,7 +136,7 @@ export async function generateImage(
   aspectRatio = "9:16",
   referenceImages: string[] = []
 ): Promise<string> {
-  const taskId = await createTask("nano-banana-pro", {
+  const taskId = await createTask("nano-banana-2", {
     prompt,
     negative_prompt: IMAGE_NEGATIVE_PROMPT,
     image_input: referenceImages,
