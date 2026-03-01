@@ -71,24 +71,24 @@ function hardTruncateScenario(scenarioData: any, maxWords: number): any {
 
 async function compressScenarioToLimit(scenarioData: any, label: string): Promise<any> {
   const totalWords = countScenarioWords(scenarioData);
-  if (totalWords <= 150) return scenarioData;
+  if (totalWords <= 160) return scenarioData;
 
-  console.log(`[${label}] ${totalWords} words > 150, compressing to ~120...`);
+  console.log(`[${label}] ${totalWords} words > 160, compressing to ~150...`);
 
   const makePrompt = (data: any, words: number) =>
-    `Вот сценарий видео. Суммарно в voiceover_text — ${words} слов. НУЖНО 120 СЛОВ МАКСИМУМ.
+    `Вот сценарий видео. Суммарно в voiceover_text — ${words} слов. НУЖНО 150 СЛОВ МАКСИМУМ.
 
-ЗАДАЧА: Сократи до 120 слов максимум по всем voiceover_text вместе.
+ЗАДАЧА: Сократи до 150 слов максимум по всем voiceover_text вместе.
 
 ПРАВИЛА:
 1. Сохрани хук (первые 1-2 кадра) и финальный вопрос зрителю — без изменений
 2. Убери лишние кадры-повторы в конце (часто 3-5 похожих финальных кадров — оставь 1-2)
 3. Объединяй похожие кадры в один более ёмкий
-4. Каждое предложение — максимум 12 слов
+4. Каждое предложение — максимум 15 слов
 5. Убирай вводные фразы ("И вот", "Но тут", "В итоге") — они занимают место
 6. Каждый кадр МИНИМУМ 5 слов
 
-ВАЖНО: 120 слов = ровно 1 минута видео. Это идеал.
+ВАЖНО: 150 слов = ровно 1 минута 10 секунд видео. Это идеал.
 Верни ТОЛЬКО чистый JSON без markdown, начни сразу с {.
 
 СЦЕНАРИЙ:
