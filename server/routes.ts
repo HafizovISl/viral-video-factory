@@ -752,7 +752,7 @@ atmosphere: "dark", "mysterious", "tense", "inspiring", "absurd", "funny", "triu
 
       const response = await anthropic.messages.create({
         model: "claude-haiku-4-5",
-        max_tokens: 3000,
+        max_tokens: 8000,
         temperature: 1.0,
         messages: [
           {
