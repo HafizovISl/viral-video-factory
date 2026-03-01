@@ -751,8 +751,8 @@ atmosphere: "dark", "mysterious", "tense", "inspiring", "absurd", "funny", "triu
 Верни ТОЛЬКО JSON, без markdown блоков и комментариев.`;
 
       const response = await anthropic.messages.create({
-        model: "claude-sonnet-4-6",
-        max_tokens: 8192,
+        model: "claude-haiku-4-5",
+        max_tokens: 3000,
         temperature: 1.0,
         messages: [
           {
