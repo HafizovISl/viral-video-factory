@@ -964,6 +964,50 @@ atmosphere: "dark", "mysterious", "tense", "inspiring", "absurd", "funny", "triu
     }
   });
 
+  app.post("/api/regenerate-video", async (req, res) => {
+    try {
+      const { projectId, frameIndex } = req.body;
+      if (!projectId || frameIndex === undefined) {
+        return res.status(400).json({ message: "projectId and frameIndex are required" });
+      }
+
+      const project = await storage.getProject(projectId);
+      if (!project) return res.status(404).json({ message: "Project not found" });
+      if (!process.env.KIEAI_API_KEY) return res.status(400).json({ message: "KIEAI_API_KEY not configured" });
+
+      const images = (project.images as string[]) || [];
+      const videos = (project.videos as string[]) || [];
+      const timings = project.timings as any;
+      const scenario = project.scenario as any;
+      const timingFrames = timings?.frames || [];
+      const allScenes = scenario?.scenes || [];
+
+      const imageUrl = images[frameIndex];
+      if (!imageUrl || imageUrl.startsWith("error:")) {
+        return res.status(400).json({ message: "Нет изображения для этого кадра — сначала сгенерируйте изображение" });
+      }
+
+      const hasFramePrompts = timings?.promptsGenerated && timingFrames[frameIndex]?.animation_prompt;
+      let animationPrompt = hasFramePrompts
+        ? timingFrames[frameIndex].animation_prompt
+        : (allScenes[frameIndex]?.animation_prompt || "Slow cinematic camera movement, atmospheric lighting, 9:16 vertical");
+
+      console.log(`[RegenVideo] Frame ${frameIndex + 1} for project ${projectId}`);
+
+      const url = await generateVideo([imageUrl], animationPrompt, 4);
+
+      while (videos.length <= frameIndex) videos.push("");
+      videos[frameIndex] = url;
+      await storage.updateProject(projectId, { videos });
+
+      console.log(`[RegenVideo] Frame ${frameIndex + 1} done: ${url.substring(0, 60)}...`);
+      res.json({ success: true, url, frameIndex });
+    } catch (error: any) {
+      console.error("Error regenerating video:", error);
+      res.status(500).json({ message: error.message });
+    }
+  });
+
   app.post("/api/generate-videos", async (req, res) => {
     try {
       const parsed = projectIdSchema.safeParse(req.body);
