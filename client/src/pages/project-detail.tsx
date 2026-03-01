@@ -1633,7 +1633,7 @@ function VideosGalleryCollapsible({
           {validFrames.length > 0 && (
             <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
               {validFrames.map(({ url, i }) => {
-                const isRegenerating = regeneratingSet.has(i);
+                const isRegenerating = videoRegeneratingSet.has(i);
                 return (
                   <div key={i} className="relative group aspect-[9/16] rounded-md overflow-hidden bg-muted" data-testid={`gallery-video-${i}`}>
                     {isRegenerating && (
