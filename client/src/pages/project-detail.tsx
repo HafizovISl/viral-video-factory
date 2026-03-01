@@ -866,8 +866,30 @@ function ImagesReadySection({
   onGenerateVideos: () => void;
   isPending: boolean;
 }) {
+  const { toast } = useToast();
+  const [visionLoading, setVisionLoading] = useState(false);
+  const [visionDone, setVisionDone] = useState(false);
+
   const validImages = images.filter((u) => u && !u.startsWith("error:"));
   const failedCount = images.length - validImages.length;
+
+  const runVisionPrompts = async () => {
+    setVisionLoading(true);
+    try {
+      const res = await apiRequest("POST", "/api/generate-animation-prompts-from-images", { projectId });
+      const data = await res.json();
+      setVisionDone(true);
+      queryClient.invalidateQueries({ queryKey: ["/api/projects", projectId] });
+      toast({
+        title: "Claude Vision завершил анализ",
+        description: `Промты анимации обновлены для ${data.frameCount} кадров на основе реальных изображений`,
+      });
+    } catch (err: any) {
+      toast({ title: "Ошибка Vision", description: err.message, variant: "destructive" });
+    } finally {
+      setVisionLoading(false);
+    }
+  };
 
   return (
     <div className="flex flex-col gap-4">
@@ -892,6 +914,51 @@ function ImagesReadySection({
       </Card>
 
       <ImagesGalleryCollapsible images={images} projectId={projectId} />
+
+      <Card className="border-blue-500/30 bg-blue-500/5">
+        <CardContent className="p-4 flex flex-col gap-3">
+          <div className="flex items-start gap-3">
+            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-blue-500/20 mt-0.5">
+              <Eye className="h-4 w-4 text-blue-400" />
+            </div>
+            <div className="flex-1">
+              <p className="text-sm font-semibold text-blue-300">Анализ фото через Claude Vision</p>
+              <p className="text-xs text-muted-foreground mt-1">
+                Claude посмотрит на каждое готовое изображение и напишет точный промт для Seedance — учитывая реальный контент: фонари, руки рядом с объектами, открытые рты. Это снижает вероятность артефактов анимации.
+              </p>
+              {visionDone && (
+                <p className="text-xs text-green-400 mt-1 flex items-center gap-1">
+                  <CheckCircle2 className="h-3 w-3" /> Промты обновлены — теперь можно генерировать видео
+                </p>
+              )}
+            </div>
+          </div>
+          <Button
+            onClick={runVisionPrompts}
+            disabled={visionLoading || isPending}
+            variant="outline"
+            className="w-full border-blue-500/40 text-blue-300 hover:bg-blue-500/10"
+            data-testid="button-vision-prompts"
+          >
+            {visionLoading ? (
+              <>
+                <Loader2 className="h-4 w-4 mr-2 animate-spin" />
+                Claude анализирует фото... ({validImages.length} кадров)
+              </>
+            ) : visionDone ? (
+              <>
+                <RefreshCw className="h-4 w-4 mr-2" />
+                Обновить промты по фото
+              </>
+            ) : (
+              <>
+                <Eye className="h-4 w-4 mr-2" />
+                Улучшить промты по фото (Claude Vision)
+              </>
+            )}
+          </Button>
+        </CardContent>
+      </Card>
 
       <Card>
         <CardContent className="p-4 flex flex-col gap-2">

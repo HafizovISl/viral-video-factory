@@ -86,12 +86,25 @@ ${characterDesc ? `ПЕРСОНАЖ: ${characterDesc}` : ""}
 - "static shot with atmospheric particles" — статика с частицами
 - "slow dolly around subject" — объезд субъекта
 
-ЗАПРЕЩЕНО: fast pan, rapid zoom, walking/running people, flying objects.
+ЗАПРЕЩЕНО:
+- fast pan, rapid zoom, walking/running/flying people/objects
+- swinging lights, swinging lanterns, swinging shadows, pendulum motion
+- objects moving toward or away from hands, objects following hand gestures
+- morphing objects, objects floating/rising/dropping
+- characters opening mouths, characters speaking or vocalizing, lip movement
+- any object deforming or changing shape
 
 БЕЗОПАСНЫЕ ЭФФЕКТЫ (варьируй!):
-- atmospheric dust particles, smoke wisps drifting, gentle flame flickering
-- subtle light shifting, water surface rippling, snow falling gently
-- fog rolling in, spotlight beam movement, shadow shifting
+- atmospheric dust particles, smoke wisps drifting
+- subtle light intensity shift (NOT swinging or moving light source position)
+- water surface rippling, snow falling gently
+- fog rolling in, shadow depth variation (NOT swinging shadows)
+- flame with stable base (NOT flying embers, NOT swinging flame)
+
+⚠️ ОСОБЫЕ ЗАПРЕТЫ:
+- Если на кадре есть фонарь или источник света — НЕ КАЧАТЬ его, НЕ ДВИГАТЬ тень от него. Пиши: "lamp fixed in place, NO swinging lantern, NO moving shadow"
+- Если на кадре есть персонаж с открытым ртом или в позе речи — пиши: "mouth CLOSED, NOT speaking, NO vocalization, silent pose"
+- Если на кадре есть объект рядом с руками — пиши: "objects completely static, NO object tracking hands, NO objects following gestures, hands and objects move independently"
 
 ═══════════════════════════════════════════════════════════════
 ФОРМАТ ОТВЕТА — JSON массив:

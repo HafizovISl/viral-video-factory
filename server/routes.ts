@@ -1750,6 +1750,120 @@ ${rawSentences.map((s, i) => `[${i + 1}] ${s.start.toFixed(1)}-${s.end.toFixed(1
     }
   });
 
+  app.post("/api/generate-animation-prompts-from-images", async (req, res) => {
+    try {
+      const parsed = projectIdSchema.safeParse(req.body);
+      if (!parsed.success) return res.status(400).json({ message: "Invalid request" });
+
+      const id = parsed.data.projectId;
+      const project = await storage.getProject(id);
+      if (!project) return res.status(404).json({ message: "Project not found" });
+      if (!project.images || !project.timings) {
+        return res.status(400).json({ message: "Need images and timings first" });
+      }
+
+      const images = project.images as string[];
+      const timings = project.timings as any;
+      const frames = timings.frames || [];
+
+      const VISION_SYSTEM = `You are an animation director analyzing a still image that will be animated by Seedance 1.5 AI (4 seconds, 9:16 vertical, 720p).
+
+Your task: write ONE precise Seedance animation prompt based on EXACTLY what you see in the image.
+
+RULES:
+1. Camera movement (choose ONE that fits the scene):
+   - "slow cinematic push in" — slowly zooming into subject
+   - "subtle camera drift left" or "subtle camera drift right"
+   - "gentle camera tilt up" or "gentle camera tilt down"
+   - "slow pull back reveal"
+   - "static shot with atmospheric particles"
+
+2. MANDATORY checks — look carefully and include relevant restrictions:
+   - If you see a LAMP, LANTERN, TORCH, or any hanging/mounted light source: MUST add "lamp/lantern rigidly fixed to wall, does NOT swing or move, shadow anchored and static, NO pendulum motion"
+   - If you see a CHARACTER with OPEN MOUTH or in a speaking/shouting pose: MUST add "all mouths CLOSED and sealed, NO lip movement whatsoever, NO speech sounds, complete silence from characters"
+   - If you see HANDS positioned near, above, or touching any OBJECT (icon, book, weapon, document, relic): MUST add "objects completely static and fixed in position, NO object follows or tracks hand movement, hands and objects are independent"
+   - If you see a CROWD of people: MUST add "crowd frozen in position, NO walking or moving figures, static crowd silhouettes"
+
+3. Atmospheric effects (choose 1-2 that match the scene mood):
+   - Winter/cold: "snow falling gently", "visible breath mist"
+   - Dark/night: "atmospheric dust particles", "fog wisps rolling at ground level"
+   - Indoors/candlelit: "candle flame with stable base (NOT flying embers)", "subtle warm light pulse"
+   - Dramatic outdoor: "storm clouds shifting slowly", "smoke drifting in background"
+
+4. Always end with: "9:16 vertical cinematic composition, NO spoken dialogue, NO speech audio, ambient environmental sounds only, 4 seconds"
+
+Output format: ONE paragraph, English only, 2-3 sentences maximum. Do NOT include explanations or labels — just the prompt text.`;
+
+      console.log(`[VisionPrompts] Starting Vision analysis for ${Math.min(images.length, frames.length)} frames`);
+
+      const BATCH_SIZE = 3;
+      const updatedFrames = [...frames];
+
+      for (let i = 0; i < Math.min(images.length, frames.length); i += BATCH_SIZE) {
+        const batchPromises: Promise<void>[] = [];
+
+        for (let batchIdx = 0; batchIdx < BATCH_SIZE; batchIdx++) {
+          const frameIdx = i + batchIdx;
+          if (frameIdx >= frames.length || frameIdx >= images.length) break;
+
+          const imageUrl = images[frameIdx];
+          if (!imageUrl || imageUrl.startsWith("error:")) continue;
+
+          batchPromises.push((async () => {
+            try {
+              const response = await anthropic.messages.create({
+                model: "claude-haiku-4-5",
+                max_tokens: 400,
+                system: VISION_SYSTEM,
+                messages: [{
+                  role: "user",
+                  content: [
+                    {
+                      type: "image",
+                      source: { type: "url", url: imageUrl },
+                    },
+                    {
+                      type: "text",
+                      text: "Analyze this image and write the Seedance animation prompt following the system rules.",
+                    }
+                  ]
+                }],
+              });
+
+              const animPrompt = response.content
+                .filter((b: any) => b.type === "text")
+                .map((b: any) => b.text)
+                .join("").trim();
+
+              if (animPrompt) {
+                updatedFrames[frameIdx] = {
+                  ...updatedFrames[frameIdx],
+                  animation_prompt: animPrompt,
+                  visionGenerated: true,
+                };
+              }
+              console.log(`[VisionPrompts] Frame ${frameIdx + 1}/${frames.length}: OK`);
+            } catch (err: any) {
+              console.warn(`[VisionPrompts] Frame ${frameIdx + 1} failed: ${err.message}`);
+            }
+          })());
+        }
+
+        await Promise.all(batchPromises);
+      }
+
+      const updatedTimings = { ...timings, frames: updatedFrames, visionPromptsGenerated: true };
+      await storage.updateProject(id, { timings: updatedTimings });
+
+      const successCount = updatedFrames.filter((f: any) => f.visionGenerated).length;
+      console.log(`[VisionPrompts] Done: ${successCount}/${frames.length} frames updated`);
+      res.json({ success: true, frameCount: successCount });
+    } catch (error: any) {
+      console.error("Error in Vision prompt generation:", error);
+      res.status(500).json({ message: error.message });
+    }
+  });
+
   const videoUpload = multer({
     dest: "/tmp/uploads/",
     limits: { fileSize: 500 * 1024 * 1024 },
@@ -2349,7 +2463,7 @@ async function assembleVideoProcess(projectId: number, audioPath: string) {
           .input(combinedPath)
           .input(audioPath)
           .outputOptions([
-            "-filter_complex", "[0:a]volume=0.2[amb];[1:a]volume=1.0[vo];[amb][vo]amix=inputs=2:duration=first:dropout_transition=1[aout]",
+            "-filter_complex", "[0:a]volume=0.25[amb];[1:a]volume=1.0[vo];[amb][vo]amix=inputs=2:duration=first:dropout_transition=1[aout]",
             "-map", "0:v:0",
             "-map", "[aout]",
             "-c:v", "copy",
@@ -2362,7 +2476,7 @@ async function assembleVideoProcess(projectId: number, audioPath: string) {
           .on("error", (err: any) => reject(err))
           .run();
       });
-      console.log(`[Assembly] Audio mixed: ambient 20% + voiceover 100%`);
+      console.log(`[Assembly] Audio mixed: ambient 25% + voiceover 100%`);
     } catch {
       console.warn(`[Assembly] Ambient audio mix failed (clips may have no audio), falling back to voiceover only`);
       await new Promise<void>((resolve, reject) => {

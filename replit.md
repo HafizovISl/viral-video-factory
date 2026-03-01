@@ -32,6 +32,7 @@ AI-powered pipeline for creating viral video scripts for Instagram Reels / YouTu
 - `POST /api/upload-audio` — Upload MP3 file for a project (multipart form)
 - `POST /api/process-whisper` — Process uploaded audio through Whisper API, extract word-level timings grouped by sentences
 - `POST /api/generate-frame-prompts` — Generate image/animation prompts per frame via Claude based on timing text
+- `POST /api/generate-animation-prompts-from-images` — Claude Vision analyzes each generated image and rewrites animation prompts based on actual visual content (detects lamps, open mouths, hands near objects, crowds)
 - `POST /api/generate-images` — Start async image generation (Kie.ai Nano Banana)
 - `POST /api/regenerate-image` — Regenerate single image by frameIndex (replaces in-place)
 - `POST /api/generate-videos` — Start async video animation (Kie.ai Seedance 1.5)
