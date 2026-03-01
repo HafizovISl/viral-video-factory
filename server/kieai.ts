@@ -112,7 +112,11 @@ async function pollUntilDone(taskId: string, maxWaitMs = 600000): Promise<string
     }
 
     if (status.state === "fail") {
-      throw new Error(`Task ${taskId} failed: ${status.failMsg || status.failCode || "unknown error"}`);
+      const failMsg = status.failMsg || status.failCode || "unknown error";
+      if (failMsg.includes("E005") || failMsg.toLowerCase().includes("flagged as sensitive")) {
+        throw new Error(`CONTENT_FLAGGED: Kie.ai заблокировал контент (E005). Перегенерируйте изображение для этого кадра и попробуйте снова.`);
+      }
+      throw new Error(`Task ${taskId} failed: ${failMsg}`);
     }
 
     console.log(`[Kie.ai] Task ${taskId} state: ${status.state}, elapsed: ${Math.round((Date.now() - startTime) / 1000)}s`);
@@ -183,7 +187,8 @@ export async function generateVideo(
       }
       return urls[0];
     } catch (err: any) {
-      const isRetryable = err.message?.includes("internal error") || err.message?.includes("timeout");
+      const isContentFlagged = err.message?.includes("CONTENT_FLAGGED");
+      const isRetryable = !isContentFlagged && (err.message?.includes("internal error") || err.message?.includes("timeout") || err.message?.includes("timed out"));
       if (attempt < 3 && isRetryable) {
         console.warn(`[Kie.ai] Video task failed (${err.message}), retrying in ${5 * attempt}s...`);
         await sleep(5000 * attempt);
