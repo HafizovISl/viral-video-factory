@@ -281,8 +281,8 @@ export function TopicSelector({ onSelect }: TopicSelectorProps) {
     const visibleCount = topics.filter(t => !hiddenTitles.has(t.title)).length;
 
     return (
-      <div className="h-full flex flex-col">
-        <div className="flex-shrink-0 px-4 pt-4 pb-2 flex items-center justify-between">
+      <div className="flex flex-col pb-20">
+        <div className="px-4 pt-4 pb-2 flex items-center justify-between">
           <div>
             <h1 className="text-xl font-bold" data-testid="text-topics-list-title">{visibleCount} вирусных тем</h1>
             <p className="text-muted-foreground text-xs mt-0.5 flex items-center gap-2">
@@ -310,8 +310,8 @@ export function TopicSelector({ onSelect }: TopicSelectorProps) {
           </div>
         </div>
 
-        <div className="flex-1 overflow-x-auto px-4 pb-2 min-h-0">
-          <div className="flex gap-2.5 h-full pb-1" style={{ minWidth: `${COLUMN_ORDER.length * 230}px` }}>
+        <div className="overflow-x-auto px-4 pb-2">
+          <div className="flex gap-2.5 pb-1" style={{ minWidth: `${COLUMN_ORDER.length * 230}px` }}>
             {COLUMN_ORDER.map(type => {
               const cfg = COLUMN_CONFIG[type];
               const colTopics = grouped[type] || [];
@@ -325,7 +325,7 @@ export function TopicSelector({ onSelect }: TopicSelectorProps) {
                       {colTopics.length}/3{hiddenInCol > 0 && <span className="text-muted-foreground/40 ml-1">(-{hiddenInCol})</span>}
                     </span>
                   </div>
-                  <div className="flex flex-col gap-2 overflow-y-auto flex-1 pr-0.5">
+                  <div className="flex flex-col gap-2 pr-0.5">
                     {colTopics.map((topic, i) => {
                       const globalIdx = topics.indexOf(topic);
                       const isSelected = selectedTopic === topic.title;
@@ -398,7 +398,7 @@ export function TopicSelector({ onSelect }: TopicSelectorProps) {
           </div>
         </div>
 
-        <div className="flex-shrink-0 px-4 pb-4 pt-2 border-t border-border/50 bg-background/80 backdrop-blur-sm">
+        <div className="sticky bottom-0 px-4 pb-4 pt-2 border-t border-border/50 bg-background/95 backdrop-blur-sm">
           <Button onClick={handleContinue} disabled={!selectedTopic} className="w-full" size="lg" data-testid="button-continue-topic">
             {selectedTopic ? `Создать ролик → ${selectedTopic.length > 45 ? selectedTopic.slice(0, 45) + "…" : selectedTopic}` : "Выбери тему выше"}
             <ArrowRight className="w-4 h-4 ml-2" />
