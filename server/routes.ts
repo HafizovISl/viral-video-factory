@@ -260,12 +260,12 @@ export async function registerRoutes(
 
         console.log(`[Scenario] Total voiceover words: ${totalWords}`);
 
-        if (totalWords > 200) {
-          console.log(`[Scenario] Over 200 words (${totalWords}), requesting compression...`);
+        if (totalWords > 150) {
+          console.log(`[Scenario] Over 150 words (${totalWords}), requesting compression...`);
           try {
             const compressionPrompt = `Вот сценарий видео в JSON формате. Суммарно в полях voiceover_text — ${totalWords} слов. Это слишком много.
 
-ЗАДАЧА: Сократи сценарий до максимум 200 слов суммарно по всем voiceover_text.
+ЗАДАЧА: Сократи сценарий до максимум 150 слов суммарно по всем voiceover_text.
 
 ПРАВИЛА СЖАТИЯ:
 1. Сохрани ВСЕ ключевые WTF-факты и неожиданные детали — это главное
@@ -423,11 +423,11 @@ ${JSON.stringify(scenarioData)}`;
           return sum + (text ? text.split(/\s+/).length : 0);
         }, 0);
 
-        if (totalWords > 200) {
+        if (totalWords > 150) {
           try {
             const compressionPrompt = `Вот сценарий видео в JSON формате. Суммарно в полях voiceover_text — ${totalWords} слов. Это слишком много.
 
-ЗАДАЧА: Сократи сценарий до максимум 200 слов суммарно по всем voiceover_text.
+ЗАДАЧА: Сократи сценарий до максимум 150 слов суммарно по всем voiceover_text.
 
 ПРАВИЛА СЖАТИЯ:
 1. Сохрани ВСЕ ключевые WTF-факты и неожиданные детали — это главное
