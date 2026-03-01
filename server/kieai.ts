@@ -168,7 +168,7 @@ export async function generateVideo(
     resolution: "720p",
     duration: String(duration),
     fixed_lens: false,
-    generate_audio: false,
+    generate_audio: true,
   };
   console.log(`[Kie.ai] Seedance 1.5: ${imageUrls.length} image(s), ${duration}s`);
 

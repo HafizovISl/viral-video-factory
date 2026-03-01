@@ -1,7 +1,7 @@
 # Viral Video Factory
 
 ## Overview
-AI-powered pipeline for creating viral video scripts for Instagram Reels / YouTube Shorts / TikTok. Uses Claude AI to generate complete scenarios based on viral formulas (SHOCK FACTS or HERO STORY), with frame prompts generated from actual audio transcription text. Image generation (Kie.ai/Nano Banana Pro), animation (Kie.ai/Seedance 1.5 only, 4s per frame at 720p), Whisper API for word-level timing extraction, FFmpeg for final video assembly with crossfade transitions, and subtitle overlay. Video duration matches audio length exactly. Interface fully in Russian.
+AI-powered pipeline for creating viral video scripts for Instagram Reels / YouTube Shorts / TikTok. Uses Claude AI to generate complete scenarios based on viral formulas (SHOCK FACTS or HERO STORY), with frame prompts generated from actual audio transcription text. Image generation (Kie.ai/Nano Banana Pro), animation (Kie.ai/Seedance 1.5 only, 4s per frame at 720p, with ambient audio), Whisper API for word-level timing extraction, FFmpeg for final video assembly with crossfade transitions, ambient audio mixing (20% video + 100% voiceover), and subtitle overlay. Video duration matches audio length exactly. Interface fully in Russian.
 
 ## Tech Stack
 - **Frontend**: React + Vite + Tailwind CSS + shadcn/ui + wouter routing

@@ -2016,6 +2016,19 @@ async function generateVideosProcess(projectId: number) {
   }
 }
 
+function buildAtempoFilter(slowFactor: number): string {
+  const filters: string[] = [];
+  let tempo = 1 / slowFactor;
+  while (tempo < 0.5 - 0.001) {
+    filters.push("atempo=0.5");
+    tempo /= 0.5;
+  }
+  if (tempo < 0.999) {
+    filters.push(`atempo=${tempo.toFixed(4)}`);
+  }
+  return filters.length > 0 ? filters.join(",") : "atempo=1.0";
+}
+
 async function assembleVideoProcess(projectId: number, audioPath: string) {
   const tempDir = `/tmp/assembly_${projectId}`;
   try {
@@ -2119,16 +2132,41 @@ async function assembleVideoProcess(projectId: number, audioPath: string) {
         const slowFactor = segmentDuration / SOURCE_VIDEO_DURATION;
         const ptsMultiplier = slowFactor.toFixed(4);
         console.log(`[Assembly] Frame ${pair.index + 1}: slow-motion ${SOURCE_VIDEO_DURATION}s → ${segmentDuration.toFixed(1)}s (${ptsMultiplier}x PTS)`);
-        const slowFilter = `setpts=${ptsMultiplier}*PTS,${fadeFilter}`;
-        await new Promise<void>((resolve, reject) => {
-          ffmpeg(downloadPath)
-            .videoFilters(slowFilter)
-            .outputOptions(["-c:v", "libx264", "-an", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-t", segmentDuration.toFixed(2)])
-            .output(trimmedPath)
-            .on("end", () => resolve())
-            .on("error", (err: any) => reject(err))
-            .run();
-        });
+        const atempoFilter = buildAtempoFilter(slowFactor);
+        const videoSlowWithFade = `setpts=${ptsMultiplier}*PTS,${fadeFilter}`;
+        try {
+          await new Promise<void>((resolve, reject) => {
+            ffmpeg(downloadPath)
+              .complexFilter([
+                `[0:v]${videoSlowWithFade}[outv]`,
+                `[0:a]${atempoFilter}[outa]`,
+              ])
+              .outputOptions([
+                "-map", "[outv]",
+                "-map", "[outa]",
+                "-c:v", "libx264",
+                "-c:a", "aac",
+                "-preset", "ultrafast",
+                "-pix_fmt", "yuv420p",
+                "-t", segmentDuration.toFixed(2),
+              ])
+              .output(trimmedPath)
+              .on("end", () => resolve())
+              .on("error", (err: any) => reject(err))
+              .run();
+          });
+        } catch {
+          console.warn(`[Assembly] Frame ${pair.index + 1}: no audio track in slow-mo clip, falling back to silent`);
+          await new Promise<void>((resolve, reject) => {
+            ffmpeg(downloadPath)
+              .videoFilters(videoSlowWithFade)
+              .outputOptions(["-c:v", "libx264", "-an", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-t", segmentDuration.toFixed(2)])
+              .output(trimmedPath)
+              .on("end", () => resolve())
+              .on("error", (err: any) => reject(err))
+              .run();
+          });
+        }
       }
 
       await updateProgress(`Обрезка и переходы ${i + 1}/${validPairs.length}...`);
@@ -2159,23 +2197,46 @@ async function assembleVideoProcess(projectId: number, audioPath: string) {
     }
     const finalPath = path.join(outputDir, "final_video.mp4");
 
-    await new Promise<void>((resolve, reject) => {
-      ffmpeg()
-        .input(combinedPath)
-        .input(audioPath)
-        .outputOptions([
-          "-c:v", "copy",
-          "-c:a", "aac",
-          "-b:a", "192k",
-          "-map", "0:v:0",
-          "-map", "1:a:0",
-          "-movflags", "+faststart",
-        ])
-        .output(finalPath)
-        .on("end", () => resolve())
-        .on("error", (err: any) => reject(err))
-        .run();
-    });
+    try {
+      await new Promise<void>((resolve, reject) => {
+        ffmpeg()
+          .input(combinedPath)
+          .input(audioPath)
+          .outputOptions([
+            "-filter_complex", "[0:a]volume=0.2[amb];[1:a]volume=1.0[vo];[amb][vo]amix=inputs=2:duration=first:dropout_transition=1[aout]",
+            "-map", "0:v:0",
+            "-map", "[aout]",
+            "-c:v", "copy",
+            "-c:a", "aac",
+            "-b:a", "192k",
+            "-movflags", "+faststart",
+          ])
+          .output(finalPath)
+          .on("end", () => resolve())
+          .on("error", (err: any) => reject(err))
+          .run();
+      });
+      console.log(`[Assembly] Audio mixed: ambient 20% + voiceover 100%`);
+    } catch {
+      console.warn(`[Assembly] Ambient audio mix failed (clips may have no audio), falling back to voiceover only`);
+      await new Promise<void>((resolve, reject) => {
+        ffmpeg()
+          .input(combinedPath)
+          .input(audioPath)
+          .outputOptions([
+            "-c:v", "copy",
+            "-c:a", "aac",
+            "-b:a", "192k",
+            "-map", "0:v:0",
+            "-map", "1:a:0",
+            "-movflags", "+faststart",
+          ])
+          .output(finalPath)
+          .on("end", () => resolve())
+          .on("error", (err: any) => reject(err))
+          .run();
+      });
+    }
     await updateProgress("Наложение аудио...");
 
     const stats = fs.statSync(finalPath);
