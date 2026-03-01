@@ -927,7 +927,9 @@ atmosphere: "dark", "mysterious", "tense", "inspiring", "absurd", "funny", "triu
       };
 
       let prompt: string;
-      if (hasFramePrompts && timingFrames[frameIndex]?.image_prompt) {
+      if (req.body.imagePrompt?.trim()) {
+        prompt = enforceRules(req.body.imagePrompt.trim());
+      } else if (hasFramePrompts && timingFrames[frameIndex]?.image_prompt) {
         prompt = enforceRules(timingFrames[frameIndex].image_prompt);
       } else if (allScenes[frameIndex]?.image_prompt) {
         prompt = enforceRules(allScenes[frameIndex].image_prompt);
@@ -1044,6 +1046,46 @@ Rules:
       res.json({ prompt: rewritten });
     } catch (error: any) {
       console.error("Error softening prompt:", error);
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  app.post("/api/soften-image-prompt", async (req, res) => {
+    try {
+      const { prompt, frameText } = req.body;
+      if (!prompt) return res.status(400).json({ message: "prompt is required" });
+
+      const client = new Anthropic({ apiKey: process.env.CLAUDE_API_KEY });
+
+      const systemPrompt = `You rewrite image generation prompts for Kie.ai that were flagged as sensitive content (E005) when used as input for video animation.
+
+Rules:
+- Keep the scene setting, historical era, atmosphere, lighting style
+- Remove ALL mentions of: blood, gore, wounds, dead bodies, weapons, guns, rifles, shooting, massacre, war crimes, victims, suffering, burning people, screaming crowds in panic
+- Replace with: dignified historical figures, dramatic skies, atmospheric environment, symbolic objects, cinematic framing
+- Keep: crowds, soldiers, monuments, historical settings, dramatic lighting, fog, shadows — just avoid violent imagery
+- The scene should still feel dramatic and historically significant
+- Output 50-90 words
+- Always include: 9:16 VERTICAL portrait, NO caption text overlays
+- Return ONLY the rewritten prompt, no explanation, no quotes`;
+
+      const userMsg = frameText
+        ? `Original image prompt: "${prompt}"\n\nFrame voiceover text (for context): "${frameText}"\n\nRewrite to pass Kie.ai content moderation while keeping the historical/dramatic feel.`
+        : `Original image prompt: "${prompt}"\n\nRewrite to pass Kie.ai content moderation while keeping the historical/dramatic feel.`;
+
+      const response = await client.messages.create({
+        model: "claude-haiku-4-5",
+        max_tokens: 350,
+        system: systemPrompt,
+        messages: [{ role: "user", content: userMsg }],
+      });
+
+      const rewritten = (response.content[0] as any).text?.trim();
+      if (!rewritten) throw new Error("Claude returned empty response");
+
+      res.json({ prompt: rewritten });
+    } catch (error: any) {
+      console.error("Error softening image prompt:", error);
       res.status(500).json({ message: error.message });
     }
   });

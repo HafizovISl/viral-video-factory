@@ -325,7 +325,7 @@ export default function ProjectDetail() {
       {status === "assembling" && productionStatus && (
         <>
           <ImagesGalleryCollapsible images={project.images || []} projectId={projectId!} />
-          <VideosGalleryCollapsible videos={project.videos || []} projectId={projectId!} timings={project.timings} scenario={project.scenario} />
+          <VideosGalleryCollapsible videos={project.videos || []} projectId={projectId!} timings={project.timings} scenario={project.scenario} images={project.images as string[] || []} />
           <GeneratingSection
             title="Финальная склейка"
             icon={<Film className="h-5 w-5 text-primary" />}
@@ -977,7 +977,7 @@ function AssemblySection({
   return (
     <div className="flex flex-col gap-4">
       <ImagesGalleryCollapsible images={project.images || []} projectId={projectId} />
-      <VideosGalleryCollapsible videos={project.videos || []} projectId={projectId!} timings={project.timings} scenario={project.scenario} />
+      <VideosGalleryCollapsible videos={project.videos || []} projectId={projectId!} timings={project.timings} scenario={project.scenario} images={project.images as string[] || []} />
 
       <Card>
         <CardContent className="p-6 flex flex-col gap-4">
@@ -1197,7 +1197,7 @@ function CompletedSection({
       </Card>
 
       <ImagesGalleryCollapsible images={project.images || []} projectId={projectId} />
-      <VideosGalleryCollapsible videos={project.videos || []} projectId={projectId!} timings={project.timings} scenario={project.scenario} />
+      <VideosGalleryCollapsible videos={project.videos || []} projectId={projectId!} timings={project.timings} scenario={project.scenario} images={project.images as string[] || []} />
 
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
         <DownloadCard
@@ -1303,7 +1303,7 @@ function SubtitlesReadySection({ project, projectId, onDownloadJSON }: { project
       )}
 
       <ImagesGalleryCollapsible images={project.images || []} projectId={projectId} />
-      <VideosGalleryCollapsible videos={project.videos || []} projectId={projectId!} timings={project.timings} scenario={project.scenario} />
+      <VideosGalleryCollapsible videos={project.videos || []} projectId={projectId!} timings={project.timings} scenario={project.scenario} images={project.images as string[] || []} />
 
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
         <DownloadCard icon={Image} title="Изображения" subtitle={`${validImages.length} файлов`} buttonText="Скачать ссылки" testId="download-images" onClick={() => {
@@ -1444,16 +1444,19 @@ function VideosGalleryCollapsible({
   projectId,
   timings,
   scenario,
+  images,
 }: {
   videos: string[];
   projectId?: number;
   timings?: any;
   scenario?: any;
+  images?: string[];
 }) {
   const [open, setOpen] = useState(false);
-  const [regeneratingSet, setRegeneratingSet] = useState<Set<number>>(new Set());
-  const [softeningSet, setSofteningSet] = useState<Set<number>>(new Set());
-  const [promptEdits, setPromptEdits] = useState<Record<number, string>>({});
+  const [videoRegeneratingSet, setVideoRegeneratingSet] = useState<Set<number>>(new Set());
+  const [imageRegeneratingSet, setImageRegeneratingSet] = useState<Set<number>>(new Set());
+  const [imageSofteningSet, setImageSofteningSet] = useState<Set<number>>(new Set());
+  const [imagePromptEdits, setImagePromptEdits] = useState<Record<number, string>>({});
   const { toast } = useToast();
 
   const validCount = videos.filter((u) => u && !u.startsWith("error:")).length;
@@ -1461,13 +1464,13 @@ function VideosGalleryCollapsible({
 
   if (videos.length === 0) return null;
 
-  const getDefaultPrompt = (i: number) => {
+  const getDefaultImagePrompt = (i: number) => {
     const timingFrames = timings?.frames || [];
     const allScenes = scenario?.scenes || [];
-    const hasFramePrompts = timings?.promptsGenerated && timingFrames[i]?.animation_prompt;
+    const hasFramePrompts = timings?.promptsGenerated && timingFrames[i]?.image_prompt;
     return hasFramePrompts
-      ? timingFrames[i].animation_prompt
-      : (allScenes[i]?.animation_prompt || "Slow cinematic camera movement, atmospheric lighting, 9:16 vertical");
+      ? timingFrames[i].image_prompt
+      : (allScenes[i]?.image_prompt || "Cinematic scene, dark dramatic lighting, 9:16 VERTICAL portrait");
   };
 
   const getFrameText = (i: number): string | undefined => {
@@ -1475,28 +1478,42 @@ function VideosGalleryCollapsible({
     return timingFrames[i]?.text || timingFrames[i]?.sentences?.join(" ");
   };
 
-  const handleSoftenPrompt = async (frameIndex: number) => {
-    setSofteningSet((prev) => new Set([...prev, frameIndex]));
+  const handleSoftenImagePrompt = async (frameIndex: number) => {
+    setImageSofteningSet((prev) => new Set([...prev, frameIndex]));
     try {
-      const currentPrompt = promptEdits[frameIndex] ?? getDefaultPrompt(frameIndex);
+      const currentPrompt = imagePromptEdits[frameIndex] ?? getDefaultImagePrompt(frameIndex);
       const frameText = getFrameText(frameIndex);
-      const res = await apiRequest("POST", "/api/soften-video-prompt", { prompt: currentPrompt, frameText });
+      const res = await apiRequest("POST", "/api/soften-image-prompt", { prompt: currentPrompt, frameText });
       const data = await res.json();
-      setPromptEdits((prev) => ({ ...prev, [frameIndex]: data.prompt }));
-      toast({ title: "Промт переписан Claude AI", description: "Теперь нажмите «Регенерировать»" });
+      setImagePromptEdits((prev) => ({ ...prev, [frameIndex]: data.prompt }));
+      toast({ title: "Промт изображения переписан", description: "Нажмите «Перегенерировать изображение»" });
     } catch (err: any) {
       toast({ title: "Ошибка", description: err.message || "Не удалось переписать промт", variant: "destructive" });
     } finally {
-      setSofteningSet((prev) => { const n = new Set(prev); n.delete(frameIndex); return n; });
+      setImageSofteningSet((prev) => { const n = new Set(prev); n.delete(frameIndex); return n; });
+    }
+  };
+
+  const handleRegenerateImage = async (frameIndex: number) => {
+    if (!projectId) return;
+    setImageRegeneratingSet((prev) => new Set([...prev, frameIndex]));
+    try {
+      const imagePrompt = imagePromptEdits[frameIndex] || undefined;
+      await apiRequest("POST", "/api/regenerate-image", { projectId, frameIndex, imagePrompt });
+      queryClient.invalidateQueries({ queryKey: ["/api/projects", projectId] });
+      toast({ title: `Изображение кадра ${frameIndex + 1} перегенерировано`, description: "Теперь перегенерируйте видео" });
+    } catch (err: any) {
+      toast({ title: "Ошибка", description: err.message || "Не удалось перегенерировать изображение", variant: "destructive" });
+    } finally {
+      setImageRegeneratingSet((prev) => { const n = new Set(prev); n.delete(frameIndex); return n; });
     }
   };
 
   const handleRegenerateVideo = async (frameIndex: number) => {
     if (!projectId) return;
-    setRegeneratingSet((prev) => new Set([...prev, frameIndex]));
+    setVideoRegeneratingSet((prev) => new Set([...prev, frameIndex]));
     try {
-      const animationPrompt = promptEdits[frameIndex] ?? getDefaultPrompt(frameIndex);
-      await apiRequest("POST", "/api/regenerate-video", { projectId, frameIndex, animationPrompt });
+      await apiRequest("POST", "/api/regenerate-video", { projectId, frameIndex });
       queryClient.invalidateQueries({ queryKey: ["/api/projects", projectId] });
       queryClient.invalidateQueries({ queryKey: ["/api/production-status", projectId] });
       toast({ title: `Видео кадра ${frameIndex + 1} перегенерировано` });
@@ -1504,14 +1521,12 @@ function VideosGalleryCollapsible({
       const msg = err.message || "Не удалось перегенерировать";
       const isE005 = msg.includes("CONTENT_FLAGGED") || msg.includes("E005");
       toast({
-        title: isE005 ? "Контент заблокирован Kie.ai" : "Ошибка",
-        description: isE005
-          ? "Нажмите «Переписать промт» — Claude уберёт запрещённый контент и оставит атмосферу."
-          : msg,
+        title: isE005 ? "Контент заблокирован Kie.ai (E005)" : "Ошибка",
+        description: isE005 ? "Переписать промт изображения выше и перегенерировать изображение, затем повторить." : msg,
         variant: "destructive",
       });
     } finally {
-      setRegeneratingSet((prev) => { const n = new Set(prev); n.delete(frameIndex); return n; });
+      setVideoRegeneratingSet((prev) => { const n = new Set(prev); n.delete(frameIndex); return n; });
     }
   };
 
@@ -1536,49 +1551,76 @@ function VideosGalleryCollapsible({
             <div className="space-y-2">
               <p className="text-xs font-medium text-destructive/80 uppercase tracking-wide">Кадры с ошибкой</p>
               {failedFrames.map(({ i }) => {
-                const isRegenerating = regeneratingSet.has(i);
-                const isSoftening = softeningSet.has(i);
-                const currentPrompt = promptEdits[i] ?? getDefaultPrompt(i);
-                const isEdited = promptEdits[i] !== undefined && promptEdits[i] !== getDefaultPrompt(i);
+                const isVideoRegen = videoRegeneratingSet.has(i);
+                const isImageRegen = imageRegeneratingSet.has(i);
+                const isImageSoftening = imageSofteningSet.has(i);
+                const isBusy = isVideoRegen || isImageRegen || isImageSoftening;
+                const currentImagePrompt = imagePromptEdits[i] ?? getDefaultImagePrompt(i);
+                const isImagePromptEdited = imagePromptEdits[i] !== undefined;
+                const frameImage = images?.[i];
+                const hasValidImage = frameImage && !frameImage.startsWith("error:");
                 return (
-                  <div key={i} className="rounded-lg border border-destructive/30 bg-destructive/5 p-3 space-y-2.5" data-testid={`gallery-video-failed-${i}`}>
+                  <div key={i} className="rounded-lg border border-destructive/30 bg-destructive/5 p-3 space-y-3" data-testid={`gallery-video-failed-${i}`}>
+
                     <div className="flex items-center gap-2">
                       <AlertCircle className="h-4 w-4 text-destructive/70 shrink-0" />
                       <span className="text-sm font-medium">Кадр {i + 1}</span>
-                      {isEdited && <span className="text-[10px] px-1.5 py-0.5 rounded bg-primary/20 text-primary ml-1">промт изменён</span>}
+                      {isImagePromptEdited && <span className="text-[10px] px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-400 ml-1">промт изменён</span>}
                     </div>
 
-                    <div className="relative">
-                      <textarea
-                        className="w-full rounded-md border border-border bg-background px-3 py-2 text-xs text-foreground resize-none focus:outline-none focus:ring-1 focus:ring-primary"
-                        rows={3}
-                        value={currentPrompt}
-                        onChange={(e) => setPromptEdits((prev) => ({ ...prev, [i]: e.target.value }))}
-                        placeholder="Описание анимации для Kie.ai..."
-                        data-testid={`input-video-prompt-${i}`}
-                      />
+                    <div className="flex gap-3">
+                      {hasValidImage && (
+                        <div className="shrink-0 w-14 aspect-[9/16] rounded overflow-hidden border border-border">
+                          <img src={frameImage} alt={`Кадр ${i + 1}`} className="w-full h-full object-cover" />
+                        </div>
+                      )}
+                      <div className="flex-1 min-w-0">
+                        <p className="text-[11px] text-amber-400/90 font-medium mb-1">
+                          Промт изображения — именно его блокирует Kie.ai (E005):
+                        </p>
+                        <textarea
+                          className="w-full rounded-md border border-border bg-background px-2.5 py-1.5 text-xs text-foreground resize-none focus:outline-none focus:ring-1 focus:ring-primary"
+                          rows={3}
+                          value={currentImagePrompt}
+                          onChange={(e) => setImagePromptEdits((prev) => ({ ...prev, [i]: e.target.value }))}
+                          placeholder="Промт изображения..."
+                          data-testid={`input-image-prompt-${i}`}
+                        />
+                      </div>
                     </div>
 
-                    <div className="flex items-center gap-2 flex-wrap">
+                    <div className="flex flex-wrap gap-2">
                       <button
-                        onClick={() => handleSoftenPrompt(i)}
-                        disabled={isSoftening || isRegenerating}
+                        onClick={() => handleSoftenImagePrompt(i)}
+                        disabled={isBusy}
                         className="flex items-center gap-1.5 text-xs px-3 py-1.5 rounded-md bg-amber-500/15 hover:bg-amber-500/25 text-amber-400 disabled:opacity-50 transition-colors font-medium border border-amber-500/20"
-                        data-testid={`button-soften-prompt-${i}`}
+                        data-testid={`button-soften-image-${i}`}
                       >
-                        {isSoftening ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Sparkles className="h-3.5 w-3.5" />}
-                        {isSoftening ? "Claude переписывает..." : "Переписать промт (Claude AI)"}
+                        {isImageSoftening ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Sparkles className="h-3.5 w-3.5" />}
+                        {isImageSoftening ? "Claude переписывает..." : "Переписать промт (Claude AI)"}
                       </button>
 
                       {projectId && (
                         <button
+                          onClick={() => handleRegenerateImage(i)}
+                          disabled={isBusy}
+                          className="flex items-center gap-1.5 text-xs px-3 py-1.5 rounded-md bg-blue-500/15 hover:bg-blue-500/25 text-blue-400 disabled:opacity-50 transition-colors font-medium border border-blue-500/20"
+                          data-testid={`button-regen-image-${i}`}
+                        >
+                          {isImageRegen ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <ImageIcon className="h-3.5 w-3.5" />}
+                          {isImageRegen ? "Генерация изображения..." : "Перегенерировать изображение"}
+                        </button>
+                      )}
+
+                      {projectId && (
+                        <button
                           onClick={() => handleRegenerateVideo(i)}
-                          disabled={isRegenerating || isSoftening}
-                          className="flex items-center gap-1.5 text-xs px-3 py-1.5 rounded-md bg-primary/20 hover:bg-primary/30 text-primary disabled:opacity-50 transition-colors font-medium"
+                          disabled={isBusy}
+                          className="flex items-center gap-1.5 text-xs px-3 py-1.5 rounded-md bg-primary/15 hover:bg-primary/25 text-primary disabled:opacity-50 transition-colors font-medium border border-primary/20"
                           data-testid={`button-regen-video-${i}`}
                         >
-                          {isRegenerating ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RefreshCw className="h-3.5 w-3.5" />}
-                          {isRegenerating ? "Генерация (~2 мин)..." : "Регенерировать с этим промтом"}
+                          {isVideoRegen ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RefreshCw className="h-3.5 w-3.5" />}
+                          {isVideoRegen ? "Генерация видео (~2 мин)..." : "Регенерировать видео"}
                         </button>
                       )}
                     </div>
