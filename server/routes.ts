@@ -48,6 +48,92 @@ const anthropic = new Anthropic({
   apiKey: process.env.CLAUDE_API_KEY,
 });
 
+function countScenarioWords(scenarioData: any): number {
+  if (!scenarioData?.scenes || !Array.isArray(scenarioData.scenes)) return 0;
+  return scenarioData.scenes.reduce((sum: number, scene: any) => {
+    const text = (scene.voiceover_text || "").trim();
+    return sum + (text ? text.split(/\s+/).length : 0);
+  }, 0);
+}
+
+function hardTruncateScenario(scenarioData: any, maxWords: number): any {
+  if (!scenarioData?.scenes) return scenarioData;
+  const scenes = [...scenarioData.scenes];
+  while (scenes.length > 3) {
+    const words = scenes.reduce((sum: number, s: any) => {
+      return sum + ((s.voiceover_text || "").trim().split(/\s+/).length || 0);
+    }, 0);
+    if (words <= maxWords) break;
+    scenes.splice(scenes.length - 2, 1);
+  }
+  return { ...scenarioData, scenes, total_scenes: scenes.length };
+}
+
+async function compressScenarioToLimit(scenarioData: any, label: string): Promise<any> {
+  const totalWords = countScenarioWords(scenarioData);
+  if (totalWords <= 150) return scenarioData;
+
+  console.log(`[${label}] ${totalWords} words > 150, compressing to ~120...`);
+
+  const makePrompt = (data: any, words: number) =>
+    `Вот сценарий видео. Суммарно в voiceover_text — ${words} слов. НУЖНО 120 СЛОВ МАКСИМУМ.
+
+ЗАДАЧА: Сократи до 120 слов максимум по всем voiceover_text вместе.
+
+ПРАВИЛА:
+1. Сохрани хук (первые 1-2 кадра) и финальный вопрос зрителю — без изменений
+2. Убери лишние кадры-повторы в конце (часто 3-5 похожих финальных кадров — оставь 1-2)
+3. Объединяй похожие кадры в один более ёмкий
+4. Каждое предложение — максимум 12 слов
+5. Убирай вводные фразы ("И вот", "Но тут", "В итоге") — они занимают место
+6. Каждый кадр МИНИМУМ 5 слов
+
+ВАЖНО: 120 слов = ровно 1 минута видео. Это идеал.
+Верни ТОЛЬКО чистый JSON без markdown, начни сразу с {.
+
+СЦЕНАРИЙ:
+${JSON.stringify(data)}`;
+
+  let result = scenarioData;
+
+  for (let pass = 1; pass <= 2; pass++) {
+    const currentWords = countScenarioWords(result);
+    if (currentWords <= 150) break;
+    try {
+      const resp = await anthropic.messages.create({
+        model: "claude-sonnet-4-6",
+        max_tokens: 16384,
+        temperature: 0.2,
+        messages: [{ role: "user", content: makePrompt(result, currentWords) }],
+      });
+      let raw = resp.content.filter((b: any) => b.type === "text").map((b: any) => b.text).join("").trim();
+      const cb = raw.match(/```(?:json)?\s*([\s\S]*?)```/);
+      if (cb) raw = cb[1].trim();
+      else {
+        const fb = raw.indexOf("{"); const lb = raw.lastIndexOf("}");
+        if (fb !== -1 && lb > fb) raw = raw.substring(fb, lb + 1);
+      }
+      if (raw.startsWith("{")) {
+        const parsed = JSON.parse(raw);
+        const newWords = countScenarioWords(parsed);
+        console.log(`[${label}] Pass ${pass}: ${currentWords} → ${newWords} words`);
+        result = parsed;
+      }
+    } catch (e: any) {
+      console.warn(`[${label}] Compression pass ${pass} failed:`, e.message);
+    }
+  }
+
+  const afterWords = countScenarioWords(result);
+  if (afterWords > 150) {
+    console.warn(`[${label}] Still ${afterWords} > 150 after 2 passes, hard-truncating...`);
+    result = hardTruncateScenario(result, 150);
+    console.log(`[${label}] After hard truncate: ${countScenarioWords(result)} words`);
+  }
+
+  return result;
+}
+
 // Claude Vision quality review for generated images
 async function reviewImageQuality(
   imageUrl: string,
@@ -251,70 +337,9 @@ export async function registerRoutes(
         console.warn("Scenario validation warnings:", parsed.error.issues);
       }
 
-      // Word count check — if over 200 words, ask Claude to compress intelligently
-      if (scenarioData.scenes && Array.isArray(scenarioData.scenes)) {
-        const totalWords = scenarioData.scenes.reduce((sum: number, scene: any) => {
-          const text = (scene.voiceover_text || "").trim();
-          return sum + (text ? text.split(/\s+/).length : 0);
-        }, 0);
-
-        console.log(`[Scenario] Total voiceover words: ${totalWords}`);
-
-        if (totalWords > 150) {
-          console.log(`[Scenario] Over 150 words (${totalWords}), requesting compression...`);
-          try {
-            const compressionPrompt = `Вот сценарий видео в JSON формате. Суммарно в полях voiceover_text — ${totalWords} слов. Это слишком много.
-
-ЗАДАЧА: Сократи сценарий до максимум 150 слов суммарно по всем voiceover_text.
-
-ПРАВИЛА СЖАТИЯ:
-1. Сохрани ВСЕ ключевые WTF-факты и неожиданные детали — это главное
-2. Убери лишние финальные кадры (их часто бывает 3-4, оставь максимум 2)
-3. Объедини похожие кадры если это не ломает логику
-4. Укорачивай предложения: длинное в 20 слов → ёмкое в 12 слов
-5. НЕ удаляй хук (первые 1-2 кадра) и финальный вопрос зрителю
-6. Сохрани точно такую же структуру JSON — только сокращай voiceover_text и voiceover_ssml
-
-Верни ТОЛЬКО чистый JSON без markdown. Начни сразу с {.
-
-СЦЕНАРИЙ:
-${JSON.stringify(scenarioData)}`;
-
-            const compressionResponse = await anthropic.messages.create({
-              model: "claude-sonnet-4-6",
-              max_tokens: 16384,
-              temperature: 0.3,
-              messages: [{ role: "user", content: compressionPrompt }],
-            });
-
-            const compressedContent = compressionResponse.content
-              .filter((b: any) => b.type === "text")
-              .map((b: any) => b.text)
-              .join("");
-
-            let compressedJson = compressedContent.trim();
-            const codeBlockMatch2 = compressedJson.match(/```(?:json)?\s*([\s\S]*?)```/);
-            if (codeBlockMatch2) compressedJson = codeBlockMatch2[1].trim();
-            else {
-              const fb = compressedJson.indexOf("{");
-              const lb = compressedJson.lastIndexOf("}");
-              if (fb !== -1 && lb > fb) compressedJson = compressedJson.substring(fb, lb + 1);
-            }
-
-            if (compressedJson && compressedJson.startsWith("{")) {
-              const compressedData = JSON.parse(compressedJson);
-              const newWords = compressedData.scenes?.reduce((sum: number, scene: any) => {
-                const text = (scene.voiceover_text || "").trim();
-                return sum + (text ? text.split(/\s+/).length : 0);
-              }, 0) || 0;
-              console.log(`[Scenario] Compressed: ${totalWords} → ${newWords} words`);
-              scenarioData = compressedData;
-            }
-          } catch (compressionErr: any) {
-            console.warn("[Scenario] Compression failed, using original:", compressionErr.message);
-          }
-        }
-      }
+      // Word count enforcement — compress to ≤150 words (target 120)
+      console.log(`[Scenario] Total voiceover words: ${countScenarioWords(scenarioData)}`);
+      scenarioData = await compressScenarioToLimit(scenarioData, "Scenario");
 
       const totalScenes = scenarioData.scenes?.length || 0;
       const totalDuration =
@@ -416,62 +441,8 @@ ${JSON.stringify(scenarioData)}`;
         return res.status(500).json({ message: "Failed to parse AI response" });
       }
 
-      // Word count check — compress if over 200 words
-      if (scenarioData.scenes && Array.isArray(scenarioData.scenes)) {
-        const totalWords = scenarioData.scenes.reduce((sum: number, scene: any) => {
-          const text = (scene.voiceover_text || "").trim();
-          return sum + (text ? text.split(/\s+/).length : 0);
-        }, 0);
-
-        if (totalWords > 150) {
-          try {
-            const compressionPrompt = `Вот сценарий видео в JSON формате. Суммарно в полях voiceover_text — ${totalWords} слов. Это слишком много.
-
-ЗАДАЧА: Сократи сценарий до максимум 150 слов суммарно по всем voiceover_text.
-
-ПРАВИЛА СЖАТИЯ:
-1. Сохрани ВСЕ ключевые WTF-факты и неожиданные детали — это главное
-2. Убери лишние финальные кадры (их часто бывает 3-4, оставь максимум 2)
-3. Объедини похожие кадры если это не ломает логику
-4. Укорачивай предложения: длинное в 20 слов → ёмкое в 12 слов
-5. НЕ удаляй хук (первые 1-2 кадра) и финальный вопрос зрителю
-6. Сохрани точно такую же структуру JSON — только сокращай voiceover_text и voiceover_ssml
-
-Верни ТОЛЬКО чистый JSON без markdown. Начни сразу с {.
-
-СЦЕНАРИЙ:
-${JSON.stringify(scenarioData)}`;
-
-            const compressionResponse = await anthropic.messages.create({
-              model: "claude-sonnet-4-6",
-              max_tokens: 16384,
-              temperature: 0.3,
-              messages: [{ role: "user", content: compressionPrompt }],
-            });
-
-            const compressedContent = compressionResponse.content
-              .filter((b: any) => b.type === "text")
-              .map((b: any) => b.text)
-              .join("");
-
-            let compressedJson = compressedContent.trim();
-            const cb2 = compressedJson.match(/```(?:json)?\s*([\s\S]*?)```/);
-            if (cb2) compressedJson = cb2[1].trim();
-            else {
-              const fb = compressedJson.indexOf("{");
-              const lb = compressedJson.lastIndexOf("}");
-              if (fb !== -1 && lb > fb) compressedJson = compressedJson.substring(fb, lb + 1);
-            }
-
-            if (compressedJson && compressedJson.startsWith("{")) {
-              const compressedData = JSON.parse(compressedJson);
-              scenarioData = compressedData;
-            }
-          } catch (err: any) {
-            console.warn("[Regenerate] Compression failed:", err.message);
-          }
-        }
-      }
+      // Word count enforcement — compress to ≤150 words (target 120)
+      scenarioData = await compressScenarioToLimit(scenarioData, "Regenerate");
 
       const totalScenes = scenarioData.scenes?.length || 0;
       const totalDuration = scenarioData.total_duration ||
