@@ -2632,7 +2632,7 @@ async function assembleVideoProcess(projectId: number, audioPath: string) {
 
     const globalFadeIn = 0.7;
     const globalFadeOut = Math.max(0, totalDuration - 0.7);
-    const videoPostFilter = `fade=in:st=0:d=${globalFadeIn},fade=out:st=${globalFadeOut.toFixed(2)}:d=0.7,vignette=angle=PI/5`;
+    const videoPostFilter = `fade=in:st=0:d=${globalFadeIn},fade=out:st=${globalFadeOut.toFixed(2)}:d=0.7`;
 
     await updateProgress("Финальная обработка видео...");
 
@@ -2668,8 +2668,8 @@ async function assembleVideoProcess(projectId: number, audioPath: string) {
             "-map", "[outv]",
             "-map", "[outa]",
             "-c:v", "libx264",
-            "-preset", "faster",
-            "-crf", "22",
+            "-preset", "ultrafast",
+            "-crf", "23",
             "-c:a", "aac",
             "-b:a", "192k",
             "-movflags", "+faststart",
@@ -2690,8 +2690,8 @@ async function assembleVideoProcess(projectId: number, audioPath: string) {
           .outputOptions([
             "-vf", videoPostFilter,
             "-c:v", "libx264",
-            "-preset", "faster",
-            "-crf", "22",
+            "-preset", "ultrafast",
+            "-crf", "23",
             "-c:a", "aac",
             "-b:a", "192k",
             "-map", "0:v:0",
