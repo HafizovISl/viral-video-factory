@@ -1599,6 +1599,71 @@ ${rawSentences.map((s, i) => `[${i + 1}] ${s.start.toFixed(1)}-${s.end.toFixed(1
         frames.push(...mergedFrames);
       }
 
+      // Post-process: split too-long frames (>6s) back into smaller ones
+      const MAX_FRAME_DURATION = 6.0;
+      const splitFrames: any[] = [];
+      for (const f of frames) {
+        if (f.duration <= MAX_FRAME_DURATION) {
+          splitFrames.push(f);
+          continue;
+        }
+        // Find rawSentences within this frame's time range
+        const frameSentences = rawSentences.filter((s: any) =>
+          s.start >= f.start - 0.2 && s.end <= f.end + 0.2
+        );
+        if (frameSentences.length >= 2) {
+          // Split into groups targeting ~3s each
+          const numGroups = Math.max(2, Math.round(f.duration / 3.0));
+          const perGroup = Math.ceil(frameSentences.length / numGroups);
+          let addedGroups = 0;
+          for (let g = 0; g < numGroups; g++) {
+            const groupSents = frameSentences.slice(g * perGroup, (g + 1) * perGroup);
+            if (groupSents.length === 0) continue;
+            const gStart = groupSents[0].start;
+            const gEnd = groupSents[groupSents.length - 1].end;
+            if (gEnd - gStart < 0.3) continue;
+            splitFrames.push({
+              frameNumber: 0,
+              start: parseFloat(gStart.toFixed(2)),
+              end: parseFloat(gEnd.toFixed(2)),
+              duration: parseFloat((gEnd - gStart).toFixed(2)),
+              text: groupSents.map((s: any) => s.text).join(" ").trim(),
+            });
+            addedGroups++;
+          }
+          console.log(`[Whisper] Split long frame (${f.duration.toFixed(1)}s) into ${addedGroups} frames`);
+        } else {
+          // Single sentence — split at midpoint by words
+          const midpoint = f.start + f.duration / 2;
+          const words = f.text.split(" ");
+          const half = Math.floor(words.length / 2);
+          if (half > 0 && words.length - half > 0) {
+            splitFrames.push({
+              frameNumber: 0,
+              start: parseFloat(f.start.toFixed(2)),
+              end: parseFloat(midpoint.toFixed(2)),
+              duration: parseFloat((midpoint - f.start).toFixed(2)),
+              text: words.slice(0, half).join(" "),
+            });
+            splitFrames.push({
+              frameNumber: 0,
+              start: parseFloat(midpoint.toFixed(2)),
+              end: parseFloat(f.end.toFixed(2)),
+              duration: parseFloat((f.end - midpoint).toFixed(2)),
+              text: words.slice(half).join(" "),
+            });
+            console.log(`[Whisper] Split long single-sentence frame (${f.duration.toFixed(1)}s) at midpoint`);
+          } else {
+            splitFrames.push(f);
+          }
+        }
+      }
+      if (splitFrames.length > frames.length) {
+        console.log(`[Whisper] After split: ${frames.length} → ${splitFrames.length} frames`);
+        frames.length = 0;
+        frames.push(...splitFrames);
+      }
+
       const validFrames = frames.filter((f: any) => f.duration > 0.3);
       for (let i = 0; i < validFrames.length; i++) {
         validFrames[i].frameNumber = i + 1;
