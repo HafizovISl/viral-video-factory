@@ -2494,26 +2494,19 @@ async function assembleVideoProcess(projectId: number, audioPath: string) {
             .run();
         });
       } else {
-        const slowFactor = segmentDuration / SOURCE_VIDEO_DURATION;
-        const ptsMultiplier = slowFactor.toFixed(4);
-        console.log(`[Assembly] Frame ${pair.index + 1}: slow-motion ${SOURCE_VIDEO_DURATION}s → ${segmentDuration.toFixed(1)}s (${ptsMultiplier}x PTS)`);
-        const atempoFilter = buildAtempoFilter(slowFactor);
-        const videoSlowWithFade = `setpts=${ptsMultiplier}*PTS,${fadeFilter}`;
+        const loopCount = Math.ceil(segmentDuration / SOURCE_VIDEO_DURATION);
+        console.log(`[Assembly] Frame ${pair.index + 1}: looping ${SOURCE_VIDEO_DURATION}s clip x${loopCount} → ${segmentDuration.toFixed(1)}s`);
         try {
           await new Promise<void>((resolve, reject) => {
             ffmpeg(downloadPath)
-              .complexFilter([
-                `[0:v]${videoSlowWithFade}[outv]`,
-                `[0:a]${atempoFilter}[outa]`,
-              ])
+              .inputOptions(["-stream_loop", "-1"])
+              .setDuration(segmentDuration)
+              .videoFilters(fadeFilter)
               .outputOptions([
-                "-map", "[outv]",
-                "-map", "[outa]",
                 "-c:v", "libx264",
                 "-c:a", "aac",
                 "-preset", "ultrafast",
                 "-pix_fmt", "yuv420p",
-                "-t", segmentDuration.toFixed(2),
               ])
               .output(trimmedPath)
               .on("end", () => resolve())
@@ -2521,13 +2514,14 @@ async function assembleVideoProcess(projectId: number, audioPath: string) {
               .run();
           });
         } catch {
-          console.warn(`[Assembly] Frame ${pair.index + 1}: no audio track in slow-mo clip, adding silent audio`);
+          console.warn(`[Assembly] Frame ${pair.index + 1}: loop with audio failed, trying video-only loop`);
           await new Promise<void>((resolve, reject) => {
             ffmpeg(downloadPath)
+              .inputOptions(["-stream_loop", "-1"])
               .input("anullsrc=r=44100:cl=stereo")
               .inputOptions(["-f", "lavfi", "-t", segmentDuration.toFixed(2)])
               .complexFilter([
-                `[0:v]${videoSlowWithFade}[outv]`,
+                `[0:v]${fadeFilter}[outv]`,
                 `[1:a]aresample=44100[outa]`,
               ])
               .outputOptions([
