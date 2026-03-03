@@ -26,6 +26,9 @@ import {
   Wand2,
   RefreshCw,
   AlertTriangle,
+  Pencil,
+  Save,
+  X,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -376,7 +379,7 @@ export default function ProjectDetail() {
       )}
 
       {scenes.length > 0 && (
-        <ScenarioDetailsCollapsible scenes={scenes} />
+        <ScenarioDetailsCollapsible scenes={scenes} projectId={projectId!} />
       )}
     </div>
   );
@@ -1893,23 +1896,81 @@ function ErrorSection({
   );
 }
 
-function ScenarioDetailsCollapsible({ scenes }: { scenes: any[] }) {
+function ScenarioDetailsCollapsible({ scenes, projectId }: { scenes: any[]; projectId: number }) {
   const [open, setOpen] = useState(false);
+  const [editMode, setEditMode] = useState(false);
+  const [drafts, setDrafts] = useState<Record<number, string>>({});
+  const { toast } = useToast();
+
+  const saveMutation = useMutation({
+    mutationFn: async () => {
+      const edits = Object.entries(drafts).map(([idx, text]) => ({ index: parseInt(idx), voiceover_text: text }));
+      const res = await apiRequest("PUT", `/api/projects/${projectId}/update-scenario`, { scenes: edits });
+      return res.json();
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/projects", projectId] });
+      setEditMode(false);
+      setDrafts({});
+      toast({ title: "Текст озвучки сохранён", duration: 2000 });
+    },
+    onError: (err: Error) => {
+      toast({ title: "Ошибка сохранения", description: err.message, variant: "destructive" });
+    },
+  });
+
+  const handleEnterEdit = () => {
+    const init: Record<number, string> = {};
+    scenes.forEach((s, i) => { init[i] = s.voiceover_text || ""; });
+    setDrafts(init);
+    setEditMode(true);
+  };
+
+  const handleCancel = () => {
+    setEditMode(false);
+    setDrafts({});
+  };
 
   if (scenes.length === 0) return null;
 
   return (
     <div>
-      <button
-        onClick={() => setOpen(!open)}
-        className="flex items-center gap-2 text-sm text-muted-foreground transition-colors"
-        data-testid="button-toggle-details"
-      >
-        <ChevronDown
-          className={`h-4 w-4 transition-transform ${open ? "rotate-0" : "-rotate-90"}`}
-        />
-        Посмотреть текст озвучки
-      </button>
+      <div className="flex items-center justify-between">
+        <button
+          onClick={() => setOpen(!open)}
+          className="flex items-center gap-2 text-sm text-muted-foreground hover:text-foreground transition-colors"
+          data-testid="button-toggle-details"
+        >
+          <ChevronDown className={`h-4 w-4 transition-transform ${open ? "rotate-0" : "-rotate-90"}`} />
+          Текст озвучки ({scenes.length} сцен)
+        </button>
+        {open && !editMode && (
+          <button
+            onClick={handleEnterEdit}
+            className="flex items-center gap-1.5 text-xs text-muted-foreground hover:text-primary transition-colors"
+            data-testid="button-edit-scenario"
+          >
+            <Pencil className="h-3 w-3" />
+            Редактировать
+          </button>
+        )}
+        {open && editMode && (
+          <div className="flex items-center gap-2">
+            <button onClick={handleCancel} className="flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground transition-colors" data-testid="button-cancel-edit">
+              <X className="h-3 w-3" />Отмена
+            </button>
+            <button
+              onClick={() => saveMutation.mutate()}
+              disabled={saveMutation.isPending}
+              className="flex items-center gap-1 text-xs text-primary hover:text-primary/80 font-medium transition-colors"
+              data-testid="button-save-scenario"
+            >
+              <Save className="h-3 w-3" />
+              {saveMutation.isPending ? "Сохраняю..." : "Сохранить"}
+            </button>
+          </div>
+        )}
+      </div>
 
       {open && (
         <Card className="mt-4">
@@ -1919,9 +1980,18 @@ function ScenarioDetailsCollapsible({ scenes }: { scenes: any[] }) {
                 <div className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-muted text-[10px] font-bold mt-0.5">
                   {i + 1}
                 </div>
-                <p className="text-sm leading-relaxed" data-testid={`text-scene-voiceover-${i}`}>
-                  {scene.voiceover_text}
-                </p>
+                {editMode ? (
+                  <textarea
+                    className="flex-1 text-sm leading-relaxed bg-muted/30 border border-border rounded-md px-2 py-1 resize-none focus:outline-none focus:ring-1 focus:ring-primary min-h-[60px]"
+                    value={drafts[i] ?? scene.voiceover_text}
+                    onChange={e => setDrafts(prev => ({ ...prev, [i]: e.target.value }))}
+                    data-testid={`textarea-scene-${i}`}
+                  />
+                ) : (
+                  <p className="text-sm leading-relaxed" data-testid={`text-scene-voiceover-${i}`}>
+                    {scene.voiceover_text}
+                  </p>
+                )}
               </div>
             ))}
           </CardContent>

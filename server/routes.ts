@@ -468,6 +468,31 @@ export async function registerRoutes(
     }
   });
 
+  app.put("/api/projects/:id/update-scenario", async (req, res) => {
+    try {
+      const id = parseInt(req.params.id);
+      if (isNaN(id)) return res.status(400).json({ message: "Invalid project id" });
+      const project = await storage.getProject(id);
+      if (!project) return res.status(404).json({ message: "Project not found" });
+      const { scenes } = req.body;
+      if (!Array.isArray(scenes)) return res.status(400).json({ message: "scenes must be array" });
+      const scenario = (project.scenario as any) || {};
+      const updatedScenes = (scenario.scenes || []).map((scene: any, idx: number) => {
+        const edit = scenes.find((s: any) => s.index === idx);
+        if (edit && typeof edit.voiceover_text === "string") {
+          return { ...scene, voiceover_text: edit.voiceover_text };
+        }
+        return scene;
+      });
+      const updatedScenario = { ...scenario, scenes: updatedScenes };
+      await storage.updateProject(id, { scenario: updatedScenario });
+      res.json({ success: true, scenario: updatedScenario });
+    } catch (error: any) {
+      console.error("Error updating scenario:", error);
+      res.status(500).json({ message: error.message || "Failed to update scenario" });
+    }
+  });
+
   app.post("/api/topics/generate", async (req, res) => {
     try {
       const { category = "mixed", excludeTopics = [], dislikedPatterns = [], preferredPatterns = [] } = req.body;
@@ -2429,16 +2454,22 @@ async function assembleVideoProcess(projectId: number, audioPath: string) {
     }
     const finalPath = path.join(outputDir, "final_video.mp4");
 
+    const globalFadeIn = 0.7;
+    const globalFadeOut = Math.max(0, totalDuration - 0.7);
+    const videoPostFilter = `fade=in:st=0:d=${globalFadeIn},fade=out:st=${globalFadeOut.toFixed(2)}:d=0.7,vignette=angle=PI/5`;
+
     try {
       await new Promise<void>((resolve, reject) => {
         ffmpeg()
           .input(combinedPath)
           .input(audioPath)
           .outputOptions([
-            "-filter_complex", "[0:a]volume=0.25[amb];[1:a]volume=1.0[vo];[amb][vo]amix=inputs=2:duration=first:dropout_transition=1[aout]",
-            "-map", "0:v:0",
-            "-map", "[aout]",
-            "-c:v", "copy",
+            "-filter_complex", `[0:v]${videoPostFilter}[outv];[0:a]volume=0.25[amb];[1:a]volume=1.0[vo];[amb][vo]amix=inputs=2:duration=first:dropout_transition=1[outa]`,
+            "-map", "[outv]",
+            "-map", "[outa]",
+            "-c:v", "libx264",
+            "-preset", "faster",
+            "-crf", "22",
             "-c:a", "aac",
             "-b:a", "192k",
             "-movflags", "+faststart",
@@ -2448,7 +2479,7 @@ async function assembleVideoProcess(projectId: number, audioPath: string) {
           .on("error", (err: any) => reject(err))
           .run();
       });
-      console.log(`[Assembly] Audio mixed: ambient 25% + voiceover 100%`);
+      console.log(`[Assembly] Audio mixed: ambient 25% + voiceover 100%, fade-in/out + vignette applied`);
     } catch {
       console.warn(`[Assembly] Ambient audio mix failed (clips may have no audio), falling back to voiceover only`);
       await new Promise<void>((resolve, reject) => {
@@ -2456,7 +2487,10 @@ async function assembleVideoProcess(projectId: number, audioPath: string) {
           .input(combinedPath)
           .input(audioPath)
           .outputOptions([
-            "-c:v", "copy",
+            "-vf", videoPostFilter,
+            "-c:v", "libx264",
+            "-preset", "faster",
+            "-crf", "22",
             "-c:a", "aac",
             "-b:a", "192k",
             "-map", "0:v:0",
