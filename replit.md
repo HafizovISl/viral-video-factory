@@ -7,7 +7,8 @@ AI-powered pipeline for creating viral video scripts for Instagram Reels / YouTu
 - **Frontend**: React + Vite + Tailwind CSS + shadcn/ui + wouter routing
 - **Backend**: Express.js + Node.js
 - **Database**: PostgreSQL with Drizzle ORM
-- **AI**: Anthropic Claude (via CLAUDE_API_KEY secret) for scenario generation + frame-specific prompt generation
+- **AI**: Anthropic Claude (via CLAUDE_API_KEY secret) for scenario generation + frame-specific prompt generation + topic generation (claude-sonnet-4-6)
+- **Topic Research**: Perplexity API (via PERPLEXITY_API_KEY) — 3 parallel web searches before topic generation to find what's trending/viral right now
 - **Media Generation**: Kie.ai unified API (via KIEAI_API_KEY secret) for images and video
 - **Audio Processing**: OpenAI Whisper API (via OPENAI_API_KEY secret) for word-level timing extraction + Claude AI for smart semantic grouping into frames
 - **Video Assembly**: FFmpeg (fluent-ffmpeg) for trimming, crossfade transitions, concatenation, audio overlay, and subtitle burning
