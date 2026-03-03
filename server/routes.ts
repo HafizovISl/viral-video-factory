@@ -23,40 +23,69 @@ import { uploadVideoToStorage, getSignedDownloadUrl, videoExistsInStorage } from
 const cancelledProjects = new Set<number>();
 
 // ═══════════════════════════════════════════════════════
-// PERPLEXITY SEARCH — живой поиск вирусных тем
+// PERPLEXITY SEARCH API — живой поиск вирусных тем
+// Используем Search API (/search) для получения структурированных
+// результатов поиска (title + snippet + url) которые затем
+// передаём Claude как контекст "что реально зашло аудитории"
 // ═══════════════════════════════════════════════════════
-async function searchPerplexity(query: string): Promise<string> {
+async function getPerplexityInsights(): Promise<string> {
   const key = process.env.PERPLEXITY_API_KEY;
   if (!key) return "";
+
   try {
-    const resp = await fetch("https://api.perplexity.ai/chat/completions", {
+    // Multi-query: 3 запроса в одном вызове Search API
+    const resp = await fetch("https://api.perplexity.ai/search", {
       method: "POST",
       headers: { "Authorization": `Bearer ${key}`, "Content-Type": "application/json" },
       body: JSON.stringify({
-        model: "sonar",
-        messages: [{ role: "user", content: query }],
-        max_tokens: 800,
-        temperature: 0.2,
+        query: [
+          "viral history facts TikTok YouTube Shorts 2024 2025 most viewed shocking lesser known",
+          "obscure historical events that shocked people went viral social media paradox irony twist",
+          "малоизвестные исторические события факты вирусные ролики шок TikTok YouTube 2024 2025",
+        ],
+        max_results: 6,
+        max_tokens_per_page: 400,
       }),
     });
-    if (!resp.ok) return "";
+
+    if (!resp.ok) {
+      console.error("Perplexity Search API error:", resp.status, await resp.text());
+      return "";
+    }
+
     const data: any = await resp.json();
-    return data.choices?.[0]?.message?.content ?? "";
-  } catch { return ""; }
-}
 
-async function getPerplexityInsights(): Promise<string> {
-  const queries = [
-    "What lesser-known historical events or facts went viral on TikTok and YouTube Shorts in 2024-2025? List specific events with dates and why they shocked viewers.",
-    "What are the most mind-blowing obscure historical facts that most people don't know? Focus on paradoxes, irony, absurd outcomes, and shocking twists.",
-    "Какие малоизвестные исторические события или факты вызвали ажиотаж в русскоязычном TikTok и YouTube Shorts? Конкретные примеры с датами.",
-  ];
+    // data.results — массив массивов (по одному на каждый запрос)
+    // Для multi-query каждый элемент = результаты одного запроса
+    const allResults: any[] = [];
+    if (Array.isArray(data.results)) {
+      for (const queryResults of data.results) {
+        if (Array.isArray(queryResults)) {
+          allResults.push(...queryResults);
+        } else if (queryResults && typeof queryResults === "object") {
+          // Одиночный результат
+          allResults.push(queryResults);
+        }
+      }
+    }
 
-  const results = await Promise.all(queries.map(q => searchPerplexity(q)));
-  const combined = results.filter(r => r.length > 50).join("\n\n---\n\n");
-  if (!combined) return "";
+    if (allResults.length === 0) return "";
 
-  return `\n\n═══════════════════════════════════════════════════\nLIVE RESEARCH — ЧТО РЕАЛЬНО ЗАШЛО АУДИТОРИИ (данные из интернета прямо сейчас):\n═══════════════════════════════════════════════════\n${combined}\n\nИСПОЛЬЗУЙ ЭТИ ДАННЫЕ: если здесь упомянуто конкретное событие — найди похожие по уровню шока, но ДРУГИЕ (не копируй упомянутые). Если видишь паттерн "что заходит" — воспроизведи ТЕМУ, но с новым событием.`;
+    // Форматируем в читаемый список для Claude
+    const formatted = allResults
+      .filter((r: any) => r.title && (r.snippet || r.url))
+      .slice(0, 15)
+      .map((r: any) => `• ${r.title}${r.snippet ? `\n  ${r.snippet.slice(0, 250)}` : ""}`)
+      .join("\n\n");
+
+    if (!formatted) return "";
+
+    return `\n\n═══════════════════════════════════════════════════\nLIVE WEB RESEARCH — ЧТО РЕАЛЬНО НАХОДИТ ИНТЕРНЕТ (Perplexity Search):\n═══════════════════════════════════════════════════\n${formatted}\n\nКАК ИСПОЛЬЗОВАТЬ: Изучи эти реальные результаты поиска — они показывают какие исторические темы сейчас интересны аудитории. Найди ПОХОЖИЕ по уровню шока/парадокса истории, но ДРУГИЕ события (не копируй упомянутые здесь).`;
+
+  } catch (err) {
+    console.error("Perplexity Search failed:", err);
+    return "";
+  }
 }
 
 const upload = multer({
