@@ -2580,6 +2580,29 @@ async function assembleVideoProcess(projectId: number, audioPath: string) {
     const videoPostFilter = `fade=in:st=0:d=${globalFadeIn},fade=out:st=${globalFadeOut.toFixed(2)}:d=0.7,vignette=angle=PI/5`;
 
     await updateProgress("Финальная обработка видео...");
+
+    const parseFfmpegTimemark = (timemark: string): number => {
+      const parts = timemark.split(":");
+      if (parts.length !== 3) return 0;
+      return parseFloat(parts[0]) * 3600 + parseFloat(parts[1]) * 60 + parseFloat(parts[2]);
+    };
+
+    const makeFfmpegProgressHandler = () => {
+      let lastUpdate = Date.now();
+      return (prog: any) => {
+        const now = Date.now();
+        if (now - lastUpdate < 2000 || !prog.timemark) return;
+        lastUpdate = now;
+        const processed = parseFfmpegTimemark(prog.timemark);
+        const ratio = totalDuration > 0 ? Math.min(processed / totalDuration, 0.99) : 0;
+        const pct = Math.floor(86 + ratio * 12);
+        storage.updateProductionStatus(projectId, {
+          progress: pct,
+          currentStep: `Финальная обработка... ${Math.floor(ratio * 100)}%`,
+        }).catch(() => {});
+      };
+    };
+
     try {
       await new Promise<void>((resolve, reject) => {
         ffmpeg()
@@ -2597,6 +2620,7 @@ async function assembleVideoProcess(projectId: number, audioPath: string) {
             "-movflags", "+faststart",
           ])
           .output(finalPath)
+          .on("progress", makeFfmpegProgressHandler())
           .on("end", () => resolve())
           .on("error", (err: any) => reject(err))
           .run();
@@ -2620,6 +2644,7 @@ async function assembleVideoProcess(projectId: number, audioPath: string) {
             "-movflags", "+faststart",
           ])
           .output(finalPath)
+          .on("progress", makeFfmpegProgressHandler())
           .on("end", () => resolve())
           .on("error", (err: any) => reject(err))
           .run();
