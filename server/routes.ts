@@ -33,20 +33,28 @@ async function getPerplexityInsights(): Promise<string> {
   if (!key) return "";
 
   try {
-    // Multi-query: 3 запроса в одном вызове Search API
-    const resp = await fetch("https://api.perplexity.ai/search", {
-      method: "POST",
-      headers: { "Authorization": `Bearer ${key}`, "Content-Type": "application/json" },
-      body: JSON.stringify({
-        query: [
-          "viral history facts TikTok YouTube Shorts 2024 2025 most viewed shocking lesser known",
-          "obscure historical events that shocked people went viral social media paradox irony twist",
-          "малоизвестные исторические события факты вирусные ролики шок TikTok YouTube 2024 2025",
-        ],
-        max_results: 6,
-        max_tokens_per_page: 400,
-      }),
-    });
+    // Multi-query: 3 запроса в одном вызове Search API (8 second timeout)
+    const controller = new AbortController();
+    const perplexityTimeout = setTimeout(() => controller.abort(), 8000);
+    let resp: Response;
+    try {
+      resp = await fetch("https://api.perplexity.ai/search", {
+        method: "POST",
+        headers: { "Authorization": `Bearer ${key}`, "Content-Type": "application/json" },
+        signal: controller.signal,
+        body: JSON.stringify({
+          query: [
+            "viral history facts TikTok YouTube Shorts 2024 2025 most viewed shocking lesser known",
+            "obscure historical events that shocked people went viral social media paradox irony twist",
+            "малоизвестные исторические события факты вирусные ролики шок TikTok YouTube 2024 2025",
+          ],
+          max_results: 6,
+          max_tokens_per_page: 400,
+        }),
+      });
+    } finally {
+      clearTimeout(perplexityTimeout);
+    }
 
     if (!resp.ok) {
       console.error("Perplexity Search API error:", resp.status, await resp.text());
@@ -838,31 +846,37 @@ atmosphere: "dark","mysterious","tense","inspiring","absurd","funny","triumphant
       const content =
         response.content.filter((b: any) => b.type === "text").map((b: any) => b.text).join("");
 
-      // Extract JSON - handle markdown code blocks too
-      const stripped = content.replace(/```json\s*/g, "").replace(/```\s*/g, "");
-      const jsonMatch = stripped.match(/\{[\s\S]*\}/);
-      if (!jsonMatch) {
-        console.error("No JSON found in Sonnet response. First 500 chars:", content.slice(0, 500));
+      // Extract JSON - handle markdown code blocks and both object/array formats
+      const stripped = content.replace(/```json\s*/g, "").replace(/```\s*/g, "").trim();
+
+      let topicsArr: any[] = [];
+      let parsedOk = false;
+
+      // Try object format first: {"topics": [...]}
+      const objMatch = stripped.match(/\{[\s\S]*\}/);
+      if (objMatch) {
+        try {
+          const data = JSON.parse(objMatch[0]);
+          let arr = data.topics;
+          if (typeof arr === "string") { try { arr = JSON.parse(arr); } catch {} }
+          if (Array.isArray(arr) && arr.length > 0) { topicsArr = arr; parsedOk = true; }
+        } catch {}
+      }
+
+      // Fallback: try array format directly: [{"title": ...}, ...]
+      if (!parsedOk) {
+        const arrMatch = stripped.match(/\[[\s\S]*\]/);
+        if (arrMatch) {
+          try {
+            const arr = JSON.parse(arrMatch[0]);
+            if (Array.isArray(arr) && arr.length > 0) { topicsArr = arr; parsedOk = true; }
+          } catch {}
+        }
+      }
+
+      if (!parsedOk || topicsArr.length === 0) {
+        console.error("No valid JSON found in Claude response. First 500 chars:", content.slice(0, 500));
         return res.status(500).json({ success: false, message: "AI did not return valid JSON", topics: getFallbackTopics() });
-      }
-
-      let data: any;
-      try {
-        data = JSON.parse(jsonMatch[0]);
-      } catch (parseErr) {
-        console.error("JSON parse failed. First 500 chars of match:", jsonMatch[0].slice(0, 500));
-        return res.status(500).json({ success: false, message: "Failed to parse AI response", topics: getFallbackTopics() });
-      }
-
-      // Handle case where topics is a JSON string instead of array
-      let topicsArr = data.topics;
-      if (typeof topicsArr === "string") {
-        try { topicsArr = JSON.parse(topicsArr); } catch {}
-      }
-
-      if (!topicsArr || !Array.isArray(topicsArr) || topicsArr.length === 0) {
-        console.error("Invalid topics structure. data keys:", Object.keys(data));
-        return res.status(500).json({ success: false, message: "Invalid topics structure", topics: getFallbackTopics() });
       }
 
       // Validate and sanitize each topic

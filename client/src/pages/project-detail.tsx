@@ -1919,6 +1919,20 @@ function ScenarioDetailsCollapsible({ scenes, projectId }: { scenes: any[]; proj
     },
   });
 
+  const regenMutation = useMutation({
+    mutationFn: async () => {
+      const res = await apiRequest("POST", `/api/projects/${projectId}/regenerate-scenario`, {});
+      return res.json();
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/projects", projectId] });
+      toast({ title: "Сценарий перегенерирован", duration: 2000 });
+    },
+    onError: (err: Error) => {
+      toast({ title: "Ошибка перегенерации", description: err.message, variant: "destructive" });
+    },
+  });
+
   const handleEnterEdit = () => {
     const init: Record<number, string> = {};
     scenes.forEach((s, i) => { init[i] = s.voiceover_text || ""; });
@@ -1945,14 +1959,26 @@ function ScenarioDetailsCollapsible({ scenes, projectId }: { scenes: any[]; proj
           Текст озвучки ({scenes.length} сцен)
         </button>
         {open && !editMode && (
-          <button
-            onClick={handleEnterEdit}
-            className="flex items-center gap-1.5 text-xs text-muted-foreground hover:text-primary transition-colors"
-            data-testid="button-edit-scenario"
-          >
-            <Pencil className="h-3 w-3" />
-            Редактировать
-          </button>
+          <div className="flex items-center gap-3">
+            <button
+              onClick={() => regenMutation.mutate()}
+              disabled={regenMutation.isPending}
+              className="flex items-center gap-1.5 text-xs text-muted-foreground hover:text-primary transition-colors disabled:opacity-50"
+              data-testid="button-regen-scenario"
+              title="Перегенерировать сценарий через Claude"
+            >
+              <RefreshCw className={`h-3 w-3 ${regenMutation.isPending ? "animate-spin" : ""}`} />
+              {regenMutation.isPending ? "Генерирую..." : "Перегенерировать"}
+            </button>
+            <button
+              onClick={handleEnterEdit}
+              className="flex items-center gap-1.5 text-xs text-muted-foreground hover:text-primary transition-colors"
+              data-testid="button-edit-scenario"
+            >
+              <Pencil className="h-3 w-3" />
+              Редактировать
+            </button>
+          </div>
         )}
         {open && editMode && (
           <div className="flex items-center gap-2">
