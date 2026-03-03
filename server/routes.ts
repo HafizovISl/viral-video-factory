@@ -740,23 +740,54 @@ atmosphere: "dark", "mysterious", "tense", "inspiring", "absurd", "funny", "triu
       const content =
         response.content.filter((b: any) => b.type === "text").map((b: any) => b.text).join("");
 
-      const jsonMatch = content.match(/\{[\s\S]*\}/);
+      // Extract JSON - handle markdown code blocks too
+      const stripped = content.replace(/```json\s*/g, "").replace(/```\s*/g, "");
+      const jsonMatch = stripped.match(/\{[\s\S]*\}/);
       if (!jsonMatch) {
+        console.error("No JSON found in Sonnet response. First 500 chars:", content.slice(0, 500));
         return res.status(500).json({ success: false, message: "AI did not return valid JSON", topics: getFallbackTopics() });
       }
 
       let data: any;
       try {
         data = JSON.parse(jsonMatch[0]);
-      } catch {
+      } catch (parseErr) {
+        console.error("JSON parse failed. First 500 chars of match:", jsonMatch[0].slice(0, 500));
         return res.status(500).json({ success: false, message: "Failed to parse AI response", topics: getFallbackTopics() });
       }
 
-      if (!data.topics || !Array.isArray(data.topics) || data.topics.length === 0) {
+      // Handle case where topics is a JSON string instead of array
+      let topicsArr = data.topics;
+      if (typeof topicsArr === "string") {
+        try { topicsArr = JSON.parse(topicsArr); } catch {}
+      }
+
+      if (!topicsArr || !Array.isArray(topicsArr) || topicsArr.length === 0) {
+        console.error("Invalid topics structure. data keys:", Object.keys(data));
         return res.status(500).json({ success: false, message: "Invalid topics structure", topics: getFallbackTopics() });
       }
 
-      res.json({ success: true, topics: data.topics });
+      // Validate and sanitize each topic
+      const validTypes = ["shock", "hero", "mystery", "absurd", "triumph", "russia", "ancient"];
+      const sanitized = topicsArr
+        .filter((t: any) => t && typeof t === "object" && t.title && t.structure_type)
+        .map((t: any) => ({
+          title: String(t.title).slice(0, 200),
+          description: String(t.description || "").slice(0, 500),
+          key_facts: Array.isArray(t.key_facts) ? t.key_facts.map((f: any) => String(f)) : [],
+          viral_potential: Number(t.viral_potential) || 5,
+          structure_type: validTypes.includes(t.structure_type) ? t.structure_type : "shock",
+          atmosphere: String(t.atmosphere || "dark"),
+          why_viral: String(t.why_viral || ""),
+        }));
+
+      console.log(`Topics generated: ${sanitized.length} items, types: ${sanitized.map((t: any) => t.structure_type).join(",")}`);
+
+      if (sanitized.length === 0) {
+        return res.status(500).json({ success: false, message: "No valid topics after sanitization", topics: getFallbackTopics() });
+      }
+
+      res.json({ success: true, topics: sanitized });
     } catch (error: any) {
       console.error("Error generating topics:", error);
       res.json({ success: false, message: error.message || "Failed to generate topics", topics: getFallbackTopics() });
