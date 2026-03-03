@@ -2562,24 +2562,59 @@ async function assembleVideoProcess(projectId: number, audioPath: string) {
       const fadeOutStart = Math.max(0, segmentDuration - FADE_DURATION);
       const fadeFilter = `fade=in:st=0:d=${FADE_DURATION},fade=out:st=${fadeOutStart}:d=${FADE_DURATION}`;
 
-      if (segmentDuration <= SOURCE_VIDEO_DURATION) {
+      // Helper: run FFmpeg with a hard timeout. Returns the ffmpeg instance so caller can kill it.
+      const runFfmpegWithTimeout = (cmd: any, timeoutMs: number): Promise<void> => {
+        return new Promise<void>((resolve, reject) => {
+          let done = false;
+          const timer = setTimeout(() => {
+            if (!done) {
+              done = true;
+              try { cmd.kill("SIGKILL"); } catch {}
+              reject(new Error(`FFmpeg timeout after ${timeoutMs / 1000}s`));
+            }
+          }, timeoutMs);
+          cmd
+            .on("end", () => { if (!done) { done = true; clearTimeout(timer); resolve(); } })
+            .on("error", (err: any) => { if (!done) { done = true; clearTimeout(timer); reject(err); } })
+            .run();
+        });
+      };
+
+      // Fallback: stream-copy the clip with a plain encode (no fade, just duration trim)
+      const fallbackCopy = async () => {
+        console.warn(`[Assembly] Frame ${pair.index + 1}: using fallback stream-copy`);
         await new Promise<void>((resolve, reject) => {
           ffmpeg(downloadPath)
             .setStartTime(0)
-            .setDuration(segmentDuration)
-            .videoFilters(fadeFilter)
-            .outputOptions(["-c:v", "libx264", "-c:a", "aac", "-preset", "ultrafast", "-pix_fmt", "yuv420p"])
+            .setDuration(Math.min(segmentDuration, SOURCE_VIDEO_DURATION))
+            .outputOptions(["-c:v", "libx264", "-c:a", "aac", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-t", Math.min(segmentDuration, SOURCE_VIDEO_DURATION).toFixed(2)])
             .output(trimmedPath)
             .on("end", () => resolve())
-            .on("error", (err: any) => reject(err))
+            .on("error", (err2: any) => reject(err2))
             .run();
         });
+      };
+
+      if (segmentDuration <= SOURCE_VIDEO_DURATION) {
+        try {
+          const cmd = ffmpeg(downloadPath)
+            .setStartTime(0)
+            .setDuration(segmentDuration)
+            .videoFilters(fadeFilter)
+            .outputOptions(["-c:v", "libx264", "-c:a", "aac", "-preset", "ultrafast", "-pix_fmt", "yuv420p"]);
+          cmd.output(trimmedPath);
+          await runFfmpegWithTimeout(cmd, 25000);
+        } catch (err: any) {
+          console.warn(`[Assembly] Frame ${pair.index + 1}: trim failed (${err.message?.slice(0, 60)}), fallback`);
+          if (fs.existsSync(trimmedPath)) try { fs.unlinkSync(trimmedPath); } catch {}
+          await fallbackCopy();
+        }
       } else {
         // Slow-motion: stretch 4s clip to fill segmentDuration via setpts (instant, no reverse buffer)
         const slowFactor = (segmentDuration / SOURCE_VIDEO_DURATION).toFixed(6);
         console.log(`[Assembly] Frame ${pair.index + 1}: slow-motion x${(segmentDuration / SOURCE_VIDEO_DURATION).toFixed(2)} (${SOURCE_VIDEO_DURATION}s → ${segmentDuration.toFixed(1)}s)`);
-        await new Promise<void>((resolve, reject) => {
-          ffmpeg(downloadPath)
+        try {
+          const cmd = ffmpeg(downloadPath)
             .input("anullsrc=r=44100:cl=stereo")
             .inputOptions(["-f", "lavfi", "-t", segmentDuration.toFixed(2)])
             .complexFilter([
@@ -2594,12 +2629,14 @@ async function assembleVideoProcess(projectId: number, audioPath: string) {
               "-preset", "ultrafast",
               "-pix_fmt", "yuv420p",
               "-t", segmentDuration.toFixed(2),
-            ])
-            .output(trimmedPath)
-            .on("end", () => resolve())
-            .on("error", (err: any) => reject(err))
-            .run();
-        });
+            ]);
+          cmd.output(trimmedPath);
+          await runFfmpegWithTimeout(cmd, 25000);
+        } catch (err: any) {
+          console.warn(`[Assembly] Frame ${pair.index + 1}: slow-motion failed (${err.message?.slice(0, 60)}), fallback`);
+          if (fs.existsSync(trimmedPath)) try { fs.unlinkSync(trimmedPath); } catch {}
+          await fallbackCopy();
+        }
       }
 
       await updateProgress(`Обрезка и переходы ${i + 1}/${validPairs.length}...`);
@@ -2632,7 +2669,7 @@ async function assembleVideoProcess(projectId: number, audioPath: string) {
 
     const globalFadeIn = 0.7;
     const globalFadeOut = Math.max(0, totalDuration - 0.7);
-    const videoPostFilter = `fade=in:st=0:d=${globalFadeIn},fade=out:st=${globalFadeOut.toFixed(2)}:d=0.7`;
+    const videoPostFilter = `fade=in:st=0:d=${globalFadeIn},fade=out:st=${globalFadeOut.toFixed(2)}:d=0.7,vignette=angle=PI/5`;
 
     await updateProgress("Финальная обработка видео...");
 
