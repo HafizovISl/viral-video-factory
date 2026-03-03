@@ -33,7 +33,9 @@ interface TopicSelectorProps {
 
 const DISLIKED_KEY = "vvf_disliked_topics";
 const LIKED_KEY = "vvf_liked_topics";
+const REJECTED_KEY = "vvf_rejected_topics";
 const MAX_STORED = 50;
+const MAX_REJECTED = 200;
 
 function loadFromStorage(key: string): FeedbackPattern[] {
   try {
@@ -44,6 +46,17 @@ function loadFromStorage(key: string): FeedbackPattern[] {
 
 function saveToStorage(key: string, list: FeedbackPattern[]) {
   try { localStorage.setItem(key, JSON.stringify(list.slice(-MAX_STORED))); } catch {}
+}
+
+function loadRejectedFromStorage(): string[] {
+  try {
+    const raw = localStorage.getItem(REJECTED_KEY);
+    return raw ? (JSON.parse(raw) as string[]) : [];
+  } catch { return []; }
+}
+
+function saveRejectedToStorage(list: string[]) {
+  try { localStorage.setItem(REJECTED_KEY, JSON.stringify(list.slice(-MAX_REJECTED))); } catch {}
 }
 
 function topicToPattern(topic: TopicItem): FeedbackPattern {
@@ -84,7 +97,7 @@ export function TopicSelector({ onSelect }: TopicSelectorProps) {
   const [selectedMetadata, setSelectedMetadata] = useState<Partial<TopicItem> | null>(null);
   const [showManualInput, setShowManualInput] = useState(false);
   const [manualInput, setManualInput] = useState("");
-  const [rejectedTopics, setRejectedTopics] = useState<string[]>([]);
+  const [rejectedTopics, setRejectedTopics] = useState<string[]>(() => loadRejectedFromStorage());
   const [disliked, setDisliked] = useState<FeedbackPattern[]>([]);
   const [liked, setLiked] = useState<FeedbackPattern[]>([]);
   const [panel, setPanel] = useState<"disliked" | "liked" | null>(null);
@@ -96,9 +109,10 @@ export function TopicSelector({ onSelect }: TopicSelectorProps) {
 
   const generateMutation = useMutation({
     mutationFn: async () => {
+      const allExcluded = [...new Set([...rejectedTopics, ...topics.map(t => t.title)])];
       const res = await apiRequest("POST", "/api/topics/generate", {
         category: "mixed",
-        excludeTopics: rejectedTopics,
+        excludeTopics: allExcluded.slice(-60),
         dislikedPatterns: disliked,
         preferredPatterns: liked,
       });
@@ -106,7 +120,9 @@ export function TopicSelector({ onSelect }: TopicSelectorProps) {
     },
     onSuccess: (data: { success: boolean; topics: TopicItem[] }) => {
       if (data.topics && data.topics.length > 0) {
-        setRejectedTopics(prev => [...prev, ...topics.map(t => t.title)]);
+        const newRejected = [...new Set([...rejectedTopics, ...topics.map(t => t.title)])];
+        setRejectedTopics(newRejected);
+        saveRejectedToStorage(newRejected);
         setTopics(data.topics);
         setHiddenTitles(new Set());
         setShowTopics(true);
@@ -168,6 +184,12 @@ export function TopicSelector({ onSelect }: TopicSelectorProps) {
     else { setLiked([]); saveToStorage(LIKED_KEY, []); }
     setPanel(null);
     toast({ title: type === "disliked" ? "Чёрный список очищен" : "Список понравившихся очищен", duration: 2000 });
+  };
+
+  const handleResetHistory = () => {
+    setRejectedTopics([]);
+    saveRejectedToStorage([]);
+    toast({ title: `История сброшена — темы могут повторяться`, duration: 2000 });
   };
 
   const handleTopicClick = (topic: TopicItem) => {
@@ -285,7 +307,7 @@ export function TopicSelector({ onSelect }: TopicSelectorProps) {
         <div className="px-4 pt-4 pb-2 flex items-center justify-between">
           <div>
             <h1 className="text-xl font-bold" data-testid="text-topics-list-title">{visibleCount} вирусных тем</h1>
-            <p className="text-muted-foreground text-xs mt-0.5 flex items-center gap-2">
+            <p className="text-muted-foreground text-xs mt-0.5 flex items-center gap-2 flex-wrap">
               Нажми на тему → Создать ролик
               {disliked.length > 0 && (
                 <button onClick={() => setPanel("disliked")} className="text-muted-foreground/50 hover:text-muted-foreground transition flex items-center gap-0.5 text-[10px]" data-testid="button-show-disliked-board">
@@ -295,6 +317,11 @@ export function TopicSelector({ onSelect }: TopicSelectorProps) {
               {liked.length > 0 && (
                 <button onClick={() => setPanel("liked")} className="text-emerald-600/70 hover:text-emerald-500 transition flex items-center gap-0.5 text-[10px]" data-testid="button-show-liked-board">
                   <ThumbsUp className="w-2.5 h-2.5" />{liked.length} 👍
+                </button>
+              )}
+              {rejectedTopics.length > 0 && (
+                <button onClick={handleResetHistory} className="text-muted-foreground/30 hover:text-muted-foreground/70 transition flex items-center gap-0.5 text-[10px]" title="Сбросить историю показанных тем" data-testid="button-reset-history">
+                  <RefreshCw className="w-2.5 h-2.5" />{rejectedTopics.length} в истории · сброс
                 </button>
               )}
             </p>
