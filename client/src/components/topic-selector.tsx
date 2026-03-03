@@ -118,8 +118,8 @@ export function TopicSelector({ onSelect }: TopicSelectorProps) {
       });
       return res.json();
     },
-    onSuccess: (data: { success: boolean; topics: TopicItem[] }) => {
-      if (data.topics && data.topics.length > 0) {
+    onSuccess: (data: { success: boolean; topics: TopicItem[]; message?: string }) => {
+      if (data.topics && Array.isArray(data.topics) && data.topics.length > 0) {
         const newRejected = [...new Set([...rejectedTopics, ...topics.map(t => t.title)])];
         setRejectedTopics(newRejected);
         saveRejectedToStorage(newRejected);
@@ -128,10 +128,16 @@ export function TopicSelector({ onSelect }: TopicSelectorProps) {
         setShowTopics(true);
         setSelectedTopic(null);
         setSelectedMetadata(null);
+        if (!data.success) {
+          toast({ title: "AI недоступен — показываем резервные темы", duration: 3000 });
+        }
+      } else {
+        toast({ title: "Не удалось получить темы", description: "Попробуй ещё раз", variant: "destructive", duration: 3000 });
       }
     },
     onError: (error: Error) => {
-      toast({ title: "Ошибка генерации тем", description: error.message, variant: "destructive" });
+      toast({ title: "Ошибка подключения", description: "Попробуй ещё раз", variant: "destructive", duration: 3000 });
+      console.error("Topic generation error:", error.message.slice(0, 200));
     },
   });
 

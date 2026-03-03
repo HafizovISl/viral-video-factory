@@ -876,7 +876,7 @@ atmosphere: "dark","mysterious","tense","inspiring","absurd","funny","triumphant
 
       if (!parsedOk || topicsArr.length === 0) {
         console.error("No valid JSON found in Claude response. First 500 chars:", content.slice(0, 500));
-        return res.status(500).json({ success: false, message: "AI did not return valid JSON", topics: getFallbackTopics() });
+        return res.json({ success: false, message: "AI did not return valid JSON", topics: getFallbackTopics() });
       }
 
       // Validate and sanitize each topic
@@ -896,7 +896,7 @@ atmosphere: "dark","mysterious","tense","inspiring","absurd","funny","triumphant
       console.log(`Topics generated: ${sanitized.length} items, types: ${sanitized.map((t: any) => t.structure_type).join(",")}`);
 
       if (sanitized.length === 0) {
-        return res.status(500).json({ success: false, message: "No valid topics after sanitization", topics: getFallbackTopics() });
+        return res.json({ success: false, message: "No valid topics after sanitization", topics: getFallbackTopics() });
       }
 
       res.json({ success: true, topics: sanitized });
