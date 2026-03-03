@@ -2575,92 +2575,31 @@ async function assembleVideoProcess(projectId: number, audioPath: string) {
             .run();
         });
       } else {
-        // Palindrome (boomerang): play forward then backward — no visible restart
-        console.log(`[Assembly] Frame ${pair.index + 1}: palindrome ${SOURCE_VIDEO_DURATION}s clip → ${segmentDuration.toFixed(1)}s`);
-        try {
-          await new Promise<void>((resolve, reject) => {
-            ffmpeg(downloadPath)
-              .input("anullsrc=r=44100:cl=stereo")
-              .inputOptions(["-f", "lavfi", "-t", segmentDuration.toFixed(2)])
-              .complexFilter([
-                // Build palindrome: forward + reversed, then trim to needed duration
-                `[0:v]trim=duration=${SOURCE_VIDEO_DURATION},setpts=PTS-STARTPTS[fwd]`,
-                `[fwd]reverse[rev]`,
-                `[fwd][rev]concat=n=2:v=1:a=0[pal]`,
-                `[pal]trim=duration=${segmentDuration.toFixed(3)},setpts=PTS-STARTPTS[vtrim]`,
-                `[vtrim]${fadeFilter}[outv]`,
-                `[1:a]aresample=44100[outa]`,
-              ])
-              .outputOptions([
-                "-map", "[outv]",
-                "-map", "[outa]",
-                "-c:v", "libx264",
-                "-c:a", "aac",
-                "-preset", "ultrafast",
-                "-pix_fmt", "yuv420p",
-                "-t", segmentDuration.toFixed(2),
-              ])
-              .output(trimmedPath)
-              .on("end", () => resolve())
-              .on("error", (err: any) => reject(err))
-              .run();
-          });
-        } catch (palindromeErr: any) {
-          // Fallback: freeze last frame (tpad clone) — better than loop restart
-          console.warn(`[Assembly] Frame ${pair.index + 1}: palindrome failed (${palindromeErr.message?.slice(0, 80)}), trying freeze-frame`);
-          try {
-            await new Promise<void>((resolve, reject) => {
-              const freezeDuration = segmentDuration - SOURCE_VIDEO_DURATION;
-              ffmpeg(downloadPath)
-                .input("anullsrc=r=44100:cl=stereo")
-                .inputOptions(["-f", "lavfi", "-t", segmentDuration.toFixed(2)])
-                .complexFilter([
-                  `[0:v]tpad=stop_mode=clone:stop_duration=${freezeDuration.toFixed(3)}[vpad]`,
-                  `[vpad]${fadeFilter}[outv]`,
-                  `[1:a]aresample=44100[outa]`,
-                ])
-                .outputOptions([
-                  "-map", "[outv]",
-                  "-map", "[outa]",
-                  "-c:v", "libx264",
-                  "-c:a", "aac",
-                  "-preset", "ultrafast",
-                  "-pix_fmt", "yuv420p",
-                  "-t", segmentDuration.toFixed(2),
-                ])
-                .output(trimmedPath)
-                .on("end", () => resolve())
-                .on("error", (err: any) => reject(err))
-                .run();
-            });
-          } catch {
-            // Last resort: loop (original behavior)
-            console.warn(`[Assembly] Frame ${pair.index + 1}: freeze failed, falling back to loop`);
-            await new Promise<void>((resolve, reject) => {
-              ffmpeg(downloadPath)
-                .inputOptions(["-stream_loop", "-1"])
-                .input("anullsrc=r=44100:cl=stereo")
-                .inputOptions(["-f", "lavfi", "-t", segmentDuration.toFixed(2)])
-                .complexFilter([
-                  `[0:v]${fadeFilter}[outv]`,
-                  `[1:a]aresample=44100[outa]`,
-                ])
-                .outputOptions([
-                  "-map", "[outv]",
-                  "-map", "[outa]",
-                  "-c:v", "libx264",
-                  "-c:a", "aac",
-                  "-preset", "ultrafast",
-                  "-pix_fmt", "yuv420p",
-                  "-t", segmentDuration.toFixed(2),
-                ])
-                .output(trimmedPath)
-                .on("end", () => resolve())
-                .on("error", (err: any) => reject(err))
-                .run();
-            });
-          }
-        }
+        // Slow-motion: stretch 4s clip to fill segmentDuration via setpts (instant, no reverse buffer)
+        const slowFactor = (segmentDuration / SOURCE_VIDEO_DURATION).toFixed(6);
+        console.log(`[Assembly] Frame ${pair.index + 1}: slow-motion x${(segmentDuration / SOURCE_VIDEO_DURATION).toFixed(2)} (${SOURCE_VIDEO_DURATION}s → ${segmentDuration.toFixed(1)}s)`);
+        await new Promise<void>((resolve, reject) => {
+          ffmpeg(downloadPath)
+            .input("anullsrc=r=44100:cl=stereo")
+            .inputOptions(["-f", "lavfi", "-t", segmentDuration.toFixed(2)])
+            .complexFilter([
+              `[0:v]setpts=${slowFactor}*PTS,${fadeFilter}[outv]`,
+              `[1:a]aresample=44100[outa]`,
+            ])
+            .outputOptions([
+              "-map", "[outv]",
+              "-map", "[outa]",
+              "-c:v", "libx264",
+              "-c:a", "aac",
+              "-preset", "ultrafast",
+              "-pix_fmt", "yuv420p",
+              "-t", segmentDuration.toFixed(2),
+            ])
+            .output(trimmedPath)
+            .on("end", () => resolve())
+            .on("error", (err: any) => reject(err))
+            .run();
+        });
       }
 
       await updateProgress(`Обрезка и переходы ${i + 1}/${validPairs.length}...`);
