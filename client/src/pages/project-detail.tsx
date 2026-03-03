@@ -1098,9 +1098,26 @@ function AssemblySection({
             data-testid="input-assembly-audio"
           />
 
+          {hasAudio && (
+            <Button
+              onClick={() => handleAssemble()}
+              disabled={assembling}
+              className="w-full"
+              data-testid="button-assemble-existing-audio"
+            >
+              {assembling ? (
+                <Loader2 className="h-4 w-4 mr-2 animate-spin" />
+              ) : (
+                <Film className="h-4 w-4 mr-2" />
+              )}
+              Собрать с загруженным аудио
+            </Button>
+          )}
+
           <Button
             onClick={() => fileInputRef.current?.click()}
             disabled={assembling}
+            variant={hasAudio ? "outline" : "default"}
             className="w-full"
             data-testid="button-upload-assembly-audio"
           >
@@ -1109,11 +1126,11 @@ function AssemblySection({
             ) : (
               <Upload className="h-4 w-4 mr-2" />
             )}
-            Загрузить MP3 и собрать финальный ролик
+            {hasAudio ? "Загрузить другой MP3" : "Загрузить MP3 и собрать финальный ролик"}
           </Button>
 
           <p className="text-xs text-muted-foreground text-center">
-            Загрузите тот же MP3 из ElevenLabs. FFmpeg обрежет видео под тайминги и наложит аудио.
+            FFmpeg обрежет видео под тайминги, добавит переходы и наложит аудио.
           </p>
         </CardContent>
       </Card>
@@ -1141,9 +1158,19 @@ function CompletedSection({
     setResetting(true);
     try {
       await apiRequest("POST", "/api/reset-to-assembly", { projectId });
+      // If audio already uploaded — trigger assembly immediately (no re-upload needed)
+      if (project.audio) {
+        const formData = new FormData();
+        formData.append("projectId", String(projectId));
+        const res = await fetch("/api/assemble-video", { method: "POST", body: formData });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.message);
+        toast({ title: "Пересборка запущена!", description: "Используем ранее загруженный MP3" });
+      } else {
+        toast({ title: "Готово — загрузи аудио и запусти склейку заново" });
+      }
       queryClient.invalidateQueries({ queryKey: ["/api/projects", projectId] });
       queryClient.invalidateQueries({ queryKey: ["/api/production-status", projectId] });
-      toast({ title: "Готово — загрузи аудио и запусти склейку заново" });
     } catch (err: any) {
       toast({ title: "Ошибка", description: err.message, variant: "destructive" });
     } finally {
@@ -1354,9 +1381,18 @@ function SubtitlesReadySection({ project, projectId, onDownloadJSON }: { project
     setResetting(true);
     try {
       await apiRequest("POST", "/api/reset-to-assembly", { projectId });
+      if (project.audio) {
+        const formData = new FormData();
+        formData.append("projectId", String(projectId));
+        const res = await fetch("/api/assemble-video", { method: "POST", body: formData });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.message);
+        toast({ title: "Пересборка запущена!", description: "Используем ранее загруженный MP3" });
+      } else {
+        toast({ title: "Готово — загрузи аудио и запусти склейку заново" });
+      }
       queryClient.invalidateQueries({ queryKey: ["/api/projects", projectId] });
       queryClient.invalidateQueries({ queryKey: ["/api/production-status", projectId] });
-      toast({ title: "Готово — загрузи аудио и запусти склейку заново" });
     } catch (err: any) {
       toast({ title: "Ошибка", description: err.message, variant: "destructive" });
     } finally {
