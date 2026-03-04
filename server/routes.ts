@@ -2533,7 +2533,9 @@ async function assembleVideoProcess(projectId: number, audioPath: string) {
 
     const FADE_DURATION = 0.3;
     const SOURCE_VIDEO_DURATION = 4.0;
-    const totalDuration = timings.totalDuration || frames[frames.length - 1].end;
+    // Add 1.5s buffer so the last word is never cut — Whisper timestamps end slightly
+    // before the actual audio tail, causing the last syllable to be clipped otherwise
+    const totalDuration = (timings.totalDuration || frames[frames.length - 1].end) + 1.5;
 
     // Download all videos in parallel first
     console.log(`[Assembly] Downloading ${validPairs.length} videos in parallel...`);
@@ -2729,7 +2731,7 @@ async function assembleVideoProcess(projectId: number, audioPath: string) {
           .input(combinedPath)
           .input(audioPath)
           .outputOptions([
-            "-filter_complex", `[0:v]${videoPostFilter}[outv];[0:a]volume=0.50[amb];[1:a]volume=1.0[vo];[amb][vo]amix=inputs=2:duration=first:dropout_transition=1[outa]`,
+            "-filter_complex", `[0:v]${videoPostFilter}[outv];[0:a]volume=0.50[amb];[1:a]volume=1.0[vo];[amb][vo]amix=inputs=2:duration=longest:dropout_transition=1[outa]`,
             "-map", "[outv]",
             "-map", "[outa]",
             "-c:v", "libx264",
