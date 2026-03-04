@@ -25,34 +25,28 @@ import { uploadVideoToStorage, getSignedDownloadUrl, videoExistsInStorage } from
 
 const cancelledProjects = new Set<number>();
 
-// ═══════════════════════════════════════════════════════
-// PERPLEXITY SEARCH API — живой поиск вирусных тем
-// Используем Search API (/search) для получения структурированных
-// результатов поиска (title + snippet + url) которые затем
-// передаём Claude как контекст "что реально зашло аудитории"
-// ═══════════════════════════════════════════════════════
 async function getPerplexityInsights(): Promise<string> {
   const key = process.env.PERPLEXITY_API_KEY;
   if (!key) return "";
 
   try {
-    // Multi-query: 3 запроса в одном вызове Search API (8 second timeout)
     const controller = new AbortController();
-    const perplexityTimeout = setTimeout(() => controller.abort(), 8000);
+    const perplexityTimeout = setTimeout(() => controller.abort(), 12000);
     let resp: Response;
     try {
-      resp = await fetch("https://api.perplexity.ai/search", {
+      resp = await fetch("https://api.perplexity.ai/chat/completions", {
         method: "POST",
         headers: { "Authorization": `Bearer ${key}`, "Content-Type": "application/json" },
         signal: controller.signal,
         body: JSON.stringify({
-          query: [
-            "viral history facts TikTok YouTube Shorts 2024 2025 most viewed shocking lesser known",
-            "obscure historical events that shocked people went viral social media paradox irony twist",
-            "малоизвестные исторические события факты вирусные ролики шок TikTok YouTube 2024 2025",
+          model: "sonar",
+          max_tokens: 800,
+          messages: [
+            {
+              role: "user",
+              content: "Find 8-10 specific obscure historical events or facts that went viral on TikTok/YouTube Shorts/Reels recently (2024-2025). Focus on: shocking lesser-known history, unexpected paradoxes, government cover-ups, heroic stories with ironic endings, bizarre historical facts. List each as: Title + 1-2 sentence description with specific dates/numbers/names. No well-known topics like Titanic, Chernobyl, Hitler.",
+            },
           ],
-          max_results: 6,
-          max_tokens_per_page: 400,
         }),
       });
     } finally {
@@ -60,41 +54,20 @@ async function getPerplexityInsights(): Promise<string> {
     }
 
     if (!resp.ok) {
-      console.error("Perplexity Search API error:", resp.status, await resp.text());
+      console.error("Perplexity API error:", resp.status, await resp.text());
       return "";
     }
 
     const data: any = await resp.json();
+    const text = data?.choices?.[0]?.message?.content?.trim();
+    if (!text) return "";
 
-    // data.results — массив массивов (по одному на каждый запрос)
-    // Для multi-query каждый элемент = результаты одного запроса
-    const allResults: any[] = [];
-    if (Array.isArray(data.results)) {
-      for (const queryResults of data.results) {
-        if (Array.isArray(queryResults)) {
-          allResults.push(...queryResults);
-        } else if (queryResults && typeof queryResults === "object") {
-          // Одиночный результат
-          allResults.push(queryResults);
-        }
-      }
-    }
+    console.log("[Perplexity] Got insights, length:", text.length);
 
-    if (allResults.length === 0) return "";
-
-    // Форматируем в читаемый список для Claude
-    const formatted = allResults
-      .filter((r: any) => r.title && (r.snippet || r.url))
-      .slice(0, 15)
-      .map((r: any) => `• ${r.title}${r.snippet ? `\n  ${r.snippet.slice(0, 250)}` : ""}`)
-      .join("\n\n");
-
-    if (!formatted) return "";
-
-    return `\n\n═══════════════════════════════════════════════════\nLIVE WEB RESEARCH — ЧТО РЕАЛЬНО НАХОДИТ ИНТЕРНЕТ (Perplexity Search):\n═══════════════════════════════════════════════════\n${formatted}\n\nКАК ИСПОЛЬЗОВАТЬ: Изучи эти реальные результаты поиска — они показывают какие исторические темы сейчас интересны аудитории. Найди ПОХОЖИЕ по уровню шока/парадокса истории, но ДРУГИЕ события (не копируй упомянутые здесь).`;
+    return `\n\n═══════════════════════════════════════════════════\nLIVE WEB RESEARCH — АКТУАЛЬНЫЕ ВИРУСНЫЕ ТЕМЫ (Perplexity):\n═══════════════════════════════════════════════════\n${text.slice(0, 1200)}\n\nКАК ИСПОЛЬЗОВАТЬ: Эти реальные данные показывают что сейчас заходит аудитории. Найди ПОХОЖИЕ по уровню шока/парадокса истории, но ДРУГИЕ события (не копируй упомянутые здесь).`;
 
   } catch (err) {
-    console.error("Perplexity Search failed:", err);
+    console.error("Perplexity insights failed:", err);
     return "";
   }
 }
@@ -848,17 +821,26 @@ structure_type: ТОЧНО одно из: "shock","hero","mystery","absurd","tri
 atmosphere: "dark","mysterious","tense","inspiring","absurd","funny","triumphant","epic"
 Ровно 3 темы каждого типа = 21 итого. Верни ТОЛЬКО JSON.`;
 
-      const response = await anthropic.messages.create({
-        model: "claude-sonnet-4-6",
-        max_tokens: 8000,
-        temperature: 1.0,
-        messages: [
-          {
-            role: "user",
-            content: TOPIC_GENERATION_PROMPT,
-          },
-        ],
-      });
+      let response: any;
+      for (let attempt = 1; attempt <= 4; attempt++) {
+        try {
+          response = await anthropic.messages.create({
+            model: "claude-sonnet-4-6",
+            max_tokens: 8000,
+            temperature: 1.0,
+            messages: [{ role: "user", content: TOPIC_GENERATION_PROMPT }],
+          });
+          break;
+        } catch (err: any) {
+          const isOverloaded = err?.status === 529 || err?.message?.includes("overloaded") || err?.message?.includes("Overloaded");
+          if (isOverloaded && attempt < 4) {
+            console.log(`[TopicGen] Claude overloaded, retry ${attempt}/4 in ${attempt * 4}s...`);
+            await new Promise(r => setTimeout(r, attempt * 4000));
+            continue;
+          }
+          throw err;
+        }
+      }
 
       const content =
         response.content.filter((b: any) => b.type === "text").map((b: any) => b.text).join("");
