@@ -1730,13 +1730,17 @@ ${rawSentences.map((s, i) => `[${i + 1}] ${s.start.toFixed(1)}-${s.end.toFixed(1
       if (!projectId) return res.status(400).json({ message: "projectId is required" });
       const project = await storage.getProject(projectId);
       if (!project) return res.status(404).json({ message: "Project not found" });
+      // Check if stored audio file actually exists on disk; if not, clear it so
+      // the frontend knows to show the upload form instead of auto-assembling
+      const audioExists = project.audio && fs.existsSync(project.audio);
       await storage.updateProject(projectId, {
         status: "videos_ready",
         finalVideo: null as any,
         subtitledVideo: null as any,
+        ...(audioExists ? {} : { audio: null as any }),
       });
       await storage.updateProductionStatus(projectId, { status: "idle", progress: 0, currentStep: null, error: null });
-      res.json({ success: true });
+      res.json({ success: true, audioAvailable: !!audioExists });
     } catch (error: any) {
       console.error("Error resetting to assembly:", error);
       res.status(500).json({ message: error.message });

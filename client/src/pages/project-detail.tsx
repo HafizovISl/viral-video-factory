@@ -1157,9 +1157,10 @@ function CompletedSection({
   const handleReassemble = async () => {
     setResetting(true);
     try {
-      await apiRequest("POST", "/api/reset-to-assembly", { projectId });
-      // If audio already uploaded — trigger assembly immediately (no re-upload needed)
-      if (project.audio) {
+      const resetRes = await apiRequest("POST", "/api/reset-to-assembly", { projectId });
+      const resetData = await resetRes.json();
+      // Use server's confirmation that audio file exists on disk (not just DB path)
+      if (resetData.audioAvailable) {
         const formData = new FormData();
         formData.append("projectId", String(projectId));
         const res = await fetch("/api/assemble-video", { method: "POST", body: formData });
@@ -1167,7 +1168,7 @@ function CompletedSection({
         if (!res.ok) throw new Error(data.message);
         toast({ title: "Пересборка запущена!", description: "Используем ранее загруженный MP3" });
       } else {
-        toast({ title: "Готово — загрузи аудио и запусти склейку заново" });
+        toast({ title: "Загрузи MP3 заново", description: "Аудиофайл не сохранился после перезапуска — загрузи его снова" });
       }
       queryClient.invalidateQueries({ queryKey: ["/api/projects", projectId] });
       queryClient.invalidateQueries({ queryKey: ["/api/production-status", projectId] });
@@ -1380,8 +1381,9 @@ function SubtitlesReadySection({ project, projectId, onDownloadJSON }: { project
   const handleReassemble = async () => {
     setResetting(true);
     try {
-      await apiRequest("POST", "/api/reset-to-assembly", { projectId });
-      if (project.audio) {
+      const resetRes = await apiRequest("POST", "/api/reset-to-assembly", { projectId });
+      const resetData = await resetRes.json();
+      if (resetData.audioAvailable) {
         const formData = new FormData();
         formData.append("projectId", String(projectId));
         const res = await fetch("/api/assemble-video", { method: "POST", body: formData });
@@ -1389,7 +1391,7 @@ function SubtitlesReadySection({ project, projectId, onDownloadJSON }: { project
         if (!res.ok) throw new Error(data.message);
         toast({ title: "Пересборка запущена!", description: "Используем ранее загруженный MP3" });
       } else {
-        toast({ title: "Готово — загрузи аудио и запусти склейку заново" });
+        toast({ title: "Загрузи MP3 заново", description: "Аудиофайл не сохранился после перезапуска — загрузи его снова" });
       }
       queryClient.invalidateQueries({ queryKey: ["/api/projects", projectId] });
       queryClient.invalidateQueries({ queryKey: ["/api/production-status", projectId] });
