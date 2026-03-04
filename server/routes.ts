@@ -2329,19 +2329,7 @@ Output format: ONE paragraph, English only, 2-3 sentences maximum. Do NOT includ
 
       const anthropic = new Anthropic({ apiKey: process.env.CLAUDE_API_KEY });
 
-      const visionResponse = await anthropic.messages.create({
-        model: "claude-haiku-4-5",
-        max_tokens: 400,
-        messages: [{
-          role: "user",
-          content: [
-            {
-              type: "image",
-              source: { type: "base64", media_type: mimeType, data: base64Image },
-            },
-            {
-              type: "text",
-              text: `This is a screenshot from a Midjourney style reference page. Extract the following information and respond with ONLY valid JSON (no markdown, no code blocks):
+      const visionPromptText = `This is a screenshot from a Midjourney style reference page. Extract the following information and respond with ONLY valid JSON (no markdown, no code blocks):
 {
   "code": "the sref number code (digits only, e.g. 2111397844)",
   "description": "the style name and description (e.g. 'Morning Monsters | No. 27 — Red, green, black versatile animated style')",
@@ -2353,11 +2341,37 @@ Rules:
 - "description": combine the style name/title with any textual description visible
 - "tags": 3-6 short descriptive tags based on the visual style (e.g. "dark", "animated", "cinematic", "horror")
 - If you cannot find a sref code, set "code" to null
-- Respond with ONLY the JSON object, nothing else`,
-            },
-          ],
-        }],
-      });
+- Respond with ONLY the JSON object, nothing else`;
+
+      let visionResponse: any;
+      const maxAttempts = 4;
+      for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+        try {
+          visionResponse = await anthropic.messages.create({
+            model: "claude-haiku-4-5",
+            max_tokens: 400,
+            messages: [{
+              role: "user",
+              content: [
+                {
+                  type: "image",
+                  source: { type: "base64", media_type: mimeType, data: base64Image },
+                },
+                { type: "text", text: visionPromptText },
+              ],
+            }],
+          });
+          break; // success
+        } catch (err: any) {
+          const isOverloaded = err?.status === 529 || err?.message?.includes("overloaded") || err?.message?.includes("Overloaded");
+          if (isOverloaded && attempt < maxAttempts) {
+            console.log(`[SrefVision] Claude overloaded, retry ${attempt}/${maxAttempts} in ${attempt * 3}s...`);
+            await new Promise(r => setTimeout(r, attempt * 3000));
+            continue;
+          }
+          throw err;
+        }
+      }
 
       const rawText = (visionResponse.content[0] as any).text?.trim() || "{}";
       let extracted: { code: string | null; description: string; tags: string[] };

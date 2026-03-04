@@ -173,7 +173,15 @@ export default function StylesPage() {
         description: `--sref ${data.code}: ${data.description?.slice(0, 60)}`,
       });
     } catch (err: any) {
-      toast({ title: "Не удалось распознать", description: err.message, variant: "destructive" });
+      const msg = err.message || "";
+      const isOverload = msg.includes("overloaded") || msg.includes("Overloaded") || msg.includes("529");
+      toast({
+        title: isOverload ? "Сервис временно перегружен" : "Не удалось распознать",
+        description: isOverload
+          ? "Claude AI сейчас перегружен. Подожди 10–20 секунд и попробуй снова."
+          : msg,
+        variant: "destructive",
+      });
     } finally {
       setAnalyzing(false);
       if (analyzeInputRef.current) analyzeInputRef.current.value = "";
