@@ -2580,14 +2580,28 @@ async function assembleVideoProcess(projectId: number, audioPath: string) {
         });
       };
 
-      // Fallback: stream-copy the clip with a plain encode (no fade, just duration trim)
+      // Fallback: plain encode with anullsrc audio (no fade, just duration trim)
+      const clipDur = Math.min(segmentDuration, SOURCE_VIDEO_DURATION);
       const fallbackCopy = async () => {
-        console.warn(`[Assembly] Frame ${pair.index + 1}: using fallback stream-copy`);
+        console.warn(`[Assembly] Frame ${pair.index + 1}: using fallback encode`);
         await new Promise<void>((resolve, reject) => {
           ffmpeg(downloadPath)
-            .setStartTime(0)
-            .setDuration(Math.min(segmentDuration, SOURCE_VIDEO_DURATION))
-            .outputOptions(["-c:v", "libx264", "-c:a", "aac", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-t", Math.min(segmentDuration, SOURCE_VIDEO_DURATION).toFixed(2)])
+            .input("anullsrc=r=44100:cl=stereo")
+            .inputOptions(["-f", "lavfi", "-t", clipDur.toFixed(2)])
+            .complexFilter([
+              `[0:v]setpts=PTS-STARTPTS[outv]`,
+              `[1:a]aresample=44100[outa]`,
+            ])
+            .outputOptions([
+              "-map", "[outv]",
+              "-map", "[outa]",
+              "-c:v", "libx264",
+              "-c:a", "aac",
+              "-preset", "ultrafast",
+              "-pix_fmt", "yuv420p",
+              "-r", "30",
+              "-t", clipDur.toFixed(2),
+            ])
             .output(trimmedPath)
             .on("end", () => resolve())
             .on("error", (err2: any) => reject(err2))
@@ -2596,12 +2610,25 @@ async function assembleVideoProcess(projectId: number, audioPath: string) {
       };
 
       if (segmentDuration <= SOURCE_VIDEO_DURATION) {
+        // Trim: use anullsrc for consistent audio format, force 30fps
         try {
           const cmd = ffmpeg(downloadPath)
-            .setStartTime(0)
-            .setDuration(segmentDuration)
-            .videoFilters(fadeFilter)
-            .outputOptions(["-c:v", "libx264", "-c:a", "aac", "-preset", "ultrafast", "-pix_fmt", "yuv420p"]);
+            .input("anullsrc=r=44100:cl=stereo")
+            .inputOptions(["-f", "lavfi", "-t", segmentDuration.toFixed(2)])
+            .complexFilter([
+              `[0:v]setpts=PTS-STARTPTS,${fadeFilter}[outv]`,
+              `[1:a]aresample=44100[outa]`,
+            ])
+            .outputOptions([
+              "-map", "[outv]",
+              "-map", "[outa]",
+              "-c:v", "libx264",
+              "-c:a", "aac",
+              "-preset", "ultrafast",
+              "-pix_fmt", "yuv420p",
+              "-r", "30",
+              "-t", segmentDuration.toFixed(2),
+            ]);
           cmd.output(trimmedPath);
           await runFfmpegWithTimeout(cmd, 25000);
         } catch (err: any) {
@@ -2610,7 +2637,7 @@ async function assembleVideoProcess(projectId: number, audioPath: string) {
           await fallbackCopy();
         }
       } else {
-        // Slow-motion: stretch 4s clip to fill segmentDuration via setpts (instant, no reverse buffer)
+        // Slow-motion: stretch 4s clip to fill segmentDuration via setpts, force 30fps
         const slowFactor = (segmentDuration / SOURCE_VIDEO_DURATION).toFixed(6);
         console.log(`[Assembly] Frame ${pair.index + 1}: slow-motion x${(segmentDuration / SOURCE_VIDEO_DURATION).toFixed(2)} (${SOURCE_VIDEO_DURATION}s → ${segmentDuration.toFixed(1)}s)`);
         try {
@@ -2628,6 +2655,7 @@ async function assembleVideoProcess(projectId: number, audioPath: string) {
               "-c:a", "aac",
               "-preset", "ultrafast",
               "-pix_fmt", "yuv420p",
+              "-r", "30",
               "-t", segmentDuration.toFixed(2),
             ]);
           cmd.output(trimmedPath);
