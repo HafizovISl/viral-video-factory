@@ -29,6 +29,7 @@ interface FeedbackPattern {
 
 interface TopicSelectorProps {
   onSelect: (topic: string, metadata?: Partial<TopicItem>) => void;
+  onSelectBatch?: (topics: Array<{ topic: string; metadata: Partial<TopicItem> }>) => void;
 }
 
 const DISLIKED_KEY = "vvf_disliked_topics";
@@ -88,13 +89,12 @@ const COLUMN_CONFIG: Record<string, {
 
 const COLUMN_ORDER = ["shock", "hero", "mystery", "absurd", "triumph", "russia", "ancient"] as const;
 
-export function TopicSelector({ onSelect }: TopicSelectorProps) {
+export function TopicSelector({ onSelect, onSelectBatch }: TopicSelectorProps) {
   const { toast } = useToast();
   const [showTopics, setShowTopics] = useState(false);
   const [topics, setTopics] = useState<TopicItem[]>([]);
   const [hiddenTitles, setHiddenTitles] = useState<Set<string>>(new Set());
-  const [selectedTopic, setSelectedTopic] = useState<string | null>(null);
-  const [selectedMetadata, setSelectedMetadata] = useState<Partial<TopicItem> | null>(null);
+  const [selectedTopics, setSelectedTopics] = useState<Map<string, Partial<TopicItem>>>(new Map());
   const [showManualInput, setShowManualInput] = useState(false);
   const [manualInput, setManualInput] = useState("");
   const [rejectedTopics, setRejectedTopics] = useState<string[]>(() => loadRejectedFromStorage());
@@ -126,8 +126,7 @@ export function TopicSelector({ onSelect }: TopicSelectorProps) {
         setTopics(data.topics);
         setHiddenTitles(new Set());
         setShowTopics(true);
-        setSelectedTopic(null);
-        setSelectedMetadata(null);
+        setSelectedTopics(new Map());
         if (!data.success) {
           toast({ title: "AI недоступен — показываем резервные темы", duration: 3000 });
         }
@@ -151,7 +150,7 @@ export function TopicSelector({ onSelect }: TopicSelectorProps) {
     setLiked(updatedLiked);
     saveToStorage(LIKED_KEY, updatedLiked);
     setHiddenTitles(prev => new Set([...prev, topic.title]));
-    if (selectedTopic === topic.title) { setSelectedTopic(null); setSelectedMetadata(null); }
+    setSelectedTopics(prev => { const next = new Map(prev); next.delete(topic.title); return next; });
     toast({ title: "👎 Тема скрыта", description: "Claude запомнил — больше таких не предложит", duration: 2000 });
   };
 
@@ -199,13 +198,26 @@ export function TopicSelector({ onSelect }: TopicSelectorProps) {
   };
 
   const handleTopicClick = (topic: TopicItem) => {
-    setSelectedTopic(topic.title);
-    setSelectedMetadata({ structure_type: topic.structure_type, atmosphere: topic.atmosphere, viral_potential: topic.viral_potential });
+    const meta: Partial<TopicItem> = { structure_type: topic.structure_type, atmosphere: topic.atmosphere, viral_potential: topic.viral_potential };
+    setSelectedTopics(prev => {
+      const next = new Map(prev);
+      if (next.has(topic.title)) next.delete(topic.title);
+      else next.set(topic.title, meta);
+      return next;
+    });
   };
 
   const handleContinue = () => {
-    if (showTopics && selectedTopic && selectedMetadata) onSelect(selectedTopic, selectedMetadata);
-    else if (showManualInput && manualInput.trim()) onSelect(manualInput.trim());
+    if (showTopics && selectedTopics.size > 0) {
+      const entries = Array.from(selectedTopics.entries()).map(([topic, metadata]) => ({ topic, metadata }));
+      if (entries.length === 1) {
+        onSelect(entries[0].topic, entries[0].metadata);
+      } else if (onSelectBatch) {
+        onSelectBatch(entries);
+      }
+    } else if (showManualInput && manualInput.trim()) {
+      onSelect(manualInput.trim());
+    }
   };
 
   const FeedbackPanel = ({ type }: { type: "disliked" | "liked" }) => {
@@ -314,7 +326,7 @@ export function TopicSelector({ onSelect }: TopicSelectorProps) {
           <div>
             <h1 className="text-xl font-bold" data-testid="text-topics-list-title">{visibleCount} вирусных тем</h1>
             <p className="text-muted-foreground text-xs mt-0.5 flex items-center gap-2 flex-wrap">
-              Нажми на тему → Создать ролик
+              Нажми темы чтобы выбрать (можно несколько)
               {disliked.length > 0 && (
                 <button onClick={() => setPanel("disliked")} className="text-muted-foreground/50 hover:text-muted-foreground transition flex items-center gap-0.5 text-[10px]" data-testid="button-show-disliked-board">
                   <ThumbsDown className="w-2.5 h-2.5" />{disliked.length} скрытых
@@ -361,7 +373,7 @@ export function TopicSelector({ onSelect }: TopicSelectorProps) {
                   <div className="flex flex-col gap-2 pr-0.5">
                     {colTopics.map((topic, i) => {
                       const globalIdx = topics.indexOf(topic);
-                      const isSelected = selectedTopic === topic.title;
+                      const isSelected = selectedTopics.has(topic.title);
                       const isLiked = liked.some(l => l.title === topic.title);
                       return (
                         <Card
@@ -432,10 +444,33 @@ export function TopicSelector({ onSelect }: TopicSelectorProps) {
         </div>
 
         <div className="sticky bottom-0 px-4 pb-4 pt-2 border-t border-border/50 bg-background/95 backdrop-blur-sm">
-          <Button onClick={handleContinue} disabled={!selectedTopic} className="w-full" size="lg" data-testid="button-continue-topic">
-            {selectedTopic ? `Создать ролик → ${selectedTopic.length > 45 ? selectedTopic.slice(0, 45) + "…" : selectedTopic}` : "Выбери тему выше"}
-            <ArrowRight className="w-4 h-4 ml-2" />
-          </Button>
+          {selectedTopics.size === 0 && (
+            <Button disabled className="w-full" size="lg" data-testid="button-continue-topic">
+              Выбери темы выше
+              <ArrowRight className="w-4 h-4 ml-2" />
+            </Button>
+          )}
+          {selectedTopics.size === 1 && (() => {
+            const [title] = Array.from(selectedTopics.keys());
+            return (
+              <Button onClick={handleContinue} className="w-full" size="lg" data-testid="button-continue-topic">
+                Создать ролик → {title.length > 45 ? title.slice(0, 45) + "…" : title}
+                <ArrowRight className="w-4 h-4 ml-2" />
+              </Button>
+            );
+          })()}
+          {selectedTopics.size >= 2 && (
+            <div className="flex flex-col gap-1.5">
+              <Button onClick={handleContinue} className="w-full bg-emerald-600 hover:bg-emerald-700 text-white" size="lg" data-testid="button-continue-batch">
+                <Sparkles className="w-4 h-4 mr-2" />
+                Создать {selectedTopics.size} ролика пачкой — одновременно
+                <ArrowRight className="w-4 h-4 ml-2" />
+              </Button>
+              <p className="text-center text-xs text-muted-foreground">
+                {Array.from(selectedTopics.keys()).map(t => t.length > 30 ? t.slice(0, 30) + "…" : t).join(" · ")}
+              </p>
+            </div>
+          )}
         </div>
         {panel && <FeedbackPanel type={panel} />}
       </div>
