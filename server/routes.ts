@@ -2313,6 +2313,97 @@ Output format: ONE paragraph, English only, 2-3 sentences maximum. Do NOT includ
     }
   });
 
+  // ─── Sref smart import: analyze screenshot → extract code + description ────────
+
+  app.post("/api/sref-presets/analyze-image", imageUpload.single("image"), async (req, res) => {
+    try {
+      if (!req.file) return res.status(400).json({ message: "No image file provided" });
+
+      const uploadsDir = path.join(process.cwd(), "uploads", "previews");
+      if (!fs.existsSync(uploadsDir)) fs.mkdirSync(uploadsDir, { recursive: true });
+
+      // Read file and convert to base64 for Claude Vision
+      const imageBuffer = fs.readFileSync(req.file.path);
+      const base64Image = imageBuffer.toString("base64");
+      const mimeType = req.file.mimetype as "image/jpeg" | "image/png" | "image/webp" | "image/gif";
+
+      const anthropic = new Anthropic({ apiKey: process.env.CLAUDE_API_KEY });
+
+      const visionResponse = await anthropic.messages.create({
+        model: "claude-haiku-4-5",
+        max_tokens: 400,
+        messages: [{
+          role: "user",
+          content: [
+            {
+              type: "image",
+              source: { type: "base64", media_type: mimeType, data: base64Image },
+            },
+            {
+              type: "text",
+              text: `This is a screenshot from a Midjourney style reference page. Extract the following information and respond with ONLY valid JSON (no markdown, no code blocks):
+{
+  "code": "the sref number code (digits only, e.g. 2111397844)",
+  "description": "the style name and description (e.g. 'Morning Monsters | No. 27 — Red, green, black versatile animated style')",
+  "tags": ["tag1", "tag2", "tag3"]
+}
+
+Rules:
+- "code": look for --sref followed by a number, extract ONLY the digits
+- "description": combine the style name/title with any textual description visible
+- "tags": 3-6 short descriptive tags based on the visual style (e.g. "dark", "animated", "cinematic", "horror")
+- If you cannot find a sref code, set "code" to null
+- Respond with ONLY the JSON object, nothing else`,
+            },
+          ],
+        }],
+      });
+
+      const rawText = (visionResponse.content[0] as any).text?.trim() || "{}";
+      let extracted: { code: string | null; description: string; tags: string[] };
+      try {
+        extracted = JSON.parse(rawText);
+      } catch {
+        // Try to extract JSON from the response
+        const match = rawText.match(/\{[\s\S]*\}/);
+        extracted = match ? JSON.parse(match[0]) : { code: null, description: "", tags: [] };
+      }
+
+      if (!extracted.code) {
+        fs.unlinkSync(req.file.path);
+        return res.status(422).json({
+          message: "Не удалось найти sref-код на этом изображении. Убедитесь, что на скриншоте видна строка с --sref и числовым кодом.",
+        });
+      }
+
+      // Save the image as preview
+      const ext = path.extname(req.file.originalname) || ".jpg";
+      const tempFileName = `sref_tmp_${Date.now()}${ext}`;
+      const tempPath = path.join(uploadsDir, tempFileName);
+      fs.copyFileSync(req.file.path, tempPath);
+      fs.unlinkSync(req.file.path);
+
+      // Create the preset
+      const preset = await storage.createSrefPreset({
+        code: extracted.code,
+        description: extracted.description || `Sref ${extracted.code}`,
+        tags: Array.isArray(extracted.tags) ? extracted.tags : [],
+        previewUrl: `/uploads/previews/${tempFileName}`,
+      });
+
+      // Rename with real ID
+      const finalFileName = `sref_${preset.id}_preview${ext}`;
+      const finalPath = path.join(uploadsDir, finalFileName);
+      fs.renameSync(tempPath, finalPath);
+      const updated = await storage.updateSrefPreset(preset.id, { previewUrl: `/uploads/previews/${finalFileName}` });
+
+      res.json(updated);
+    } catch (error: any) {
+      console.error("Sref analyze-image error:", error);
+      res.status(500).json({ message: error.message });
+    }
+  });
+
   // ─── Sref preview image upload ───────────────────────────────────────────────
 
   app.post("/api/sref-presets/:id/upload-preview", imageUpload.single("image"), async (req, res) => {
