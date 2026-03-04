@@ -174,12 +174,9 @@ export default function StylesPage() {
       });
     } catch (err: any) {
       const msg = err.message || "";
-      const isOverload = msg.includes("overloaded") || msg.includes("Overloaded") || msg.includes("529");
       toast({
-        title: isOverload ? "Сервис временно перегружен" : "Не удалось распознать",
-        description: isOverload
-          ? "Claude AI сейчас перегружен. Подожди 10–20 секунд и попробуй снова."
-          : msg,
+        title: "Не удалось распознать",
+        description: msg || "Попробуй снова или добавь стиль вручную.",
         variant: "destructive",
       });
     } finally {

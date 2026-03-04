@@ -2327,7 +2327,7 @@ Output format: ONE paragraph, English only, 2-3 sentences maximum. Do NOT includ
       const base64Image = imageBuffer.toString("base64");
       const mimeType = req.file.mimetype as "image/jpeg" | "image/png" | "image/webp" | "image/gif";
 
-      const anthropic = new Anthropic({ apiKey: process.env.CLAUDE_API_KEY });
+      const openai = new OpenAI({ apiKey: process.env.OPENAI_API_KEY });
 
       const visionPromptText = `This is a screenshot from a Midjourney style reference page. Extract the following information and respond with ONLY valid JSON (no markdown, no code blocks):
 {
@@ -2343,37 +2343,22 @@ Rules:
 - If you cannot find a sref code, set "code" to null
 - Respond with ONLY the JSON object, nothing else`;
 
-      let visionResponse: any;
-      const maxAttempts = 4;
-      for (let attempt = 1; attempt <= maxAttempts; attempt++) {
-        try {
-          visionResponse = await anthropic.messages.create({
-            model: "claude-haiku-4-5",
-            max_tokens: 400,
-            messages: [{
-              role: "user",
-              content: [
-                {
-                  type: "image",
-                  source: { type: "base64", media_type: mimeType, data: base64Image },
-                },
-                { type: "text", text: visionPromptText },
-              ],
-            }],
-          });
-          break; // success
-        } catch (err: any) {
-          const isOverloaded = err?.status === 529 || err?.message?.includes("overloaded") || err?.message?.includes("Overloaded");
-          if (isOverloaded && attempt < maxAttempts) {
-            console.log(`[SrefVision] Claude overloaded, retry ${attempt}/${maxAttempts} in ${attempt * 3}s...`);
-            await new Promise(r => setTimeout(r, attempt * 3000));
-            continue;
-          }
-          throw err;
-        }
-      }
+      const visionResult = await openai.chat.completions.create({
+        model: "gpt-4o-mini",
+        max_tokens: 400,
+        messages: [{
+          role: "user",
+          content: [
+            {
+              type: "image_url",
+              image_url: { url: `data:${mimeType};base64,${base64Image}`, detail: "low" },
+            },
+            { type: "text", text: visionPromptText },
+          ],
+        }],
+      });
 
-      const rawText = (visionResponse.content[0] as any).text?.trim() || "{}";
+      const rawText = visionResult.choices[0]?.message?.content?.trim() || "{}";
       let extracted: { code: string | null; description: string; tags: string[] };
       try {
         extracted = JSON.parse(rawText);
