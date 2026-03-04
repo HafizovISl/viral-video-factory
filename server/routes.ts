@@ -2753,13 +2753,23 @@ async function generateImagesProcess(projectId: number) {
     const selectedSrefCode = project.selectedSrefCode || undefined;
     const useMidjourney = imageGenerator === "midjourney";
 
-    // NB style reference image
-    let nbStyleImageUrl: string | undefined;
+    // NB style reference image — validate URL before using
+    let validatedNbRefImages: string[] = [];
     if (!useMidjourney && project.selectedNbStyleId) {
       const nbStyle = await storage.getNbStylePreset(project.selectedNbStyleId);
       if (nbStyle?.imageUrl) {
-        nbStyleImageUrl = nbStyle.imageUrl;
-        console.log(`[Images] Using NB style reference: "${nbStyle.name}" (${nbStyleImageUrl})`);
+        const fullRefUrl = `${getServerBaseUrl()}${nbStyle.imageUrl}`;
+        try {
+          const check = await fetch(fullRefUrl, { method: "HEAD", signal: AbortSignal.timeout(5000) });
+          if (check.ok) {
+            validatedNbRefImages = [fullRefUrl];
+            console.log(`[Images] NB style reference validated: "${nbStyle.name}" (${fullRefUrl})`);
+          } else {
+            console.warn(`[Images] NB style reference not accessible (HTTP ${check.status}), generating without reference`);
+          }
+        } catch (e: any) {
+          console.warn(`[Images] NB style reference check failed (${e.message}), generating without reference`);
+        }
       }
     }
 
@@ -2845,13 +2855,11 @@ async function generateImagesProcess(projectId: number) {
 
       // Nano Banana: with Vision quality check
       const VISION_RETRIES = 1;
-      const nbRefImages = nbStyleImageUrl
-        ? [`${getServerBaseUrl()}${nbStyleImageUrl}`]
-        : [];
+      let activeRefImages = [...validatedNbRefImages];
       for (let attempt = 0; attempt <= MAX_RETRIES + VISION_RETRIES; attempt++) {
         if (isCancelled()) return;
         try {
-          const url = await generateImage(prompt, "9:16", nbRefImages);
+          const url = await generateImage(prompt, "9:16", activeRefImages);
 
           // Claude Vision quality check
           const review = await reviewImageQuality(url, prompt);
@@ -2873,6 +2881,14 @@ async function generateImagesProcess(projectId: number) {
           console.log(`[Image ${i + 1}/${totalScenes}] ✓ Done (score: ${review.score})${attempt > 0 ? ` after ${attempt + 1} attempts` : ""}`);
           return;
         } catch (err: any) {
+          const isRefDownloadError = activeRefImages.length > 0 &&
+            (err.message?.includes("failed to download") || err.message?.includes("get file base64"));
+          if (isRefDownloadError) {
+            console.warn(`[Image ${i + 1}/${totalScenes}] NB style reference unreachable in Nano Banana, retrying without reference...`);
+            activeRefImages = [];
+            attempt--;
+            continue;
+          }
           if (attempt < MAX_RETRIES) {
             console.warn(`[Image ${i + 1}/${totalScenes}] Attempt ${attempt + 1} failed, retrying: ${err.message}`);
             await new Promise(r => setTimeout(r, 5000));
