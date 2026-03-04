@@ -1,9 +1,10 @@
 import { useState, useRef } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
-import { Trash2, Image, Loader2, Sparkles, Tag, Upload, Wand2, Plus } from "lucide-react";
+import { Trash2, Loader2, Sparkles, Tag, Upload, Wand2, Plus, CheckCircle2, XCircle, Images } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
+import { Progress } from "@/components/ui/progress";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
 import type { SrefPreset } from "@shared/schema";
@@ -84,11 +85,9 @@ function PresetCard({ preset }: { preset: SrefPreset }) {
         </div>
 
         <div className="flex-1 min-w-0 flex flex-col gap-1.5">
-          <div className="flex items-center gap-2 flex-wrap">
-            <code className="text-sm font-mono font-bold" data-testid={`text-sref-code-${preset.id}`}>
-              --sref {preset.code}
-            </code>
-          </div>
+          <code className="text-sm font-mono font-bold" data-testid={`text-sref-code-${preset.id}`}>
+            --sref {preset.code}
+          </code>
           <p className="text-sm text-foreground/80 line-clamp-2" data-testid={`text-sref-desc-${preset.id}`}>
             {preset.description}
           </p>
@@ -121,10 +120,17 @@ function PresetCard({ preset }: { preset: SrefPreset }) {
   );
 }
 
+type BatchResult = { file: string; ok: boolean; code?: string; error?: string };
+
 export default function StylesPage() {
   const { toast } = useToast();
   const analyzeInputRef = useRef<HTMLInputElement>(null);
-  const [analyzing, setAnalyzing] = useState(false);
+
+  const [batchActive, setBatchActive] = useState(false);
+  const [batchTotal, setBatchTotal] = useState(0);
+  const [batchDone, setBatchDone] = useState(0);
+  const [batchResults, setBatchResults] = useState<BatchResult[]>([]);
+
   const [showManual, setShowManual] = useState(false);
   const [newCode, setNewCode] = useState("");
   const [newDesc, setNewDesc] = useState("");
@@ -150,39 +156,54 @@ export default function StylesPage() {
     },
   });
 
-  const handleAnalyzeImage = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-
-    setAnalyzing(true);
+  const analyzeSingleFile = async (file: File): Promise<BatchResult> => {
+    const formData = new FormData();
+    formData.append("image", file);
     try {
-      const formData = new FormData();
-      formData.append("image", file);
-
-      const res = await fetch("/api/sref-presets/analyze-image", {
-        method: "POST",
-        body: formData,
-      });
+      const res = await fetch("/api/sref-presets/analyze-image", { method: "POST", body: formData });
       const data = await res.json();
-
       if (!res.ok) throw new Error(data.message || "Ошибка анализа");
-
-      queryClient.invalidateQueries({ queryKey: ["/api/sref-presets"] });
-      toast({
-        title: "Стиль добавлен!",
-        description: `--sref ${data.code}: ${data.description?.slice(0, 60)}`,
-      });
+      return { file: file.name, ok: true, code: data.code };
     } catch (err: any) {
-      const msg = err.message || "";
-      toast({
-        title: "Не удалось распознать",
-        description: msg || "Попробуй снова или добавь стиль вручную.",
-        variant: "destructive",
-      });
-    } finally {
-      setAnalyzing(false);
-      if (analyzeInputRef.current) analyzeInputRef.current.value = "";
+      return { file: file.name, ok: false, error: err.message };
     }
+  };
+
+  const handleFilesSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(e.target.files || []);
+    if (!files.length) return;
+
+    setBatchActive(true);
+    setBatchTotal(files.length);
+    setBatchDone(0);
+    setBatchResults([]);
+
+    const results: BatchResult[] = [];
+
+    for (const file of files) {
+      const result = await analyzeSingleFile(file);
+      results.push(result);
+      setBatchDone(prev => prev + 1);
+      setBatchResults([...results]);
+      if (result.ok) {
+        queryClient.invalidateQueries({ queryKey: ["/api/sref-presets"] });
+      }
+      // Small pause between requests to avoid rate limits
+      if (files.indexOf(file) < files.length - 1) {
+        await new Promise(r => setTimeout(r, 800));
+      }
+    }
+
+    const successCount = results.filter(r => r.ok).length;
+    const failCount = results.filter(r => !r.ok).length;
+
+    toast({
+      title: successCount > 0 ? `Добавлено ${successCount} стилей` : "Ни один стиль не добавлен",
+      description: failCount > 0 ? `${failCount} файлов не удалось распознать` : undefined,
+      variant: failCount === results.length ? "destructive" : "default",
+    });
+
+    if (analyzeInputRef.current) analyzeInputRef.current.value = "";
   };
 
   const handleManualCreate = () => {
@@ -196,19 +217,22 @@ export default function StylesPage() {
     createMutation.mutate({ code, description: desc, tags });
   };
 
+  const isProcessing = batchActive && batchDone < batchTotal;
+  const progressPct = batchTotal > 0 ? Math.round((batchDone / batchTotal) * 100) : 0;
+
   return (
     <div className="p-6 max-w-3xl mx-auto flex flex-col gap-6">
       <div>
         <h1 className="text-2xl font-bold">Стили Midjourney (sref)</h1>
         <p className="text-sm text-muted-foreground mt-1">
-          Загрузи скриншот из Midjourney — система сама найдёт код, описание и стиль.
+          Загрузи скриншоты из Midjourney — система сама найдёт коды, описание и теги.
         </p>
       </div>
 
       <Card className="border-primary/30 bg-primary/5">
         <CardContent className="p-6 flex flex-col items-center gap-4 text-center">
           <div className="flex h-14 w-14 items-center justify-center rounded-full bg-primary/20">
-            {analyzing ? (
+            {isProcessing ? (
               <Loader2 className="h-7 w-7 text-primary animate-spin" />
             ) : (
               <Wand2 className="h-7 w-7 text-primary" />
@@ -217,45 +241,81 @@ export default function StylesPage() {
 
           <div>
             <h2 className="text-base font-semibold">
-              {analyzing ? "Анализирую скриншот..." : "Загрузить скриншот стиля"}
+              {isProcessing
+                ? `Обрабатываю ${batchDone} из ${batchTotal}...`
+                : "Загрузить скриншоты стилей"}
             </h2>
             <p className="text-sm text-muted-foreground mt-1">
-              {analyzing
-                ? "Claude Vision распознаёт sref-код, название и теги"
-                : "Сделай скриншот страницы стиля из Midjourney и загрузи сюда. Остальное сделает ИИ."}
+              {isProcessing
+                ? "GPT-4o Vision анализирует каждый скриншот и извлекает sref-код"
+                : "Выбери один или несколько скриншотов сразу. Остальное сделает ИИ."}
             </p>
           </div>
+
+          {isProcessing && (
+            <div className="w-full max-w-xs flex flex-col gap-2">
+              <Progress value={progressPct} className="h-2" />
+              <p className="text-xs text-muted-foreground">{progressPct}% завершено</p>
+            </div>
+          )}
 
           <Button
             size="lg"
             onClick={() => analyzeInputRef.current?.click()}
-            disabled={analyzing}
+            disabled={isProcessing}
             className="w-full max-w-xs"
             data-testid="button-analyze-screenshot"
           >
-            {analyzing ? (
+            {isProcessing ? (
               <Loader2 className="h-4 w-4 mr-2 animate-spin" />
             ) : (
-              <Upload className="h-4 w-4 mr-2" />
+              <Images className="h-4 w-4 mr-2" />
             )}
-            {analyzing ? "Распознаю..." : "Выбрать скриншот"}
+            {isProcessing ? "Обрабатываю..." : "Выбрать скриншоты"}
           </Button>
 
           <input
             ref={analyzeInputRef}
             type="file"
             accept="image/*"
+            multiple
             className="hidden"
-            onChange={handleAnalyzeImage}
+            onChange={handleFilesSelected}
             data-testid="input-analyze-image"
           />
 
           <p className="text-xs text-muted-foreground max-w-sm">
-            Скриншот должен содержать строку вида <code className="bg-muted px-1 rounded">--sref 2111397844</code>.
-            Подходят скриншоты с сайта Midjourney или из Discord.
+            Можно выбрать сразу много файлов. Скриншот должен содержать строку{" "}
+            <code className="bg-muted px-1 rounded">--sref 2111397844</code>.
           </p>
         </CardContent>
       </Card>
+
+      {batchResults.length > 0 && (
+        <Card>
+          <CardContent className="p-4 flex flex-col gap-2">
+            <p className="text-sm font-medium mb-1">Результаты обработки:</p>
+            {batchResults.map((r, i) => (
+              <div key={i} className="flex items-center gap-2 text-sm">
+                {r.ok ? (
+                  <CheckCircle2 className="h-4 w-4 text-green-500 shrink-0" />
+                ) : (
+                  <XCircle className="h-4 w-4 text-destructive shrink-0" />
+                )}
+                <span className="text-muted-foreground truncate max-w-[200px]" title={r.file}>
+                  {r.file}
+                </span>
+                {r.ok && r.code && (
+                  <code className="text-xs text-primary">--sref {r.code}</code>
+                )}
+                {!r.ok && r.error && (
+                  <span className="text-destructive text-xs truncate">{r.error}</span>
+                )}
+              </div>
+            ))}
+          </CardContent>
+        </Card>
+      )}
 
       <div>
         <button
@@ -313,6 +373,7 @@ export default function StylesPage() {
         </div>
       ) : (
         <div className="flex flex-col gap-4">
+          <p className="text-xs text-muted-foreground">{presets.length} стилей сохранено</p>
           {presets.map(preset => (
             <PresetCard key={preset.id} preset={preset} />
           ))}
