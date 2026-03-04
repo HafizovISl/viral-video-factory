@@ -1,0 +1,135 @@
+features / mj-api
+
+Commercial use
+Run with API
+Pricing: Relaxed mode at 3 credits per request (≈ $0.015), Fast mode at 8 credits (≈ $0.04), and Turbo mode at 16 credits (≈ $0.08), image-to-video costs 60 credits per request (≈ $0.30).
+High-tier top-ups (+10% bonus) bring effective pricing down to ≈ $0.014 (Relaxed), ≈ $0.036 (Fast), ≈ $0.073 (Turbo), and ≈ $0.273 (image-to-video).
+24H Status Monitor
+2026-03-04 02:10:06 —— 2026-03-04 02:20:06 -
+Success:45%
+Playground
+API
+Midjourney API
+Authentication
+All APIs require authentication via Bearer Token.
+
+Authorization: Bearer YOUR_API_KEY
+
+Get API Key:
+
+API Key Management
+🔒 Keep your API Key secure
+
+🚫 Do not share it with others
+
+⚡ Reset immediately if compromised
+
+POST
+/api/v1/mj/generateVideoExtend
+Extend Midjourney Video
+Extend an existing Midjourney-generated video to create a longer sequence
+
+Request Parameters
+The API accepts a JSON payload with the following parameters:
+
+prompt
+Optional
+string
+Continuation prompt describing what should happen next in the video. Required for manual extension. Max length: 2000 characters
+
+Example:
+
+"Continue the scene with the spacecraft accelerating into a colorful nebula with dynamic light trails"
+taskType
+Required
+string
+Extension type for video generation mode. mj_video_extend_manual: Manual extension with custom prompt. mj_video_extend_auto: Automatic extension using AI-generated continuation
+
+Available options:
+
+mj_video_extend_manual
+mj_video_extend_auto
+Example:
+
+"mj_video_extend_manual"
+taskId
+Required
+string
+Task ID of the original MJ video record to extend
+
+Example:
+
+"ee603959-debb-48d1-98c4-a6d1c717eba6"
+index
+Required
+integer
+Video index from the original record to extend
+
+Example:
+
+0
+waterMark
+Optional
+string
+Video watermark, optional
+
+Example:
+
+"my_watermark"
+callBackUrl
+Optional
+string
+Callback URL to receive extension completion updates. Optional but recommended in production. System will POST task status and results to this URL upon completion. Alternatively, use the Get Midjourney Task Details endpoint to poll status
+
+Example:
+
+"https://api.example.com/callback"
+Request Example
+
+cURL
+
+JavaScript
+
+Python
+curl -X POST "/api/v1/mj/generateVideoExtend" \
+  -H "Content-Type: application/json" \
+  -H "Authorization: Bearer YOUR_API_KEY" \
+  -d '{
+    "prompt": "Continue the scene with the spacecraft accelerating into a colorful nebula with dynamic light trails",
+    "taskType": "mj_video_extend_manual",
+    "taskId": "ee603959-debb-48d1-98c4-a6d1c717eba6",
+    "index": 0,
+    "waterMark": "my_watermark",
+    "callBackUrl": "https://api.example.com/callback"
+  }'
+Response Example
+{
+  "code": 200,
+  "msg": "success",
+  "data": {
+    "taskId": "40d90dd1c6fddsa0a7dssa2a08366149"
+  }
+}
+Response Fields
+code
+Status code, 200 for success
+msg
+Response message
+data.taskId
+Task ID, can be used with Get Midjourney Task Details endpoint to query task status
+data.taskType
+Task type (mj_video_extend_manual or mj_video_extend_auto)
+data.paramJson
+Request parameters in JSON string format
+data.completeTime
+Task completion timestamp
+data.resultInfoJson
+Video result information containing resultUrls array with video URLs
+data.successFlag
+Task status flag: 1 (Success), 3 (Failed)
+data.createTime
+Task creation timestamp
+data.errorCode
+Error code when task fails
+data.errorMessage
+Error message when task fails

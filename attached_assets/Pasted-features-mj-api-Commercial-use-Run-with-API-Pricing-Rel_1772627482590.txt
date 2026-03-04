@@ -1,0 +1,106 @@
+features / mj-api
+
+Commercial use
+Run with API
+Pricing: Relaxed mode at 3 credits per request (≈ $0.015), Fast mode at 8 credits (≈ $0.04), and Turbo mode at 16 credits (≈ $0.08), image-to-video costs 60 credits per request (≈ $0.30).
+High-tier top-ups (+10% bonus) bring effective pricing down to ≈ $0.014 (Relaxed), ≈ $0.036 (Fast), ≈ $0.073 (Turbo), and ≈ $0.273 (image-to-video).
+24H Status Monitor
+2026-03-04 02:10:06 —— 2026-03-04 02:20:06 -
+Success:45%
+Playground
+API
+Midjourney API
+Authentication
+All APIs require authentication via Bearer Token.
+
+Authorization: Bearer YOUR_API_KEY
+
+Get API Key:
+
+API Key Management
+🔒 Keep your API Key secure
+
+🚫 Do not share it with others
+
+⚡ Reset immediately if compromised
+
+GET
+/api/v1/mj/record-info?taskId={taskId}
+Get Midjourney Task Details
+Retrieve the status and details of a Midjourney generation task
+
+Request Parameters
+This endpoint accepts parameters via URL path
+
+taskId
+Required
+string
+Query Parameter
+Task ID returned from the generation request
+
+Example:
+
+"4edb3c5XXXXX75e3f0aa5cc"
+Request Example
+
+cURL
+
+JavaScript
+
+Python
+curl -X GET "/api/v1/mj/record-info?taskId=mj_task_abcdef123456" \
+  -H "Authorization: Bearer YOUR_API_KEY"
+Response Example
+{
+  "code": 200,
+  "msg": "success",
+  "data": {
+    "taskId": "4edb3c5XXXXX75e3f0aa5cc",
+    "taskType": "mj_txt2img",
+    "paramJson": "{\"aspectRatio\":\"16:9\",\"callBackUrl\":\"https://api.example.com/callback\",\"fileUrl\":\"\",\"prompt\":\"Help me generate a sci-fi themed fighter jet in a beautiful sky, to be used as a computer wallpaper\",\"speed\":\"Relax\",\"stylization\":1,\"taskType\":\"mj_txt2img\",\"version\":\"7\",\"waterMark\":\"\",\"weirdness\":1}",
+    "completeTime": "2024-03-20T10:30:00Z",
+    "resultInfoJson": {
+      "resultUrls": [
+        {
+          "resultUrl": "https://tempfile.aiquickdraw.com/v/42ea4a4250571eb18361bd2e309c8e8a_0_0.jpeg"
+        },
+        {
+          "resultUrl": "https://tempfile.aiquickdraw.com/v/42ea4a4250571eb18361bd2e309c8e8a_0_1.jpeg"
+        },
+        {
+          "resultUrl": "https://tempfile.aiquickdraw.com/v/42ea4a4250571eb18361bd2e309c8e8a_0_2.jpeg"
+        },
+        {
+          "resultUrl": "https://tempfile.aiquickdraw.com/v/42ea4a4250571eb18361bd2e309c8e8a_0_3.jpeg"
+        }
+      ]
+    },
+    "successFlag": 1,
+    "createTime": "2024-03-20T10:30:00Z",
+    "errorCode": null,
+    "errorMessage": null
+  }
+}
+Response Fields
+code
+Status code, 200 for success
+msg
+Response message
+data.taskId
+Task ID
+data.taskType
+Task type
+data.paramJson
+Request parameters in JSON format
+data.successFlag
+Generation status flag: 0 (Generating), 1 (Success), 2 (Failed), 3 (Generation Failed)
+data.resultInfoJson.resultUrls
+Array of result URLs with resultUrl objects
+data.createTime
+Task creation time
+data.completeTime
+Task completion time
+data.errorCode
+Error code when task fails
+data.errorMessage
+Error message when task fails

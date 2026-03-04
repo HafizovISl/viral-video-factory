@@ -16,6 +16,9 @@ export const projects = pgTable("projects", {
   subtitledVideo: text("subtitled_video"),
   totalScenes: integer("total_scenes").default(0),
   totalDuration: integer("total_duration").default(0),
+  imageGenerator: text("image_generator").default("nano_banana"),
+  mjSpeed: text("mj_speed").default("relaxed"),
+  selectedSrefCode: text("selected_sref_code"),
   createdAt: timestamp("created_at").default(sql`CURRENT_TIMESTAMP`).notNull(),
   updatedAt: timestamp("updated_at").default(sql`CURRENT_TIMESTAMP`).notNull(),
 });
@@ -91,3 +94,20 @@ export const insertProductionStatusSchema = createInsertSchema(productionStatus)
 
 export type InsertProductionStatus = z.infer<typeof insertProductionStatusSchema>;
 export type ProductionStatus = typeof productionStatus.$inferSelect;
+
+export const srefPresets = pgTable("sref_presets", {
+  id: serial("id").primaryKey(),
+  code: text("code").notNull(),
+  description: text("description").notNull(),
+  tags: text("tags").array().default(sql`'{}'::text[]`),
+  previewUrl: text("preview_url"),
+  createdAt: timestamp("created_at").default(sql`CURRENT_TIMESTAMP`).notNull(),
+});
+
+export const insertSrefPresetSchema = createInsertSchema(srefPresets).omit({
+  id: true,
+  createdAt: true,
+});
+
+export type InsertSrefPreset = z.infer<typeof insertSrefPresetSchema>;
+export type SrefPreset = typeof srefPresets.$inferSelect;

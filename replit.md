@@ -1,7 +1,7 @@
 # Viral Video Factory
 
 ## Overview
-AI-powered pipeline for creating viral video scripts for Instagram Reels / YouTube Shorts / TikTok. Uses Claude AI to generate complete scenarios based on viral formulas (SHOCK FACTS or HERO STORY), with frame prompts generated from actual audio transcription text. Image generation (Kie.ai/Nano Banana Pro), animation (Kie.ai/Seedance 1.5 only, 4s per frame at 720p, with ambient audio), Whisper API for word-level timing extraction, FFmpeg for final video assembly with crossfade transitions, ambient audio mixing (20% video + 100% voiceover), and subtitle overlay. Video duration matches audio length exactly. Interface fully in Russian.
+AI-powered pipeline for creating viral video scripts for Instagram Reels / YouTube Shorts / TikTok. Uses Claude AI to generate complete scenarios based on viral formulas (SHOCK FACTS or HERO STORY), with frame prompts generated from actual audio transcription text. Image generation supports two generators: **Kie.ai/Nano Banana Pro** (fast, cheap) and **Midjourney v7** (high quality, with sref style codes). Animation via Kie.ai/Seedance 1.5 only (4s per frame at 720p, with ambient audio), Whisper API for word-level timing extraction, FFmpeg for final video assembly with crossfade transitions, ambient audio mixing (20% video + 100% voiceover), and subtitle overlay. Video duration matches audio length exactly. Interface fully in Russian.
 
 ## Tech Stack
 - **Frontend**: React + Vite + Tailwind CSS + shadcn/ui + wouter routing
@@ -34,8 +34,15 @@ AI-powered pipeline for creating viral video scripts for Instagram Reels / YouTu
 - `POST /api/process-whisper` — Process uploaded audio through Whisper API, extract word-level timings grouped by sentences
 - `POST /api/generate-frame-prompts` — Generate image/animation prompts per frame via Claude based on timing text
 - `POST /api/generate-animation-prompts-from-images` — Claude Vision analyzes each generated image and rewrites animation prompts based on actual visual content (detects lamps, open mouths, hands near objects, crowds)
-- `POST /api/generate-images` — Start async image generation (Kie.ai Nano Banana)
+- `PATCH /api/projects/:id/generator-settings` — Update image generator settings (imageGenerator, mjSpeed, selectedSrefCode)
+- `POST /api/generate-images` — Start async image generation (Nano Banana or Midjourney based on project settings)
 - `POST /api/regenerate-image` — Regenerate single image by frameIndex (replaces in-place)
+- `GET /api/sref-presets` — List all sref (Midjourney style reference) presets
+- `POST /api/sref-presets` — Create new sref preset
+- `PATCH /api/sref-presets/:id` — Update sref preset
+- `DELETE /api/sref-presets/:id` — Delete sref preset
+- `POST /api/sref-auto-select` — Claude auto-selects best sref preset for project topic
+- `POST /api/sref-presets/:id/generate-preview` — Generate preview image via Midjourney for sref code
 - `POST /api/generate-videos` — Start async video animation (Kie.ai Seedance 1.5)
 - `POST /api/assemble-video` — Upload MP3 + FFmpeg assembly (trim, crossfade, concat, audio overlay)
 - `POST /api/add-subtitles` — Add subtitles to final video with selected style (10 styles available)
@@ -48,19 +55,19 @@ AI-powered pipeline for creating viral video scripts for Instagram Reels / YouTu
 - `DELETE /api/projects/:id` — Delete project
 
 ## Kie.ai API Integration (server/kieai.ts)
-All services use the same unified Kie.ai Market API:
-- **Endpoint**: `POST https://api.kie.ai/api/v1/jobs/createTask`
-- **Polling**: `GET https://api.kie.ai/api/v1/jobs/recordInfo?taskId={id}`
-- **Task states**: waiting → queuing → generating → success/fail
-- **Result format**: `resultJson: { resultUrls: ["url1", "url2"] }`
+- **Nano Banana API**: `POST https://api.kie.ai/api/v1/jobs/createTask`, poll `GET /jobs/recordInfo?taskId={id}`
+- **Midjourney API**: `POST https://api.kie.ai/api/v1/mj/generate`, poll `GET /mj/record-info?taskId={id}`
 - **Models used**:
-  - Images: `nano-banana-pro` (text-to-image, 9:16 aspect ratio, STRICT vertical)
+  - Images (NB): `nano-banana-2` (text-to-image, 9:16, 1K resolution)
+  - Images (MJ): `taskType: mj_txt2img`, version 7, speed: relaxed/fast/turbo, sref via `--sref` in prompt
   - Videos: `bytedance/seedance-1.5-pro` (input_urls, 4s duration, 720p, 9:16)
-- **Concurrency**: Images up to 3 parallel, Videos up to 2 parallel, 30s delay between task submissions
+- **MJ returns 4 images** — takes the first one
+- **Concurrency**: NB images=3 parallel (30s delay), MJ images=1 serial (15s delay), Videos=2 parallel
 
 ## Database Schema
-- `projects` table: id, topic, status, scenario (JSONB), timings (JSONB), images, videos, audio, finalVideo, subtitledVideo, totalScenes, totalDuration, timestamps
+- `projects` table: id, topic, status, scenario (JSONB), timings (JSONB), images, videos, audio, finalVideo, subtitledVideo, totalScenes, totalDuration, **imageGenerator** (nano_banana|midjourney), **mjSpeed** (relaxed|fast|turbo), **selectedSrefCode**, timestamps
 - `production_status` table: id, projectId, status, progress, currentStep, imagesGenerated, imagesDone, videosGenerated, videosDone, voiceDone, estimatedTime, error, timestamps
+- `sref_presets` table: id, code, description, tags[], previewUrl, createdAt
 
 ## Project Statuses (Step-by-Step Workflow)
 - `draft` — Initial state

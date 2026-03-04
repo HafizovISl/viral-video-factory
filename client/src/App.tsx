@@ -12,6 +12,7 @@ import Dashboard from "@/pages/dashboard";
 import NewProject from "@/pages/new-project";
 import ProjectDetail from "@/pages/project-detail";
 import Settings from "@/pages/settings";
+import StylesPage from "@/pages/styles-page";
 
 function Router() {
   return (
@@ -20,6 +21,7 @@ function Router() {
       <Route path="/new" component={NewProject} />
       <Route path="/project/:id" component={ProjectDetail} />
       <Route path="/settings" component={Settings} />
+      <Route path="/styles" component={StylesPage} />
       <Route component={NotFound} />
     </Switch>
   );

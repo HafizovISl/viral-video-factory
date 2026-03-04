@@ -8,11 +8,13 @@ import { scenarioSchema } from "@shared/schema";
 import { z } from "zod";
 import {
   generateImage,
+  generateImageMidjourney,
   generateVideo,
   generateVoiceover,
   checkCredits,
   runConcurrent,
 } from "./kieai";
+import { insertSrefPresetSchema } from "@shared/schema";
 import multer from "multer";
 import OpenAI from "openai";
 import fs from "fs";
@@ -1059,15 +1061,26 @@ atmosphere: "dark","mysterious","tense","inspiring","absurd","funny","triumphant
 
       console.log(`[Regenerate] Frame ${frameIndex + 1} for project ${projectId}`);
 
-      let url = await generateImage(prompt, "9:16");
+      const imageGenerator = project.imageGenerator || "nano_banana";
+      const useMidjourney = imageGenerator === "midjourney";
+      const mjSpeed = (project.mjSpeed || "relaxed") as "relaxed" | "fast" | "turbo";
+      const selectedSrefCode = project.selectedSrefCode || undefined;
 
-      // Claude Vision review — auto-retry once if issues detected
-      const review = await reviewImageQuality(url, prompt);
-      const regenFlags = [review.hasCaptionText ? "⚠️ caption text" : null, review.isGeneric ? "⚠️ generic scene" : null].filter(Boolean).join(" ");
-      console.log(`[Regenerate] Vision score: ${review.score}${regenFlags ? " " + regenFlags : ""}`);
-      if (!review.pass) {
-        console.log(`[Regenerate] Retrying frame ${frameIndex + 1} due to: ${review.feedback || (review.isGeneric ? "generic scene" : "low score")}`);
+      let url: string;
+      if (useMidjourney) {
+        url = await generateImageMidjourney(prompt, mjSpeed, selectedSrefCode);
+        console.log(`[Regenerate MJ] Frame ${frameIndex + 1} done`);
+      } else {
         url = await generateImage(prompt, "9:16");
+
+        // Claude Vision review — auto-retry once if issues detected
+        const review = await reviewImageQuality(url, prompt);
+        const regenFlags = [review.hasCaptionText ? "⚠️ caption text" : null, review.isGeneric ? "⚠️ generic scene" : null].filter(Boolean).join(" ");
+        console.log(`[Regenerate] Vision score: ${review.score}${regenFlags ? " " + regenFlags : ""}`);
+        if (!review.pass) {
+          console.log(`[Regenerate] Retrying frame ${frameIndex + 1} due to: ${review.feedback || (review.isGeneric ? "generic scene" : "low score")}`);
+          url = await generateImage(prompt, "9:16");
+        }
       }
 
       while (images.length <= frameIndex) {
@@ -1077,7 +1090,7 @@ atmosphere: "dark","mysterious","tense","inspiring","absurd","funny","triumphant
 
       await storage.updateProject(projectId, { images });
 
-      console.log(`[Regenerate] Frame ${frameIndex + 1} done (score: ${review.score}): ${url.substring(0, 60)}...`);
+      console.log(`[Regenerate] Frame ${frameIndex + 1} done: ${url.substring(0, 60)}...`);
 
       res.json({ success: true, url, frameIndex });
     } catch (error: any) {
@@ -2177,6 +2190,141 @@ Output format: ONE paragraph, English only, 2-3 sentences maximum. Do NOT includ
     }
   });
 
+  // ─── Project settings (image generator / sref) ──────────────────────────────
+
+  app.patch("/api/projects/:id/generator-settings", async (req, res) => {
+    try {
+      const id = parseInt(req.params.id);
+      if (isNaN(id)) return res.status(400).json({ message: "Invalid project ID" });
+
+      const { imageGenerator, mjSpeed, selectedSrefCode } = req.body;
+      const updates: Record<string, any> = {};
+      if (imageGenerator !== undefined) updates.imageGenerator = imageGenerator;
+      if (mjSpeed !== undefined) updates.mjSpeed = mjSpeed;
+      if ("selectedSrefCode" in req.body) updates.selectedSrefCode = selectedSrefCode ?? null;
+
+      const project = await storage.updateProject(id, updates);
+      res.json(project);
+    } catch (error: any) {
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  // ─── Sref presets CRUD ───────────────────────────────────────────────────────
+
+  app.get("/api/sref-presets", async (_req, res) => {
+    try {
+      const presets = await storage.getSrefPresets();
+      res.json(presets);
+    } catch (error: any) {
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  app.post("/api/sref-presets", async (req, res) => {
+    try {
+      const parsed = insertSrefPresetSchema.safeParse(req.body);
+      if (!parsed.success) {
+        return res.status(400).json({ message: "Invalid preset data", errors: parsed.error.errors });
+      }
+      const preset = await storage.createSrefPreset(parsed.data);
+      res.json(preset);
+    } catch (error: any) {
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  app.patch("/api/sref-presets/:id", async (req, res) => {
+    try {
+      const id = parseInt(req.params.id);
+      if (isNaN(id)) return res.status(400).json({ message: "Invalid preset ID" });
+      const preset = await storage.updateSrefPreset(id, req.body);
+      if (!preset) return res.status(404).json({ message: "Preset not found" });
+      res.json(preset);
+    } catch (error: any) {
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  app.delete("/api/sref-presets/:id", async (req, res) => {
+    try {
+      const id = parseInt(req.params.id);
+      if (isNaN(id)) return res.status(400).json({ message: "Invalid preset ID" });
+      await storage.deleteSrefPreset(id);
+      res.status(204).send();
+    } catch (error: any) {
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  // ─── Sref auto-select (Claude picks best sref for topic) ────────────────────
+
+  app.post("/api/sref-auto-select", async (req, res) => {
+    try {
+      const { projectId } = req.body;
+      if (!projectId) return res.status(400).json({ message: "projectId is required" });
+
+      const project = await storage.getProject(projectId);
+      if (!project) return res.status(404).json({ message: "Project not found" });
+
+      const presets = await storage.getSrefPresets();
+      if (presets.length === 0) {
+        return res.json({ code: null, message: "Нет доступных стилей — добавьте пресеты на странице Стили" });
+      }
+
+      const anthropic = new Anthropic({ apiKey: process.env.CLAUDE_API_KEY });
+      const presetsText = presets.map(p =>
+        `Code: ${p.code}\nDescription: ${p.description}\nTags: ${(p.tags || []).join(", ")}`
+      ).join("\n\n");
+
+      const message = await anthropic.messages.create({
+        model: "claude-haiku-4-5",
+        max_tokens: 100,
+        messages: [{
+          role: "user",
+          content: `You are an art director selecting the best Midjourney style reference (--sref) for a viral video.\n\nProject topic: ${project.topic}\n\nAvailable sref presets:\n${presetsText}\n\nSelect the SINGLE BEST matching sref code. Reply with ONLY the code number (e.g. "1234567890"), nothing else.`,
+        }],
+      });
+
+      const code = (message.content[0] as any).text?.trim().replace(/[^0-9]/g, "") || null;
+      if (!code) {
+        return res.json({ code: null, message: "Клод не смог подобрать стиль" });
+      }
+
+      await storage.updateProject(projectId, { selectedSrefCode: code });
+      const matchedPreset = presets.find(p => p.code === code);
+      res.json({ code, description: matchedPreset?.description || "" });
+    } catch (error: any) {
+      console.error("Sref auto-select error:", error);
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  // ─── Sref preview generation (MJ image for a sref code) ─────────────────────
+
+  app.post("/api/sref-presets/:id/generate-preview", async (req, res) => {
+    try {
+      const id = parseInt(req.params.id);
+      if (isNaN(id)) return res.status(400).json({ message: "Invalid preset ID" });
+
+      const preset = await storage.getSrefPreset(id);
+      if (!preset) return res.status(404).json({ message: "Preset not found" });
+
+      if (!process.env.KIEAI_API_KEY) {
+        return res.status(400).json({ message: "KIEAI_API_KEY not configured" });
+      }
+
+      const previewPrompt = `dark cinematic scene, dramatic lighting, professional photography, 9:16 VERTICAL portrait orientation`;
+      const url = await generateImageMidjourney(previewPrompt, "relaxed", preset.code);
+
+      const updated = await storage.updateSrefPreset(id, { previewUrl: url });
+      res.json(updated);
+    } catch (error: any) {
+      console.error("Sref preview generation error:", error);
+      res.status(500).json({ message: error.message });
+    }
+  });
+
   return httpServer;
 }
 
@@ -2186,6 +2334,11 @@ async function generateImagesProcess(projectId: number) {
 
     const project = await storage.getProject(projectId);
     if (!project || !project.scenario) return;
+
+    const imageGenerator = project.imageGenerator || "nano_banana";
+    const mjSpeed = (project.mjSpeed || "relaxed") as "relaxed" | "fast" | "turbo";
+    const selectedSrefCode = project.selectedSrefCode || undefined;
+    const useMidjourney = imageGenerator === "midjourney";
 
     const scenario = project.scenario as any;
     const allScenes = scenario.scenes || [];
@@ -2198,7 +2351,7 @@ async function generateImagesProcess(projectId: number) {
     // If frameCount > scenario scenes, we'll use fallback prompts for extra frames
     const totalScenes = hasFramePrompts ? timingFrames.length : Math.max(frameCount, allScenes.length);
 
-    console.log(`[Images] Generating ${totalScenes} images (source: ${hasFramePrompts ? "frame prompts" : "scenario scenes"}, ${frameCount} timing frames, ${allScenes.length} scenario scenes)`);
+    console.log(`[Images] Generating ${totalScenes} images via ${useMidjourney ? `Midjourney (${mjSpeed}${selectedSrefCode ? ", sref=" + selectedSrefCode : ""})` : "Nano Banana"} (source: ${hasFramePrompts ? "frame prompts" : "scenario scenes"}, ${frameCount} timing frames, ${allScenes.length} scenario scenes)`);
 
     await storage.updateProductionStatus(projectId, {
       currentStep: `Генерация изображений (0/${totalScenes})...`,
@@ -2244,7 +2397,31 @@ async function generateImagesProcess(projectId: number) {
 
     const generateWithRetry = async (i: number) => {
       const prompt = getImagePrompt(i);
-      const VISION_RETRIES = 1; // Extra retries if Claude Vision rejects image
+
+      if (useMidjourney) {
+        // Midjourney: up to 2 retries, no Vision check (MJ quality is high)
+        for (let attempt = 0; attempt <= 2; attempt++) {
+          if (isCancelled()) return;
+          try {
+            const url = await generateImageMidjourney(prompt, mjSpeed, selectedSrefCode);
+            images[i] = url;
+            console.log(`[MJ Image ${i + 1}/${totalScenes}] ✓ Done${attempt > 0 ? ` after ${attempt + 1} attempts` : ""}`);
+            return;
+          } catch (err: any) {
+            if (attempt < 2) {
+              console.warn(`[MJ Image ${i + 1}/${totalScenes}] Attempt ${attempt + 1} failed, retrying: ${err.message}`);
+              await new Promise(r => setTimeout(r, 8000));
+            } else {
+              console.error(`[MJ Image ${i + 1}/${totalScenes}] Failed after 3 attempts:`, err.message);
+              images[i] = `error:${err.message}`;
+            }
+          }
+        }
+        return;
+      }
+
+      // Nano Banana: with Vision quality check
+      const VISION_RETRIES = 1;
       for (let attempt = 0; attempt <= MAX_RETRIES + VISION_RETRIES; attempt++) {
         if (isCancelled()) return;
         try {
@@ -2295,7 +2472,10 @@ async function generateImagesProcess(projectId: number) {
       }
     });
 
-    await runConcurrent(tasks, 3, 30000, isCancelled);
+    // MJ: 1 concurrent (slow API), 15s delay; Nano Banana: 3 concurrent, 30s delay
+    const concurrency = useMidjourney ? 1 : 3;
+    const delay = useMidjourney ? 15000 : 30000;
+    await runConcurrent(tasks, concurrency, delay, isCancelled);
 
     if (isCancelled()) {
       console.log(`[Images] Project ${projectId} was cancelled, saving partial results`);

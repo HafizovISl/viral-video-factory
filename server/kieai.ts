@@ -129,6 +129,115 @@ async function pollUntilDone(taskId: string, maxWaitMs = 600000): Promise<string
   throw new Error(`Task ${taskId} timed out after ${maxWaitMs / 1000}s`);
 }
 
+// ─── Midjourney API (separate endpoints) ──────────────────────────────────────
+
+async function createMjTask(params: Record<string, any>, maxRetries = 3): Promise<string> {
+  const body = JSON.stringify(params);
+  console.log(`[MJ] createTask: taskType=${params.taskType}, speed=${params.speed}`);
+
+  for (let attempt = 1; attempt <= maxRetries; attempt++) {
+    try {
+      const response = await fetch(`${KIE_API_BASE}/mj/generate`, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${getApiKey()}`,
+          "Content-Type": "application/json",
+        },
+        body,
+      });
+
+      const result = await response.json();
+
+      if (result.code === 200) {
+        console.log(`[MJ] Task created: ${result.data.taskId}`);
+        return result.data.taskId;
+      }
+
+      if (result.code === 500 || result.code === 429) {
+        const waitTime = result.code === 429 ? 10000 : 5000;
+        console.warn(`[MJ] createTask error (${result.code}), attempt ${attempt}/${maxRetries}, retrying...`);
+        if (attempt < maxRetries) {
+          await sleep(waitTime * attempt);
+          continue;
+        }
+      }
+
+      throw new Error(`MJ createTask error (${result.code}): ${result.msg || JSON.stringify(result)}`);
+    } catch (err: any) {
+      if (err.message?.includes("MJ createTask error") && attempt === maxRetries) throw err;
+      if (attempt < maxRetries && !err.message?.includes("MJ createTask error")) {
+        console.warn(`[MJ] Network error attempt ${attempt}:`, err.message);
+        await sleep(5000 * attempt);
+        continue;
+      }
+      throw err;
+    }
+  }
+
+  throw new Error("MJ createTask: max retries exceeded");
+}
+
+async function getMjTaskStatus(taskId: string): Promise<{ done: boolean; failed: boolean; urls: string[] }> {
+  const response = await fetch(`${KIE_API_BASE}/mj/record-info?taskId=${taskId}`, {
+    headers: { Authorization: `Bearer ${getApiKey()}` },
+  });
+
+  const result = await response.json();
+  if (result.code !== 200) {
+    throw new Error(`MJ record-info error (${result.code}): ${result.msg}`);
+  }
+
+  const data = result.data;
+  // successFlag: 0=generating, 1=success, 2=failed, 3=generation failed
+  const successFlag = data.successFlag;
+
+  if (successFlag === 1) {
+    let urls: string[] = [];
+    try {
+      const info = typeof data.resultInfoJson === "string"
+        ? JSON.parse(data.resultInfoJson)
+        : data.resultInfoJson;
+      urls = (info?.resultUrls || []).map((r: any) => r.resultUrl || r).filter(Boolean);
+    } catch {
+      console.warn("[MJ] Failed to parse resultInfoJson:", data.resultInfoJson);
+    }
+    return { done: true, failed: false, urls };
+  }
+
+  if (successFlag === 2 || successFlag === 3) {
+    return { done: true, failed: true, urls: [] };
+  }
+
+  return { done: false, failed: false, urls: [] };
+}
+
+async function pollMjUntilDone(taskId: string, maxWaitMs = 600000): Promise<string[]> {
+  const startTime = Date.now();
+  let interval = 5000;
+
+  while (Date.now() - startTime < maxWaitMs) {
+    const status = await getMjTaskStatus(taskId);
+
+    if (status.done && !status.failed) {
+      return status.urls;
+    }
+
+    if (status.done && status.failed) {
+      throw new Error(`MJ task ${taskId} failed`);
+    }
+
+    console.log(`[MJ] Task ${taskId} still generating... elapsed: ${Math.round((Date.now() - startTime) / 1000)}s`);
+    await sleep(interval);
+
+    if (Date.now() - startTime > 60000) interval = 8000;
+    if (Date.now() - startTime > 180000) interval = 12000;
+  }
+
+  throw new Error(`MJ task ${taskId} timed out after ${maxWaitMs / 1000}s`);
+}
+
+// ─── Public exports ────────────────────────────────────────────────────────────
+
 const IMAGE_NEGATIVE_PROMPT =
   "blurry, low quality, distorted, deformed, artifacts, watermark, signature, " +
   "caption text overlay, subtitle text overlay, movie title overlay, decorative text overlay, " +
@@ -156,6 +265,33 @@ export async function generateImage(
     throw new Error("No image URL returned");
   }
 
+  return urls[0];
+}
+
+export async function generateImageMidjourney(
+  prompt: string,
+  speed: "relaxed" | "fast" | "turbo" = "relaxed",
+  srefCode?: string
+): Promise<string> {
+  const fullPrompt = srefCode ? `${prompt} --sref ${srefCode}` : prompt;
+  console.log(`[MJ] Generating image: speed=${speed}, sref=${srefCode || "none"}`);
+
+  const taskId = await createMjTask({
+    taskType: "mj_txt2img",
+    prompt: fullPrompt,
+    speed,
+    aspectRatio: "9:16",
+    version: "7",
+  });
+
+  const urls = await pollMjUntilDone(taskId, 480000);
+
+  if (urls.length === 0) {
+    throw new Error("MJ: No image URLs returned");
+  }
+
+  // MJ returns 4 images — take the first one
+  console.log(`[MJ] Got ${urls.length} images, using first`);
   return urls[0];
 }
 

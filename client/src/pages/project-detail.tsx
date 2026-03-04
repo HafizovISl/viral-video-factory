@@ -34,9 +34,10 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
-import type { Project, Scenario } from "@shared/schema";
+import type { Project, Scenario, SrefPreset } from "@shared/schema";
 import { Link } from "wouter";
 
 export default function ProjectDetail() {
@@ -274,6 +275,7 @@ export default function ProjectDetail() {
           timings={timings}
           scenesCount={timings?.frameCount || scenes.length}
           projectId={projectId!}
+          project={project}
           onGenerateImages={() => generateImagesMutation.mutate()}
           isPending={generateImagesMutation.isPending}
         />
@@ -598,12 +600,14 @@ function TimingsReadySection({
   timings,
   scenesCount,
   projectId,
+  project,
   onGenerateImages,
   isPending,
 }: {
   timings: any;
   scenesCount: number;
   projectId: number;
+  project: Project;
   onGenerateImages: () => void;
   isPending: boolean;
 }) {
@@ -611,6 +615,63 @@ function TimingsReadySection({
   const [showTable, setShowTable] = useState(false);
   const [generatingPrompts, setGeneratingPrompts] = useState(false);
   const promptsGenerated = timings?.promptsGenerated === true;
+
+  const [imageGenerator, setImageGeneratorState] = useState(project.imageGenerator || "nano_banana");
+  const [mjSpeed, setMjSpeedState] = useState(project.mjSpeed || "relaxed");
+  const [selectedSrefCode, setSelectedSrefCodeState] = useState<string | null>(project.selectedSrefCode || null);
+  const [autoSelectLoading, setAutoSelectLoading] = useState(false);
+  const [autoSelectedPreset, setAutoSelectedPreset] = useState<{ code: string; description: string } | null>(null);
+
+  const { data: srefPresets = [] } = useQuery<SrefPreset[]>({
+    queryKey: ["/api/sref-presets"],
+    enabled: imageGenerator === "midjourney",
+  });
+
+  const saveGeneratorSettings = async (updates: { imageGenerator?: string; mjSpeed?: string; selectedSrefCode?: string | null }) => {
+    try {
+      await apiRequest("PATCH", `/api/projects/${projectId}/generator-settings`, updates);
+      queryClient.invalidateQueries({ queryKey: ["/api/projects", projectId] });
+    } catch (err: any) {
+      toast({ title: "Ошибка сохранения настроек", description: err.message, variant: "destructive" });
+    }
+  };
+
+  const handleGeneratorChange = (val: string) => {
+    setImageGeneratorState(val);
+    saveGeneratorSettings({ imageGenerator: val });
+  };
+
+  const handleSpeedChange = (val: string) => {
+    setMjSpeedState(val);
+    saveGeneratorSettings({ mjSpeed: val });
+  };
+
+  const handleSrefChange = (val: string) => {
+    const code = val === "__none__" ? null : val;
+    setSelectedSrefCodeState(code);
+    setAutoSelectedPreset(null);
+    saveGeneratorSettings({ selectedSrefCode: code });
+  };
+
+  const handleAutoSelect = async () => {
+    setAutoSelectLoading(true);
+    try {
+      const res = await apiRequest("POST", "/api/sref-auto-select", { projectId });
+      const data = await res.json();
+      if (data.code) {
+        setSelectedSrefCodeState(data.code);
+        setAutoSelectedPreset({ code: data.code, description: data.description });
+        saveGeneratorSettings({ selectedSrefCode: data.code });
+        toast({ title: "Стиль подобран!", description: `Sref: ${data.code}${data.description ? " — " + data.description : ""}` });
+      } else {
+        toast({ title: "Стиль не найден", description: data.message, variant: "destructive" });
+      }
+    } catch (err: any) {
+      toast({ title: "Ошибка", description: err.message, variant: "destructive" });
+    } finally {
+      setAutoSelectLoading(false);
+    }
+  };
 
   const handleGeneratePrompts = async () => {
     setGeneratingPrompts(true);
@@ -626,6 +687,8 @@ function TimingsReadySection({
       setGeneratingPrompts(false);
     }
   };
+
+  const selectedPresetInfo = srefPresets.find(p => p.code === selectedSrefCode);
 
   return (
     <div className="flex flex-col gap-4">
@@ -756,6 +819,117 @@ function TimingsReadySection({
         </div>
       )}
 
+      <Card>
+        <CardContent className="p-4 flex flex-col gap-4">
+          <div className="flex items-center gap-2">
+            <ImageIcon className="h-4 w-4 text-primary" />
+            <span className="text-sm font-medium">Генератор изображений</span>
+          </div>
+
+          <div className="flex gap-2">
+            <button
+              onClick={() => handleGeneratorChange("nano_banana")}
+              className={`flex-1 rounded-md border px-3 py-2 text-sm font-medium transition-colors ${imageGenerator === "nano_banana" ? "border-primary bg-primary/10 text-primary" : "border-border text-muted-foreground hover:border-primary/50"}`}
+              data-testid="button-generator-nano"
+            >
+              Nano Banana Pro
+            </button>
+            <button
+              onClick={() => handleGeneratorChange("midjourney")}
+              className={`flex-1 rounded-md border px-3 py-2 text-sm font-medium transition-colors ${imageGenerator === "midjourney" ? "border-primary bg-primary/10 text-primary" : "border-border text-muted-foreground hover:border-primary/50"}`}
+              data-testid="button-generator-midjourney"
+            >
+              Midjourney
+            </button>
+          </div>
+
+          {imageGenerator === "nano_banana" && (
+            <p className="text-xs text-muted-foreground">Быстро, дёшево. Хорошее качество для большинства тем.</p>
+          )}
+
+          {imageGenerator === "midjourney" && (
+            <div className="flex flex-col gap-3">
+              <p className="text-xs text-muted-foreground">Более высокое качество, фотореализм. Медленнее.</p>
+
+              <div className="flex flex-col gap-1.5">
+                <label className="text-xs text-muted-foreground">Скорость</label>
+                <Select value={mjSpeed} onValueChange={handleSpeedChange}>
+                  <SelectTrigger className="h-9 text-sm" data-testid="select-mj-speed">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="relaxed">Relaxed ($0.014/кадр)</SelectItem>
+                    <SelectItem value="fast">Fast ($0.036/кадр)</SelectItem>
+                    <SelectItem value="turbo">Turbo ($0.072/кадр)</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+
+              <div className="flex flex-col gap-1.5">
+                <div className="flex items-center justify-between">
+                  <label className="text-xs text-muted-foreground">Стиль (--sref)</label>
+                  <Link href="/styles">
+                    <button className="text-xs text-primary hover:underline">Управление стилями →</button>
+                  </Link>
+                </div>
+
+                <div className="flex gap-2">
+                  <Select value={selectedSrefCode || "__none__"} onValueChange={handleSrefChange}>
+                    <SelectTrigger className="flex-1 h-9 text-sm" data-testid="select-sref">
+                      <SelectValue placeholder="Без стиля" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="__none__">Без стиля</SelectItem>
+                      {srefPresets.map(p => (
+                        <SelectItem key={p.id} value={p.code}>
+                          {p.code}{p.description ? ` — ${p.description.slice(0, 30)}` : ""}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={handleAutoSelect}
+                    disabled={autoSelectLoading || srefPresets.length === 0}
+                    data-testid="button-sref-auto-select"
+                    className="shrink-0"
+                  >
+                    {autoSelectLoading ? <Loader2 className="h-3 w-3 animate-spin" /> : <Sparkles className="h-3 w-3" />}
+                  </Button>
+                </div>
+
+                {autoSelectedPreset && (
+                  <p className="text-xs text-green-400">
+                    Клод выбрал: {autoSelectedPreset.code}
+                    {autoSelectedPreset.description ? ` — ${autoSelectedPreset.description}` : ""}
+                  </p>
+                )}
+
+                {selectedPresetInfo && (
+                  <div className="flex items-start gap-2">
+                    {selectedPresetInfo.previewUrl && (
+                      <img
+                        src={selectedPresetInfo.previewUrl}
+                        alt="preview"
+                        className="h-12 w-7 object-cover rounded shrink-0"
+                      />
+                    )}
+                    <p className="text-xs text-muted-foreground line-clamp-2">{selectedPresetInfo.description}</p>
+                  </div>
+                )}
+
+                {srefPresets.length === 0 && (
+                  <p className="text-xs text-muted-foreground">
+                    Нет стилей. <Link href="/styles"><span className="text-primary cursor-pointer hover:underline">Добавьте пресеты</span></Link> на странице Стили.
+                  </p>
+                )}
+              </div>
+            </div>
+          )}
+        </CardContent>
+      </Card>
+
       <Button
         onClick={onGenerateImages}
         disabled={isPending}
@@ -767,13 +941,22 @@ function TimingsReadySection({
         ) : (
           <ImageIcon className="h-4 w-4 mr-2" />
         )}
-        Сгенерировать изображения ({scenesCount} кадров)
+        Сгенерировать {imageGenerator === "midjourney" ? "через Midjourney" : "изображения"} ({scenesCount} кадров)
       </Button>
 
       <div className="text-sm text-muted-foreground flex flex-col gap-1">
         <span>{scenesCount} изображений (9:16 вертикальный формат)</span>
-        <span>Единый визуальный стиль</span>
-        <span>~3-5 минут генерации</span>
+        {imageGenerator === "midjourney" ? (
+          <>
+            <span>Midjourney v7 · {mjSpeed}</span>
+            <span>~{Math.round(scenesCount * (mjSpeed === "relaxed" ? 3 : mjSpeed === "fast" ? 1.5 : 0.75))} мин генерации</span>
+          </>
+        ) : (
+          <>
+            <span>Единый визуальный стиль</span>
+            <span>~3-5 минут генерации</span>
+          </>
+        )}
       </div>
     </div>
   );

@@ -1,5 +1,5 @@
 import { db } from "./db";
-import { projects, productionStatus, type Project, type ProductionStatus } from "@shared/schema";
+import { projects, productionStatus, srefPresets, type Project, type ProductionStatus, type SrefPreset, type InsertSrefPreset } from "@shared/schema";
 import { eq, desc } from "drizzle-orm";
 
 export interface IStorage {
@@ -11,6 +11,11 @@ export interface IStorage {
   getProductionStatus(projectId: number): Promise<ProductionStatus | undefined>;
   createProductionStatus(data: { projectId: number; status: string }): Promise<ProductionStatus>;
   updateProductionStatus(projectId: number, data: Record<string, any>): Promise<ProductionStatus | undefined>;
+  getSrefPresets(): Promise<SrefPreset[]>;
+  getSrefPreset(id: number): Promise<SrefPreset | undefined>;
+  createSrefPreset(data: InsertSrefPreset): Promise<SrefPreset>;
+  updateSrefPreset(id: number, data: Partial<InsertSrefPreset>): Promise<SrefPreset | undefined>;
+  deleteSrefPreset(id: number): Promise<void>;
 }
 
 export class DatabaseStorage implements IStorage {
@@ -70,6 +75,33 @@ export class DatabaseStorage implements IStorage {
       .where(eq(productionStatus.projectId, projectId))
       .returning();
     return updated;
+  }
+
+  async getSrefPresets(): Promise<SrefPreset[]> {
+    return db.select().from(srefPresets).orderBy(desc(srefPresets.createdAt));
+  }
+
+  async getSrefPreset(id: number): Promise<SrefPreset | undefined> {
+    const [preset] = await db.select().from(srefPresets).where(eq(srefPresets.id, id));
+    return preset;
+  }
+
+  async createSrefPreset(data: InsertSrefPreset): Promise<SrefPreset> {
+    const [created] = await db.insert(srefPresets).values(data).returning();
+    return created;
+  }
+
+  async updateSrefPreset(id: number, data: Partial<InsertSrefPreset>): Promise<SrefPreset | undefined> {
+    const [updated] = await db
+      .update(srefPresets)
+      .set(data)
+      .where(eq(srefPresets.id, id))
+      .returning();
+    return updated;
+  }
+
+  async deleteSrefPreset(id: number): Promise<void> {
+    await db.delete(srefPresets).where(eq(srefPresets.id, id));
   }
 }
 

@@ -1,4 +1,4 @@
-import { Film, FolderOpen, Plus, Settings, Zap } from "lucide-react";
+import { Film, FolderOpen, Plus, Settings, Zap, Palette } from "lucide-react";
 import { useLocation, Link } from "wouter";
 import {
   Sidebar,
@@ -17,6 +17,7 @@ import { Badge } from "@/components/ui/badge";
 const menuItems = [
   { title: "Новый проект", url: "/new", icon: Plus },
   { title: "Проекты", url: "/", icon: FolderOpen },
+  { title: "Стили MJ", url: "/styles", icon: Palette },
   { title: "Настройки", url: "/settings", icon: Settings },
 ];
 
@@ -50,7 +51,7 @@ export function AppSidebar() {
                   <SidebarMenuButton
                     asChild
                     data-active={location === item.url}
-                    data-testid={`nav-${item.url === "/new" ? "new-project" : item.url === "/settings" ? "settings" : "projects"}`}
+                    data-testid={`nav-${item.url === "/new" ? "new-project" : item.url === "/settings" ? "settings" : item.url === "/styles" ? "styles" : "projects"}`}
                   >
                     <Link href={item.url}>
                       <item.icon className="h-4 w-4" />
