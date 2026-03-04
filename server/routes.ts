@@ -742,9 +742,9 @@ export async function registerRoutes(
 
       const randomSeed = Math.floor(Math.random() * 1000000);
 
-      // Выбираем 3 случайных эталона из каждой категории Vault для вдохновения
+      // Выбираем 2 случайных эталона из каждой категории Vault для вдохновения
       const vaultSamples = Object.entries(VIRAL_VAULT).map(([cat, items]) => {
-        const picked = shuffled(items).slice(0, 3);
+        const picked = shuffled(items).slice(0, 2);
         return `[${cat.toUpperCase()}]\n${picked.map(s => `  • ${s}`).join("\n")}`;
       }).join("\n\n");
 
@@ -858,13 +858,13 @@ ${excludedBlock}${dislikedBlock}${preferredBlock}
 {
   "topics": [
     {
-      "title": "Заголовок-хук: [факт] + [парадоксальное последствие], 6-12 слов",
-      "description": "2-3 предложения. Конкретные факты, цифры, даты, место. Twist в конце.",
-      "key_facts": ["конкретный факт с числом/датой", "самое шокирующее/неожиданное", "финальный twist"],
+      "title": "Заголовок-хук 6-12 слов: факт + парадоксальное последствие",
+      "description": "1-2 коротких предложения, максимум 120 символов. Конкретные цифры, дата, место.",
+      "key_facts": ["факт+цифра", "самое шокирующее", "финальный twist"],
       "viral_potential": 5,
       "structure_type": "shock",
       "atmosphere": "dark",
-      "why_viral": "Конкретная эмоция зрителя: злость/шок/восхищение/недоверие"
+      "why_viral": "3-5 слов: злость/шок/восхищение"
     }
   ]
 }
@@ -874,7 +874,7 @@ atmosphere: "dark","mysterious","tense","inspiring","absurd","funny","triumphant
 Ровно 3 темы каждого типа = 21 итого. Верни ТОЛЬКО JSON.`;
 
       let response: any;
-      const modelsToTry = ["claude-sonnet-4-6", "claude-haiku-4-5"];
+      const modelsToTry = ["claude-haiku-4-5", "claude-sonnet-4-6"];
       let modelUsed = modelsToTry[0];
       outerLoop:
       for (const model of modelsToTry) {
@@ -883,11 +883,14 @@ atmosphere: "dark","mysterious","tense","inspiring","absurd","funny","triumphant
           try {
             response = await anthropic.messages.create({
               model,
-              max_tokens: model.includes("haiku") ? 6000 : 8000,
+              max_tokens: model.includes("haiku") ? 8000 : 16000,
               temperature: 1.0,
               messages: [{ role: "user", content: TOPIC_GENERATION_PROMPT }],
             });
-            console.log(`[TopicGen] Success with model=${model} attempt=${attempt}`);
+            if (response.stop_reason === "max_tokens") {
+              console.warn(`[TopicGen] WARNING: response truncated by max_tokens! model=${model}`);
+            }
+            console.log(`[TopicGen] Success with model=${model} attempt=${attempt} stop_reason=${response.stop_reason} output_tokens=${response.usage?.output_tokens}`);
             break outerLoop;
           } catch (err: any) {
             const isOverloaded = err?.status === 529 || err?.message?.includes("overloaded") || err?.message?.includes("Overloaded");
@@ -963,8 +966,38 @@ atmosphere: "dark","mysterious","tense","inspiring","absurd","funny","triumphant
         }
       }
 
+      // 4. Try truncation recovery — find all complete topic objects via }] boundary
+      if (!parsedOk) {
+        try {
+          // Find the last fully-closed topic object before truncation
+          const topicsStart = stripped.indexOf('"topics"');
+          const arrStart = topicsStart !== -1 ? stripped.indexOf("[", topicsStart) : stripped.indexOf("[");
+          if (arrStart !== -1) {
+            // Walk back from end to find last complete object close
+            let lastGoodEnd = -1;
+            let depth = 0;
+            let inString = false;
+            let escape = false;
+            for (let i = arrStart + 1; i < stripped.length; i++) {
+              const c = stripped[i];
+              if (escape) { escape = false; continue; }
+              if (c === "\\") { escape = true; continue; }
+              if (c === '"') { inString = !inString; continue; }
+              if (inString) continue;
+              if (c === "{") depth++;
+              else if (c === "}") { depth--; if (depth === 0) lastGoodEnd = i; }
+            }
+            if (lastGoodEnd !== -1) {
+              const repaired = stripped.slice(arrStart, lastGoodEnd + 1) + "]";
+              const arr = JSON.parse(repaired);
+              if (Array.isArray(arr) && arr.length > 0) { topicsArr = arr; parsedOk = true; console.log(`[TopicGen] Recovered ${arr.length} topics from truncated JSON`); }
+            }
+          }
+        } catch {}
+      }
+
       if (!parsedOk || topicsArr.length === 0) {
-        console.error("No valid JSON found in Claude response. First 500 chars:", content.slice(0, 500));
+        console.error("No valid JSON found in Claude response. Full content length:", content.length, "First 200 chars:", content.slice(0, 200));
         return res.json({ success: false, message: "AI did not return valid JSON", topics: getFallbackTopics(allExcluded) });
       }
 
