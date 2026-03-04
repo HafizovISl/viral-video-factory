@@ -63,23 +63,23 @@ async function getPerplexityInsights(): Promise<string> {
 
   const searches: [string, string][] = [
     [
-      `Today is ${today}. Find 3-4 obscure historical military or government cover-up stories that are currently going viral on TikTok/YouTube Shorts in 2025. Provide specific event names, dates, numbers. No Chernobyl, Titanic, WWII generals.`,
+      `Today is ${today}. Search YouTube trending shorts, Reddit r/history r/todayilearned r/videos, and TikTok hashtags #history #darkhistory right now. Find TOP 3 most-viewed videos/posts about obscure military operations or government cover-ups (NOT Chernobyl, Titanic, Hitler, WWII generals). For each: exact topic name, approximate view/upvote count, which platform it's trending on, and 2-3 specific facts (dates, numbers, names) that make it viral.`,
       "ВОЕННЫЕ/ГОССЕКРЕТЫ"
     ],
     [
-      `Today is ${today}. Find 3-4 shocking medical or scientific experiments from history that went viral on Reels/TikTok in 2025. Be specific: names, dates, countries, victim counts. Avoid well-known Tuskegee or Unit 731.`,
+      `Today is ${today}. Search YouTube trending shorts, Reddit r/medicine r/todayilearned r/mildlyinfuriating, and TikTok hashtags #medicalhistory #darkhistory right now. Find TOP 3 most-viewed content about shocking medical experiments or health scandals from history (avoid Tuskegee, Unit 731 — too well known). For each: exact topic, approximate views/upvotes, which platforms it's trending on, and the key shocking facts with dates and numbers.`,
       "МЕДИЦИНА/НАУКА"
     ],
     [
-      `Today is ${today}. Find 3-4 bizarre or absurd historical events (weird wars, animals changing history, insane political decisions) going viral on YouTube Shorts/TikTok in 2025. Very specific facts only.`,
+      `Today is ${today}. Search YouTube Shorts trending, Reddit r/Damnthatsinteresting r/Whatcouldgowrong r/HistoryMemes, and TikTok #wtfhistory #historymemes right now. Find TOP 3 most viral posts about bizarre or absurd real historical events (weird wars, animals that changed history, insane decisions with huge consequences). For each: topic name, views/upvotes, platforms, and the weirdest specific facts.`,
       "АБСУРД/СТРАННОЕ"
     ],
     [
-      `Today is ${today}. Find 3-4 obscure USSR or Russian Empire secrets and events (NOT Stalin/Gulag in general) that are trending on TikTok/Shorts in 2025. Specific operations, accidents, cover-ups with exact dates and numbers.`,
+      `Today is ${today}. Search YouTube trending, Reddit r/russia r/AskHistorians r/todayilearned, and TikTok #russianhistory #soviethistory right now. Find TOP 3 most-viewed content about obscure USSR or Russian Empire secrets (NOT general Stalin/Gulag stories — specific operations, accidents, cover-ups). For each: exact event name, approximate views/upvotes, which platform is it on, specific dates and numbers.`,
       "РОССИЯ/СССР"
     ],
     [
-      `Today is ${today}. Find 3-4 forgotten heroes or tragic irony stories from history (people who saved thousands but died in obscurity, or were punished for their heroism) trending on TikTok/Shorts in 2025. Specific names and facts.`,
+      `Today is ${today}. Search YouTube Shorts trending, Reddit r/HumansBeingBros r/Unexpected r/history, and TikTok #forgottenhero #historicalfacts right now. Find TOP 3 most viral stories about forgotten heroes (people who saved thousands but died unknown, or were punished for heroism) OR stories of extreme historical irony (someone who caused the opposite of what they intended). For each: name of person/event, views/upvotes, platforms, core ironic twist.`,
       "ГЕРОИ/ИРОНИЯ СУДЬБЫ"
     ],
   ];
