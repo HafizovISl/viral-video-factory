@@ -1,3 +1,4 @@
+import express from "express";
 import type { Express } from "express";
 import { createServer, type Server } from "http";
 import { storage } from "./storage";
@@ -106,6 +107,18 @@ const upload = multer({
       cb(null, true);
     } else {
       cb(new Error("Only audio files are allowed"));
+    }
+  },
+});
+
+const imageUpload = multer({
+  dest: "/tmp/uploads/",
+  limits: { fileSize: 10 * 1024 * 1024 },
+  fileFilter: (_req, file, cb) => {
+    if (file.mimetype.startsWith("image/")) {
+      cb(null, true);
+    } else {
+      cb(new Error("Only image files are allowed"));
     }
   },
 });
@@ -2299,6 +2312,40 @@ Output format: ONE paragraph, English only, 2-3 sentences maximum. Do NOT includ
       res.status(500).json({ message: error.message });
     }
   });
+
+  // ─── Sref preview image upload ───────────────────────────────────────────────
+
+  app.post("/api/sref-presets/:id/upload-preview", imageUpload.single("image"), async (req, res) => {
+    try {
+      const id = parseInt(req.params.id);
+      if (isNaN(id)) return res.status(400).json({ message: "Invalid preset ID" });
+
+      if (!req.file) return res.status(400).json({ message: "No image file provided" });
+
+      const preset = await storage.getSrefPreset(id);
+      if (!preset) return res.status(404).json({ message: "Preset not found" });
+
+      const uploadsDir = path.join(process.cwd(), "uploads", "previews");
+      if (!fs.existsSync(uploadsDir)) fs.mkdirSync(uploadsDir, { recursive: true });
+
+      const ext = path.extname(req.file.originalname) || ".jpg";
+      const fileName = `sref_${id}_preview${ext}`;
+      const destPath = path.join(uploadsDir, fileName);
+
+      fs.copyFileSync(req.file.path, destPath);
+      fs.unlinkSync(req.file.path);
+
+      const previewUrl = `/uploads/previews/${fileName}`;
+      const updated = await storage.updateSrefPreset(id, { previewUrl });
+      res.json(updated);
+    } catch (error: any) {
+      console.error("Sref preview upload error:", error);
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  // Serve uploads directory as static files
+  app.use("/uploads", express.static(path.join(process.cwd(), "uploads")));
 
   // ─── Sref preview generation (MJ image for a sref code) ─────────────────────
 

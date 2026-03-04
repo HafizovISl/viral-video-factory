@@ -1,6 +1,6 @@
-import { useState } from "react";
+import { useState, useRef } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
-import { Plus, Trash2, Image, Loader2, Sparkles, Tag, ExternalLink, Link2, Check } from "lucide-react";
+import { Plus, Trash2, Image, Loader2, Sparkles, Tag, ExternalLink, Upload } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -11,8 +11,8 @@ import type { SrefPreset } from "@shared/schema";
 function PresetCard({ preset }: { preset: SrefPreset }) {
   const { toast } = useToast();
   const [generatingPreview, setGeneratingPreview] = useState(false);
-  const [showUrlInput, setShowUrlInput] = useState(false);
-  const [urlInput, setUrlInput] = useState("");
+  const [uploading, setUploading] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement>(null);
 
   const deleteMutation = useMutation({
     mutationFn: async () => {
@@ -42,118 +42,132 @@ function PresetCard({ preset }: { preset: SrefPreset }) {
     }
   };
 
-  const handleSaveUrl = async () => {
-    const url = urlInput.trim();
-    if (!url) return;
+  const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+
+    setUploading(true);
     try {
-      await apiRequest("PATCH", `/api/sref-presets/${preset.id}`, { previewUrl: url });
+      const formData = new FormData();
+      formData.append("image", file);
+
+      const res = await fetch(`/api/sref-presets/${preset.id}/upload-preview`, {
+        method: "POST",
+        body: formData,
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.message || "Ошибка загрузки");
+
       queryClient.invalidateQueries({ queryKey: ["/api/sref-presets"] });
-      setShowUrlInput(false);
-      setUrlInput("");
-      toast({ title: "Превью сохранено!" });
+      toast({ title: "Превью загружено!" });
     } catch (err: any) {
-      toast({ title: "Ошибка", description: err.message, variant: "destructive" });
+      toast({ title: "Ошибка загрузки", description: err.message, variant: "destructive" });
+    } finally {
+      setUploading(false);
+      if (fileInputRef.current) fileInputRef.current.value = "";
     }
   };
 
   return (
     <Card data-testid={`card-sref-${preset.id}`}>
-      <CardContent className="p-4 flex flex-col gap-3">
-        <div className="flex gap-4">
-          <div className="shrink-0">
-            {preset.previewUrl ? (
-              <img
-                src={preset.previewUrl}
-                alt={preset.code}
-                className="h-24 w-14 object-cover rounded-md border border-border"
-                data-testid={`img-sref-preview-${preset.id}`}
-              />
-            ) : (
-              <div className="h-24 w-14 rounded-md border border-dashed border-border flex items-center justify-center bg-muted/30">
-                <Image className="h-5 w-5 text-muted-foreground" />
-              </div>
-            )}
-          </div>
-
-          <div className="flex-1 min-w-0 flex flex-col gap-2">
-            <div className="flex items-center gap-2">
-              <code className="text-sm font-mono font-bold" data-testid={`text-sref-code-${preset.id}`}>
-                {preset.code}
-              </code>
-              <Badge variant="outline" className="text-xs">--sref</Badge>
-            </div>
-
-            <p className="text-sm text-muted-foreground line-clamp-2" data-testid={`text-sref-desc-${preset.id}`}>
-              {preset.description}
-            </p>
-
-            {preset.tags && preset.tags.length > 0 && (
-              <div className="flex flex-wrap gap-1">
-                {preset.tags.map(tag => (
-                  <Badge key={tag} variant="secondary" className="text-xs gap-1">
-                    <Tag className="h-2.5 w-2.5" />
-                    {tag}
-                  </Badge>
-                ))}
-              </div>
-            )}
-          </div>
-
-          <div className="shrink-0 flex flex-col gap-2">
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => setShowUrlInput(v => !v)}
-              title="Вставить URL превью"
-              data-testid={`button-url-preview-${preset.id}`}
+      <CardContent className="p-4 flex gap-4">
+        <div className="shrink-0">
+          {preset.previewUrl ? (
+            <img
+              src={preset.previewUrl}
+              alt={preset.code}
+              className="h-24 w-14 object-cover rounded-md border border-border"
+              data-testid={`img-sref-preview-${preset.id}`}
+            />
+          ) : (
+            <div
+              className="h-24 w-14 rounded-md border border-dashed border-border flex items-center justify-center bg-muted/30 cursor-pointer hover:bg-muted/50 transition-colors"
+              onClick={() => fileInputRef.current?.click()}
+              title="Нажмите для загрузки изображения"
             >
-              <Link2 className="h-3.5 w-3.5" />
-            </Button>
-
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={handleGeneratePreview}
-              disabled={generatingPreview}
-              data-testid={`button-preview-${preset.id}`}
-              title="Сгенерировать превью через Midjourney"
-            >
-              {generatingPreview ? (
-                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              {uploading ? (
+                <Loader2 className="h-5 w-5 text-muted-foreground animate-spin" />
               ) : (
-                <Sparkles className="h-3.5 w-3.5" />
+                <Upload className="h-5 w-5 text-muted-foreground" />
               )}
-            </Button>
-
-            <Button
-              variant="ghost"
-              size="sm"
-              onClick={() => deleteMutation.mutate()}
-              disabled={deleteMutation.isPending}
-              className="text-destructive hover:text-destructive hover:bg-destructive/10"
-              data-testid={`button-delete-sref-${preset.id}`}
-            >
-              <Trash2 className="h-3.5 w-3.5" />
-            </Button>
-          </div>
+            </div>
+          )}
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept="image/*"
+            className="hidden"
+            onChange={handleFileChange}
+            data-testid={`input-file-preview-${preset.id}`}
+          />
         </div>
 
-        {showUrlInput && (
-          <div className="flex gap-2">
-            <input
-              value={urlInput}
-              onChange={e => setUrlInput(e.target.value)}
-              placeholder="Вставьте URL изображения..."
-              className="flex-1 rounded-md border border-border bg-background px-3 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-primary/50"
-              data-testid={`input-preview-url-${preset.id}`}
-              onKeyDown={e => e.key === "Enter" && handleSaveUrl()}
-              autoFocus
-            />
-            <Button size="sm" onClick={handleSaveUrl} disabled={!urlInput.trim()} data-testid={`button-save-url-${preset.id}`}>
-              <Check className="h-3.5 w-3.5" />
-            </Button>
+        <div className="flex-1 min-w-0 flex flex-col gap-2">
+          <div className="flex items-center gap-2">
+            <code className="text-sm font-mono font-bold" data-testid={`text-sref-code-${preset.id}`}>
+              {preset.code}
+            </code>
+            <Badge variant="outline" className="text-xs">--sref</Badge>
           </div>
-        )}
+
+          <p className="text-sm text-muted-foreground line-clamp-2" data-testid={`text-sref-desc-${preset.id}`}>
+            {preset.description}
+          </p>
+
+          {preset.tags && preset.tags.length > 0 && (
+            <div className="flex flex-wrap gap-1">
+              {preset.tags.map(tag => (
+                <Badge key={tag} variant="secondary" className="text-xs gap-1">
+                  <Tag className="h-2.5 w-2.5" />
+                  {tag}
+                </Badge>
+              ))}
+            </div>
+          )}
+        </div>
+
+        <div className="shrink-0 flex flex-col gap-2">
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => fileInputRef.current?.click()}
+            disabled={uploading}
+            data-testid={`button-upload-preview-${preset.id}`}
+            title="Загрузить фото с компьютера"
+          >
+            {uploading ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            ) : (
+              <Upload className="h-3.5 w-3.5" />
+            )}
+          </Button>
+
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={handleGeneratePreview}
+            disabled={generatingPreview}
+            data-testid={`button-preview-${preset.id}`}
+            title="Сгенерировать превью через Midjourney"
+          >
+            {generatingPreview ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            ) : (
+              <Sparkles className="h-3.5 w-3.5" />
+            )}
+          </Button>
+
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={() => deleteMutation.mutate()}
+            disabled={deleteMutation.isPending}
+            className="text-destructive hover:text-destructive hover:bg-destructive/10"
+            data-testid={`button-delete-sref-${preset.id}`}
+          >
+            <Trash2 className="h-3.5 w-3.5" />
+          </Button>
+        </div>
       </CardContent>
     </Card>
   );
@@ -164,14 +178,13 @@ export default function StylesPage() {
   const [newCode, setNewCode] = useState("");
   const [newDesc, setNewDesc] = useState("");
   const [newTags, setNewTags] = useState("");
-  const [newPreviewUrl, setNewPreviewUrl] = useState("");
 
   const { data: presets = [], isLoading } = useQuery<SrefPreset[]>({
     queryKey: ["/api/sref-presets"],
   });
 
   const createMutation = useMutation({
-    mutationFn: async (data: { code: string; description: string; tags: string[]; previewUrl?: string }) => {
+    mutationFn: async (data: { code: string; description: string; tags: string[] }) => {
       const res = await apiRequest("POST", "/api/sref-presets", data);
       return res.json();
     },
@@ -180,7 +193,6 @@ export default function StylesPage() {
       setNewCode("");
       setNewDesc("");
       setNewTags("");
-      setNewPreviewUrl("");
       toast({ title: "Стиль добавлен!" });
     },
     onError: (err: any) => {
@@ -200,9 +212,7 @@ export default function StylesPage() {
       return;
     }
     const tags = newTags.split(",").map(t => t.trim()).filter(Boolean);
-    const payload: any = { code, description: desc, tags };
-    if (newPreviewUrl.trim()) payload.previewUrl = newPreviewUrl.trim();
-    createMutation.mutate(payload);
+    createMutation.mutate({ code, description: desc, tags });
   };
 
   return (
@@ -230,12 +240,9 @@ export default function StylesPage() {
               placeholder="Sref код (напр. 2111397844)"
               className="flex-1 rounded-md border border-border bg-background px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-primary/50"
               data-testid="input-sref-code"
+              onKeyDown={e => e.key === "Enter" && handleCreate()}
             />
-            <Button
-              onClick={handleCreate}
-              disabled={createMutation.isPending}
-              data-testid="button-add-sref"
-            >
+            <Button onClick={handleCreate} disabled={createMutation.isPending} data-testid="button-add-sref">
               {createMutation.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Plus className="h-4 w-4" />}
             </Button>
           </div>
@@ -243,7 +250,7 @@ export default function StylesPage() {
           <input
             value={newDesc}
             onChange={e => setNewDesc(e.target.value)}
-            placeholder="Описание стиля (напр. Morning Monsters — animated red/green/black style)"
+            placeholder="Описание стиля (напр. Animated Monochromatic Tension — dark, red accents)"
             className="rounded-md border border-border bg-background px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-primary/50"
             data-testid="input-sref-description"
           />
@@ -256,14 +263,6 @@ export default function StylesPage() {
             data-testid="input-sref-tags"
           />
 
-          <input
-            value={newPreviewUrl}
-            onChange={e => setNewPreviewUrl(e.target.value)}
-            placeholder="URL превью (необязательно — вставьте ссылку на изображение)"
-            className="rounded-md border border-border bg-background px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-primary/50"
-            data-testid="input-sref-preview-url"
-          />
-
           <p className="text-xs text-muted-foreground">
             Найти коды можно на{" "}
             <a
@@ -273,7 +272,9 @@ export default function StylesPage() {
               className="text-primary hover:underline inline-flex items-center gap-0.5"
             >
               Midjourney Explore <ExternalLink className="h-3 w-3" />
-            </a>. Правый клик по картинке → "Копировать адрес изображения" — вставьте в поле URL.
+            </a>.
+            После добавления — загрузи скриншот стиля через кнопку{" "}
+            <Upload className="h-3 w-3 inline" /> в карточке.
           </p>
         </CardContent>
       </Card>
