@@ -250,8 +250,8 @@ Respond ONLY with JSON: {"score": 7, "hasCaptionText": false, "isGeneric": false
   }
 }
 
-function getFallbackTopics() {
-  return [
+function getFallbackTopics(excludeTopics: string[] = []) {
+  const all = [
     { title: "Отряд 731 — Японская фабрика смерти", description: "3000 учёных проводили эксперименты над живыми людьми в Маньчжурии (1937-1945). США дали им иммунитет за данные.", key_facts: ["3000 учёных", "Маньчжурия 1937-1945", "10 000+ жертв", "США дали иммунитет"], viral_potential: 5, structure_type: "shock", atmosphere: "dark", why_viral: "Шок + моральная дилемма" },
     { title: "Тускиги — США травили людей 40 лет", description: "С 1932 года правительство США намеренно не лечило 399 чернокожих мужчин с сифилисом, чтобы изучить болезнь. Им врали до 1972 года.", key_facts: ["399 больных", "40 лет обмана", "200 умерло от болезни", "19 детей заразились"], viral_potential: 5, structure_type: "shock", atmosphere: "dark", why_viral: "Государственное предательство" },
     { title: "Болгарский номер 0888 — 3 владельца, 3 трупа", description: "Три разных владельца телефона 0888888 погибли при загадочных обстоятельствах в течение 5 лет. Оператор заблокировал номер без объяснений.", key_facts: ["3 владельца — 3 смерти", "Болгария 2000-е", "Оператор засекретил причину"], viral_potential: 5, structure_type: "shock", atmosphere: "dark", why_viral: "Мистика + реальность" },
@@ -274,6 +274,23 @@ function getFallbackTopics() {
     { title: "Калигула — лошадь сенатор Рима", description: "Римский император Калигула провозгласил своего коня Инцитата сенатором и готовил его к назначению консулом. Лошадь жила во дворце с мраморной конюшней и 18 слугами.", key_facts: ["Рим 37-41 н.э.", "Конь-сенатор Инцитат", "Мраморная конюшня во дворце", "Убит через 4 года правления"], viral_potential: 5, structure_type: "ancient", atmosphere: "absurd", why_viral: "Безумие власти на максимуме" },
     { title: "Спартак — раб поставивший Рим на колени", description: "73-71 год до н.э.: беглый гладиатор Спартак собрал 120 000 рабов и 2 года громил римские легионы. Рим был в панике пока не послали Красса с 6 легионами.", key_facts: ["Капуя, 73 год до н.э.", "120 000 повстанцев", "2 года победной войны", "6 000 рабов распяты вдоль Via Appia"], viral_potential: 5, structure_type: "ancient", atmosphere: "epic", why_viral: "Раб vs Рим — и почти победил" },
   ];
+
+  // Filter out excluded topics, shuffle within each category, take 3 per category
+  const excludeSet = new Set(excludeTopics.map(t => t.toLowerCase()));
+  const filtered = all.filter(t => !excludeSet.has(t.title.toLowerCase()));
+
+  const types = ["shock", "hero", "mystery", "absurd", "triumph", "russia", "ancient"];
+  const result: typeof all = [];
+  for (const type of types) {
+    const byType = filtered.filter(t => t.structure_type === type);
+    // Shuffle
+    for (let i = byType.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [byType[i], byType[j]] = [byType[j], byType[i]];
+    }
+    result.push(...byType.slice(0, 3));
+  }
+  return result;
 }
 
 export async function registerRoutes(
@@ -822,25 +839,37 @@ atmosphere: "dark","mysterious","tense","inspiring","absurd","funny","triumphant
 Ровно 3 темы каждого типа = 21 итого. Верни ТОЛЬКО JSON.`;
 
       let response: any;
-      for (let attempt = 1; attempt <= 4; attempt++) {
-        try {
-          response = await anthropic.messages.create({
-            model: "claude-sonnet-4-6",
-            max_tokens: 8000,
-            temperature: 1.0,
-            messages: [{ role: "user", content: TOPIC_GENERATION_PROMPT }],
-          });
-          break;
-        } catch (err: any) {
-          const isOverloaded = err?.status === 529 || err?.message?.includes("overloaded") || err?.message?.includes("Overloaded");
-          if (isOverloaded && attempt < 4) {
-            console.log(`[TopicGen] Claude overloaded, retry ${attempt}/4 in ${attempt * 4}s...`);
-            await new Promise(r => setTimeout(r, attempt * 4000));
-            continue;
+      const modelsToTry = ["claude-sonnet-4-6", "claude-haiku-4-5"];
+      let modelUsed = modelsToTry[0];
+      outerLoop:
+      for (const model of modelsToTry) {
+        modelUsed = model;
+        for (let attempt = 1; attempt <= 3; attempt++) {
+          try {
+            response = await anthropic.messages.create({
+              model,
+              max_tokens: model.includes("haiku") ? 6000 : 8000,
+              temperature: 1.0,
+              messages: [{ role: "user", content: TOPIC_GENERATION_PROMPT }],
+            });
+            console.log(`[TopicGen] Success with model=${model} attempt=${attempt}`);
+            break outerLoop;
+          } catch (err: any) {
+            const isOverloaded = err?.status === 529 || err?.message?.includes("overloaded") || err?.message?.includes("Overloaded");
+            if (isOverloaded && attempt < 3) {
+              console.log(`[TopicGen] ${model} overloaded, retry ${attempt}/3 in ${attempt * 3}s...`);
+              await new Promise(r => setTimeout(r, attempt * 3000));
+              continue;
+            }
+            if (isOverloaded) {
+              console.log(`[TopicGen] ${model} exhausted, trying next model...`);
+              break; // try next model
+            }
+            throw err;
           }
-          throw err;
         }
       }
+      if (!response) throw new Error("All Claude models overloaded");
 
       const content =
         response.content.filter((b: any) => b.type === "text").map((b: any) => b.text).join("");
@@ -875,7 +904,7 @@ atmosphere: "dark","mysterious","tense","inspiring","absurd","funny","triumphant
 
       if (!parsedOk || topicsArr.length === 0) {
         console.error("No valid JSON found in Claude response. First 500 chars:", content.slice(0, 500));
-        return res.json({ success: false, message: "AI did not return valid JSON", topics: getFallbackTopics() });
+        return res.json({ success: false, message: "AI did not return valid JSON", topics: getFallbackTopics(allExcluded) });
       }
 
       // Validate and sanitize each topic
@@ -895,13 +924,13 @@ atmosphere: "dark","mysterious","tense","inspiring","absurd","funny","triumphant
       console.log(`Topics generated: ${sanitized.length} items, types: ${sanitized.map((t: any) => t.structure_type).join(",")}`);
 
       if (sanitized.length === 0) {
-        return res.json({ success: false, message: "No valid topics after sanitization", topics: getFallbackTopics() });
+        return res.json({ success: false, message: "No valid topics after sanitization", topics: getFallbackTopics(allExcluded) });
       }
 
       res.json({ success: true, topics: sanitized });
     } catch (error: any) {
       console.error("Error generating topics:", error);
-      res.json({ success: false, message: error.message || "Failed to generate topics", topics: getFallbackTopics() });
+      res.json({ success: false, message: error.message || "Failed to generate topics", topics: getFallbackTopics(allExcluded) });
     }
   });
 
