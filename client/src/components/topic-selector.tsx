@@ -112,7 +112,7 @@ export function TopicSelector({ onSelect, onSelectBatch }: TopicSelectorProps) {
       const allExcluded = [...new Set([...rejectedTopics, ...topics.map(t => t.title)])];
       const res = await apiRequest("POST", "/api/topics/generate", {
         category: "mixed",
-        excludeTopics: allExcluded.slice(-60),
+        excludeTopics: allExcluded.slice(-200),
         dislikedPatterns: disliked,
         preferredPatterns: liked,
       });
@@ -120,7 +120,13 @@ export function TopicSelector({ onSelect, onSelectBatch }: TopicSelectorProps) {
     },
     onSuccess: (data: { success: boolean; topics: TopicItem[]; message?: string }) => {
       if (data.topics && Array.isArray(data.topics) && data.topics.length > 0) {
-        const newRejected = [...new Set([...rejectedTopics, ...topics.map(t => t.title)])];
+        // Save both old screen topics AND new incoming topics to rejected list immediately
+        // so they survive page navigation and never come back
+        const newRejected = [...new Set([
+          ...rejectedTopics,
+          ...topics.map(t => t.title),
+          ...data.topics.map(t => t.title),
+        ])];
         setRejectedTopics(newRejected);
         saveRejectedToStorage(newRejected);
         setTopics(data.topics);
