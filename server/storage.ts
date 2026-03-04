@@ -1,5 +1,5 @@
 import { db } from "./db";
-import { projects, productionStatus, srefPresets, type Project, type ProductionStatus, type SrefPreset, type InsertSrefPreset } from "@shared/schema";
+import { projects, productionStatus, srefPresets, nbStylePresets, type Project, type ProductionStatus, type SrefPreset, type InsertSrefPreset, type NbStylePreset, type InsertNbStylePreset } from "@shared/schema";
 import { eq, desc } from "drizzle-orm";
 
 export interface IStorage {
@@ -16,6 +16,11 @@ export interface IStorage {
   createSrefPreset(data: InsertSrefPreset): Promise<SrefPreset>;
   updateSrefPreset(id: number, data: Partial<InsertSrefPreset>): Promise<SrefPreset | undefined>;
   deleteSrefPreset(id: number): Promise<void>;
+  getNbStylePresets(): Promise<NbStylePreset[]>;
+  getNbStylePreset(id: number): Promise<NbStylePreset | undefined>;
+  createNbStylePreset(data: InsertNbStylePreset): Promise<NbStylePreset>;
+  updateNbStylePreset(id: number, data: Partial<InsertNbStylePreset>): Promise<NbStylePreset | undefined>;
+  deleteNbStylePreset(id: number): Promise<void>;
 }
 
 export class DatabaseStorage implements IStorage {
@@ -102,6 +107,33 @@ export class DatabaseStorage implements IStorage {
 
   async deleteSrefPreset(id: number): Promise<void> {
     await db.delete(srefPresets).where(eq(srefPresets.id, id));
+  }
+
+  async getNbStylePresets(): Promise<NbStylePreset[]> {
+    return db.select().from(nbStylePresets).orderBy(desc(nbStylePresets.createdAt));
+  }
+
+  async getNbStylePreset(id: number): Promise<NbStylePreset | undefined> {
+    const [preset] = await db.select().from(nbStylePresets).where(eq(nbStylePresets.id, id));
+    return preset;
+  }
+
+  async createNbStylePreset(data: InsertNbStylePreset): Promise<NbStylePreset> {
+    const [created] = await db.insert(nbStylePresets).values(data).returning();
+    return created;
+  }
+
+  async updateNbStylePreset(id: number, data: Partial<InsertNbStylePreset>): Promise<NbStylePreset | undefined> {
+    const [updated] = await db
+      .update(nbStylePresets)
+      .set(data)
+      .where(eq(nbStylePresets.id, id))
+      .returning();
+    return updated;
+  }
+
+  async deleteNbStylePreset(id: number): Promise<void> {
+    await db.delete(nbStylePresets).where(eq(nbStylePresets.id, id));
   }
 }
 

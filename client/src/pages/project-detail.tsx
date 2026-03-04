@@ -37,7 +37,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
-import type { Project, Scenario, SrefPreset } from "@shared/schema";
+import type { Project, Scenario, SrefPreset, NbStylePreset } from "@shared/schema";
 import { Link } from "wouter";
 
 export default function ProjectDetail() {
@@ -621,13 +621,21 @@ function TimingsReadySection({
   const [selectedSrefCode, setSelectedSrefCodeState] = useState<string | null>(project.selectedSrefCode || null);
   const [autoSelectLoading, setAutoSelectLoading] = useState(false);
   const [autoSelectedPreset, setAutoSelectedPreset] = useState<{ code: string; description: string } | null>(null);
+  const [selectedNbStyleId, setSelectedNbStyleId] = useState<number | null>(project.selectedNbStyleId || null);
+  const [nbAutoSelectLoading, setNbAutoSelectLoading] = useState(false);
+  const [nbAutoSelectedPreset, setNbAutoSelectedPreset] = useState<NbStylePreset | null>(null);
 
   const { data: srefPresets = [] } = useQuery<SrefPreset[]>({
     queryKey: ["/api/sref-presets"],
     enabled: imageGenerator === "midjourney",
   });
 
-  const saveGeneratorSettings = async (updates: { imageGenerator?: string; mjSpeed?: string; selectedSrefCode?: string | null }) => {
+  const { data: nbStylePresets = [] } = useQuery<NbStylePreset[]>({
+    queryKey: ["/api/nb-style-presets"],
+    enabled: imageGenerator === "nano_banana",
+  });
+
+  const saveGeneratorSettings = async (updates: { imageGenerator?: string; mjSpeed?: string; selectedSrefCode?: string | null; selectedNbStyleId?: number | null }) => {
     try {
       await apiRequest("PATCH", `/api/projects/${projectId}/generator-settings`, updates);
       queryClient.invalidateQueries({ queryKey: ["/api/projects", projectId] });
@@ -670,6 +678,33 @@ function TimingsReadySection({
       toast({ title: "Ошибка", description: err.message, variant: "destructive" });
     } finally {
       setAutoSelectLoading(false);
+    }
+  };
+
+  const handleNbStyleChange = (val: string) => {
+    const id = val === "__none__" ? null : Number(val);
+    setSelectedNbStyleId(id);
+    setNbAutoSelectedPreset(null);
+    saveGeneratorSettings({ selectedNbStyleId: id });
+  };
+
+  const handleNbAutoSelect = async () => {
+    setNbAutoSelectLoading(true);
+    try {
+      const res = await apiRequest("POST", "/api/nb-style-auto-select", { projectId });
+      const data = await res.json();
+      if (data.preset) {
+        setSelectedNbStyleId(data.preset.id);
+        setNbAutoSelectedPreset(data.preset);
+        saveGeneratorSettings({ selectedNbStyleId: data.preset.id });
+        toast({ title: "Стиль подобран!", description: `${data.preset.name}${data.reason ? " — " + data.reason : ""}` });
+      } else {
+        toast({ title: "Стиль не найден", description: data.message, variant: "destructive" });
+      }
+    } catch (err: any) {
+      toast({ title: "Ошибка", description: err.message, variant: "destructive" });
+    } finally {
+      setNbAutoSelectLoading(false);
     }
   };
 
@@ -844,7 +879,84 @@ function TimingsReadySection({
           </div>
 
           {imageGenerator === "nano_banana" && (
-            <p className="text-xs text-muted-foreground">Быстро, дёшево. Хорошее качество для большинства тем.</p>
+            <div className="flex flex-col gap-3">
+              <p className="text-xs text-muted-foreground">Быстро, дёшево. Хорошее качество для большинства тем.</p>
+
+              <div className="flex flex-col gap-1.5">
+                <div className="flex items-center justify-between">
+                  <label className="text-xs text-muted-foreground">Визуальный стиль (референс)</label>
+                  <Link href="/styles">
+                    <button className="text-xs text-primary hover:underline">Управление стилями →</button>
+                  </Link>
+                </div>
+
+                <div className="flex gap-2">
+                  <Select
+                    value={selectedNbStyleId ? String(selectedNbStyleId) : "__none__"}
+                    onValueChange={handleNbStyleChange}
+                  >
+                    <SelectTrigger className="flex-1 h-9 text-sm" data-testid="select-nb-style">
+                      <SelectValue placeholder="Без стиля (только текстовый промпт)" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="__none__">Без стиля (текстовый промпт)</SelectItem>
+                      {nbStylePresets.map(p => (
+                        <SelectItem key={p.id} value={String(p.id)}>
+                          {p.name}{p.atmosphere ? ` — ${p.atmosphere}` : ""}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={handleNbAutoSelect}
+                    disabled={nbAutoSelectLoading || nbStylePresets.length === 0}
+                    data-testid="button-nb-style-auto-select"
+                    className="shrink-0"
+                    title="Claude подберёт стиль по теме проекта"
+                  >
+                    {nbAutoSelectLoading ? <Loader2 className="h-3 w-3 animate-spin" /> : <Sparkles className="h-3 w-3" />}
+                  </Button>
+                </div>
+
+                {nbAutoSelectedPreset && (
+                  <p className="text-xs text-green-400">
+                    Клод выбрал: {nbAutoSelectedPreset.name}
+                    {nbAutoSelectedPreset.atmosphere ? ` — ${nbAutoSelectedPreset.atmosphere}` : ""}
+                  </p>
+                )}
+
+                {selectedNbStyleId && (() => {
+                  const preset = nbStylePresets.find(p => p.id === selectedNbStyleId);
+                  if (!preset) return null;
+                  return (
+                    <div className="flex items-start gap-3 p-2 rounded-md bg-muted/30">
+                      <img
+                        src={preset.imageUrl}
+                        alt={preset.name}
+                        className="h-14 w-10 object-cover rounded shrink-0"
+                      />
+                      <div className="flex-1 min-w-0">
+                        <p className="text-xs font-medium">{preset.name}</p>
+                        {preset.colorPalette && <p className="text-xs text-muted-foreground mt-0.5">{preset.colorPalette}</p>}
+                        <div className="flex flex-wrap gap-1 mt-1">
+                          {(preset.tags || []).slice(0, 3).map(tag => (
+                            <span key={tag} className="text-xs bg-muted px-1.5 py-0.5 rounded">{tag}</span>
+                          ))}
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })()}
+
+                {nbStylePresets.length === 0 && (
+                  <p className="text-xs text-muted-foreground">
+                    Нет стилей. <Link href="/styles"><span className="text-primary cursor-pointer hover:underline">Добавьте референсы</span></Link> на странице Стили.
+                  </p>
+                )}
+              </div>
+            </div>
           )}
 
           {imageGenerator === "midjourney" && (

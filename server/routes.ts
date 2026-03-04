@@ -15,7 +15,7 @@ import {
   checkCredits,
   runConcurrent,
 } from "./kieai";
-import { insertSrefPresetSchema } from "@shared/schema";
+import { insertSrefPresetSchema, insertNbStylePresetSchema } from "@shared/schema";
 import multer from "multer";
 import OpenAI from "openai";
 import fs from "fs";
@@ -24,6 +24,12 @@ import ffmpeg from "fluent-ffmpeg";
 import { uploadVideoToStorage, getSignedDownloadUrl, videoExistsInStorage } from "./video-storage";
 
 const cancelledProjects = new Set<number>();
+
+function getServerBaseUrl(): string {
+  if (process.env.REPLIT_DEV_DOMAIN) return `https://${process.env.REPLIT_DEV_DOMAIN}`;
+  if (process.env.REPLIT_DOMAINS) return `https://${process.env.REPLIT_DOMAINS.split(",")[0]}`;
+  return `http://localhost:5000`;
+}
 
 async function perplexitySearch(key: string, query: string, label: string): Promise<string> {
   try {
@@ -2249,11 +2255,12 @@ Output format: ONE paragraph, English only, 2-3 sentences maximum. Do NOT includ
       const id = parseInt(req.params.id);
       if (isNaN(id)) return res.status(400).json({ message: "Invalid project ID" });
 
-      const { imageGenerator, mjSpeed, selectedSrefCode } = req.body;
+      const { imageGenerator, mjSpeed, selectedSrefCode, selectedNbStyleId } = req.body;
       const updates: Record<string, any> = {};
       if (imageGenerator !== undefined) updates.imageGenerator = imageGenerator;
       if (mjSpeed !== undefined) updates.mjSpeed = mjSpeed;
       if ("selectedSrefCode" in req.body) updates.selectedSrefCode = selectedSrefCode ?? null;
+      if ("selectedNbStyleId" in req.body) updates.selectedNbStyleId = selectedNbStyleId ?? null;
 
       const project = await storage.updateProject(id, updates);
       res.json(project);
@@ -2501,6 +2508,176 @@ Rules:
     }
   });
 
+  // ─── NB Style Presets CRUD ───────────────────────────────────────────────────
+
+  app.get("/api/nb-style-presets", async (_req, res) => {
+    try {
+      const presets = await storage.getNbStylePresets();
+      res.json(presets);
+    } catch (error: any) {
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  app.patch("/api/nb-style-presets/:id", async (req, res) => {
+    try {
+      const id = parseInt(req.params.id);
+      if (isNaN(id)) return res.status(400).json({ message: "Invalid preset ID" });
+      const preset = await storage.updateNbStylePreset(id, req.body);
+      if (!preset) return res.status(404).json({ message: "Preset not found" });
+      res.json(preset);
+    } catch (error: any) {
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  app.delete("/api/nb-style-presets/:id", async (req, res) => {
+    try {
+      const id = parseInt(req.params.id);
+      if (isNaN(id)) return res.status(400).json({ message: "Invalid preset ID" });
+      const preset = await storage.getNbStylePreset(id);
+      if (preset?.imageUrl?.startsWith("/uploads/")) {
+        const filePath = path.join(process.cwd(), preset.imageUrl);
+        if (fs.existsSync(filePath)) fs.unlinkSync(filePath);
+      }
+      await storage.deleteNbStylePreset(id);
+      res.json({ success: true });
+    } catch (error: any) {
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  app.post("/api/nb-style-presets/analyze-image", imageUpload.single("image"), async (req, res) => {
+    try {
+      if (!req.file) return res.status(400).json({ message: "No image file provided" });
+
+      const nbStylesDir = path.join(process.cwd(), "uploads", "nb-styles");
+      if (!fs.existsSync(nbStylesDir)) fs.mkdirSync(nbStylesDir, { recursive: true });
+
+      const imageBuffer = fs.readFileSync(req.file.path);
+      const base64Image = imageBuffer.toString("base64");
+      const mimeType = req.file.mimetype as "image/jpeg" | "image/png" | "image/webp" | "image/gif";
+
+      const openaiClient = new OpenAI({ apiKey: process.env.OPENAI_API_KEY });
+
+      const visionPromptText = `You are analyzing a visual style reference / moodboard image for AI image generation.
+Analyze the visual style and return ONLY valid JSON (no markdown, no code blocks):
+{
+  "name": "Short evocative style name (3-5 words, in Russian)",
+  "description": "2-3 sentence description of the visual style in Russian: color palette, lighting, composition principles, mood",
+  "colorPalette": "Main colors as comma-separated list in Russian (e.g. 'тёмно-синий, янтарный, чёрный')",
+  "atmosphere": "ONE word in Russian describing the mood: меланхолия | тревога | вдохновение | мистика | напряжение | тоска | торжество | тишина | ужас | надежда",
+  "tags": ["tag1", "tag2", "tag3", "tag4"]
+}
+
+Rules:
+- name: creative, evocative, in Russian
+- tags: 4-6 short descriptive tags in Russian (e.g. "силуэты", "минимализм", "тёмный", "закат", "нуар")
+- Focus on what makes this style UNIQUE visually
+- Respond with ONLY the JSON object`;
+
+      const visionResult = await openaiClient.chat.completions.create({
+        model: "gpt-4o-mini",
+        max_tokens: 500,
+        messages: [{
+          role: "user",
+          content: [
+            { type: "image_url", image_url: { url: `data:${mimeType};base64,${base64Image}`, detail: "low" } },
+            { type: "text", text: visionPromptText },
+          ],
+        }],
+      });
+
+      const rawText = visionResult.choices[0]?.message?.content?.trim() || "{}";
+      let extracted: { name: string; description: string; colorPalette: string; atmosphere: string; tags: string[] };
+      try {
+        extracted = JSON.parse(rawText);
+      } catch {
+        const match = rawText.match(/\{[\s\S]*\}/);
+        extracted = match ? JSON.parse(match[0]) : { name: "Новый стиль", description: "", colorPalette: "", atmosphere: "", tags: [] };
+      }
+
+      // Save image file
+      const ext = path.extname(req.file.originalname) || ".jpg";
+      const tmpFileName = `nb_tmp_${Date.now()}${ext}`;
+      const tmpPath = path.join(nbStylesDir, tmpFileName);
+      fs.copyFileSync(req.file.path, tmpPath);
+      fs.unlinkSync(req.file.path);
+
+      const preset = await storage.createNbStylePreset({
+        name: extracted.name || "Новый стиль",
+        description: extracted.description || "",
+        colorPalette: extracted.colorPalette || "",
+        atmosphere: extracted.atmosphere || "",
+        tags: Array.isArray(extracted.tags) ? extracted.tags : [],
+        imageUrl: `/uploads/nb-styles/${tmpFileName}`,
+      });
+
+      // Rename with real ID
+      const finalFileName = `nb_${preset.id}_style${ext}`;
+      const finalPath = path.join(nbStylesDir, finalFileName);
+      fs.renameSync(tmpPath, finalPath);
+      const updated = await storage.updateNbStylePreset(preset.id, { imageUrl: `/uploads/nb-styles/${finalFileName}` });
+
+      res.json(updated);
+    } catch (error: any) {
+      console.error("NB style analyze-image error:", error);
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  app.post("/api/nb-style-auto-select", async (req, res) => {
+    try {
+      const { projectId } = req.body;
+      if (!projectId) return res.status(400).json({ message: "projectId required" });
+
+      const project = await storage.getProject(Number(projectId));
+      if (!project) return res.status(404).json({ message: "Project not found" });
+
+      const presets = await storage.getNbStylePresets();
+      if (presets.length === 0) return res.status(404).json({ message: "No NB style presets found" });
+
+      const presetsText = presets.map(p =>
+        `ID ${p.id}: "${p.name}" | Палитра: ${p.colorPalette} | Атмосфера: ${p.atmosphere} | Теги: ${(p.tags || []).join(", ")} | Описание: ${p.description}`
+      ).join("\n");
+
+      const scenario = project.scenario as any;
+      const projectAtmosphere = scenario?.atmosphere || "";
+      const structureType = scenario?.structure_type || "";
+
+      const autoSelectResponse = await anthropic.messages.create({
+        model: "claude-haiku-4-5",
+        max_tokens: 200,
+        messages: [{
+          role: "user",
+          content: `Тема проекта: "${project.topic}"
+Атмосфера: ${projectAtmosphere}
+Структура: ${structureType}
+
+Доступные NB стили:
+${presetsText}
+
+Выбери ОДИН стиль который лучше всего подходит по настроению, цветовой палитре и атмосфере для этой темы.
+Ответь ТОЛЬКО JSON: {"id": <число>, "reason": "<1 предложение почему>"}`
+        }],
+      });
+
+      const content = autoSelectResponse.content[0]?.type === "text" ? autoSelectResponse.content[0].text : "";
+      const match = content.match(/\{[\s\S]*\}/);
+      if (!match) return res.status(500).json({ message: "Could not parse auto-select response" });
+
+      const { id, reason } = JSON.parse(match[0]);
+      const selected = presets.find(p => p.id === Number(id));
+      if (!selected) return res.status(404).json({ message: "Selected preset not found" });
+
+      await storage.updateProject(Number(projectId), { selectedNbStyleId: selected.id });
+      res.json({ preset: selected, reason });
+    } catch (error: any) {
+      console.error("NB style auto-select error:", error);
+      res.status(500).json({ message: error.message });
+    }
+  });
+
   return httpServer;
 }
 
@@ -2515,6 +2692,16 @@ async function generateImagesProcess(projectId: number) {
     const mjSpeed = (project.mjSpeed || "relaxed") as "relaxed" | "fast" | "turbo";
     const selectedSrefCode = project.selectedSrefCode || undefined;
     const useMidjourney = imageGenerator === "midjourney";
+
+    // NB style reference image
+    let nbStyleImageUrl: string | undefined;
+    if (!useMidjourney && project.selectedNbStyleId) {
+      const nbStyle = await storage.getNbStylePreset(project.selectedNbStyleId);
+      if (nbStyle?.imageUrl) {
+        nbStyleImageUrl = nbStyle.imageUrl;
+        console.log(`[Images] Using NB style reference: "${nbStyle.name}" (${nbStyleImageUrl})`);
+      }
+    }
 
     const scenario = project.scenario as any;
     const allScenes = scenario.scenes || [];
@@ -2598,10 +2785,13 @@ async function generateImagesProcess(projectId: number) {
 
       // Nano Banana: with Vision quality check
       const VISION_RETRIES = 1;
+      const nbRefImages = nbStyleImageUrl
+        ? [`${getServerBaseUrl()}${nbStyleImageUrl}`]
+        : [];
       for (let attempt = 0; attempt <= MAX_RETRIES + VISION_RETRIES; attempt++) {
         if (isCancelled()) return;
         try {
-          const url = await generateImage(prompt, "9:16");
+          const url = await generateImage(prompt, "9:16", nbRefImages);
 
           // Claude Vision quality check
           const review = await reviewImageQuality(url, prompt);

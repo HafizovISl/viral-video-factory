@@ -19,6 +19,7 @@ export const projects = pgTable("projects", {
   imageGenerator: text("image_generator").default("nano_banana"),
   mjSpeed: text("mj_speed").default("relaxed"),
   selectedSrefCode: text("selected_sref_code"),
+  selectedNbStyleId: integer("selected_nb_style_id"),
   createdAt: timestamp("created_at").default(sql`CURRENT_TIMESTAMP`).notNull(),
   updatedAt: timestamp("updated_at").default(sql`CURRENT_TIMESTAMP`).notNull(),
 });
@@ -94,6 +95,25 @@ export const insertProductionStatusSchema = createInsertSchema(productionStatus)
 
 export type InsertProductionStatus = z.infer<typeof insertProductionStatusSchema>;
 export type ProductionStatus = typeof productionStatus.$inferSelect;
+
+export const nbStylePresets = pgTable("nb_style_presets", {
+  id: serial("id").primaryKey(),
+  name: text("name").notNull(),
+  description: text("description").notNull(),
+  tags: text("tags").array().default(sql`'{}'::text[]`),
+  imageUrl: text("image_url").notNull(),
+  colorPalette: text("color_palette"),
+  atmosphere: text("atmosphere"),
+  createdAt: timestamp("created_at").default(sql`CURRENT_TIMESTAMP`).notNull(),
+});
+
+export const insertNbStylePresetSchema = createInsertSchema(nbStylePresets).omit({
+  id: true,
+  createdAt: true,
+});
+
+export type InsertNbStylePreset = z.infer<typeof insertNbStylePresetSchema>;
+export type NbStylePreset = typeof nbStylePresets.$inferSelect;
 
 export const srefPresets = pgTable("sref_presets", {
   id: serial("id").primaryKey(),
