@@ -609,6 +609,7 @@ export async function registerRoutes(
   });
 
   app.post("/api/topics/generate", async (req, res) => {
+    let allExcluded: string[] = [];
     try {
       const { category = "mixed", excludeTopics = [], dislikedPatterns = [], preferredPatterns = [] } = req.body;
 
@@ -620,7 +621,7 @@ export async function registerRoutes(
         .map((p) => p.topic)
         .filter(Boolean);
 
-      const allExcluded = [...new Set([...usedTopics, ...(Array.isArray(excludeTopics) ? excludeTopics : [])])];
+      allExcluded = [...new Set([...usedTopics, ...(Array.isArray(excludeTopics) ? excludeTopics : [])])];
       const excludedBlock = allExcluded.length > 0
         ? `\n\nЗАПРЕЩЁННЫЕ ТЕМЫ (уже показаны или использованы — НЕ предлагай их и ПОХОЖИЕ на них):\n${allExcluded.map((t) => `- "${t}"`).join("\n")}\n\nВАЖНО: Не предлагай темы даже БЛИЗКИЕ по смыслу к запрещённым! Если показана тема про Эйхмана — не предлагай другие темы про охоту на нацистов. Если показана Кольская скважина — не предлагай другие темы про глубокие раскопки. Ищи ПРИНЦИПИАЛЬНО ДРУГИЕ события.`
         : "";
@@ -909,30 +910,56 @@ atmosphere: "dark","mysterious","tense","inspiring","absurd","funny","triumphant
         response.content.filter((b: any) => b.type === "text").map((b: any) => b.text).join("");
 
       // Extract JSON - handle markdown code blocks and both object/array formats
-      const stripped = content.replace(/```json\s*/g, "").replace(/```\s*/g, "").trim();
+      const stripped = content.replace(/```json\s*/gi, "").replace(/```\s*/g, "").trim();
 
       let topicsArr: any[] = [];
       let parsedOk = false;
 
-      // Try object format first: {"topics": [...]}
-      const objMatch = stripped.match(/\{[\s\S]*\}/);
-      if (objMatch) {
+      // Helper: try to parse as {topics:[]} or plain array, return array or null
+      const tryParse = (s: string): any[] | null => {
         try {
-          const data = JSON.parse(objMatch[0]);
-          let arr = data.topics;
-          if (typeof arr === "string") { try { arr = JSON.parse(arr); } catch {} }
-          if (Array.isArray(arr) && arr.length > 0) { topicsArr = arr; parsedOk = true; }
+          const d = JSON.parse(s);
+          if (Array.isArray(d) && d.length > 0) return d;
+          if (d && Array.isArray(d.topics) && d.topics.length > 0) return d.topics;
         } catch {}
+        return null;
+      };
+
+      // 1. Try direct parse of the stripped string
+      const direct = tryParse(stripped);
+      if (direct) { topicsArr = direct; parsedOk = true; }
+
+      // 2. Extract the outermost {...} using a bracket scanner (handles greedy regex issues)
+      if (!parsedOk) {
+        const start = stripped.indexOf("{");
+        if (start !== -1) {
+          let depth = 0;
+          let end = -1;
+          for (let i = start; i < stripped.length; i++) {
+            if (stripped[i] === "{") depth++;
+            else if (stripped[i] === "}") { depth--; if (depth === 0) { end = i; break; } }
+          }
+          if (end !== -1) {
+            const result = tryParse(stripped.slice(start, end + 1));
+            if (result) { topicsArr = result; parsedOk = true; }
+          }
+        }
       }
 
-      // Fallback: try array format directly: [{"title": ...}, ...]
+      // 3. Extract the outermost [...] using a bracket scanner
       if (!parsedOk) {
-        const arrMatch = stripped.match(/\[[\s\S]*\]/);
-        if (arrMatch) {
-          try {
-            const arr = JSON.parse(arrMatch[0]);
-            if (Array.isArray(arr) && arr.length > 0) { topicsArr = arr; parsedOk = true; }
-          } catch {}
+        const start = stripped.indexOf("[");
+        if (start !== -1) {
+          let depth = 0;
+          let end = -1;
+          for (let i = start; i < stripped.length; i++) {
+            if (stripped[i] === "[") depth++;
+            else if (stripped[i] === "]") { depth--; if (depth === 0) { end = i; break; } }
+          }
+          if (end !== -1) {
+            const result = tryParse(stripped.slice(start, end + 1));
+            if (result) { topicsArr = result; parsedOk = true; }
+          }
         }
       }
 
