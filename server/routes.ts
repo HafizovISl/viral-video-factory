@@ -25,13 +25,10 @@ import { uploadVideoToStorage, getSignedDownloadUrl, videoExistsInStorage } from
 
 const cancelledProjects = new Set<number>();
 
-async function getPerplexityInsights(): Promise<string> {
-  const key = process.env.PERPLEXITY_API_KEY;
-  if (!key) return "";
-
+async function perplexitySearch(key: string, query: string, label: string): Promise<string> {
   try {
     const controller = new AbortController();
-    const perplexityTimeout = setTimeout(() => controller.abort(), 12000);
+    const timer = setTimeout(() => controller.abort(), 14000);
     let resp: Response;
     try {
       resp = await fetch("https://api.perplexity.ai/chat/completions", {
@@ -40,36 +37,67 @@ async function getPerplexityInsights(): Promise<string> {
         signal: controller.signal,
         body: JSON.stringify({
           model: "sonar",
-          max_tokens: 800,
-          messages: [
-            {
-              role: "user",
-              content: "Find 8-10 specific obscure historical events or facts that went viral on TikTok/YouTube Shorts/Reels recently (2024-2025). Focus on: shocking lesser-known history, unexpected paradoxes, government cover-ups, heroic stories with ironic endings, bizarre historical facts. List each as: Title + 1-2 sentence description with specific dates/numbers/names. No well-known topics like Titanic, Chernobyl, Hitler.",
-            },
-          ],
+          max_tokens: 500,
+          messages: [{ role: "user", content: query }],
         }),
       });
     } finally {
-      clearTimeout(perplexityTimeout);
+      clearTimeout(timer);
     }
-
-    if (!resp.ok) {
-      console.error("Perplexity API error:", resp.status, await resp.text());
-      return "";
-    }
-
+    if (!resp.ok) { console.error(`[Perplexity:${label}] error`, resp.status); return ""; }
     const data: any = await resp.json();
-    const text = data?.choices?.[0]?.message?.content?.trim();
-    if (!text) return "";
-
-    console.log("[Perplexity] Got insights, length:", text.length);
-
-    return `\n\n═══════════════════════════════════════════════════\nLIVE WEB RESEARCH — АКТУАЛЬНЫЕ ВИРУСНЫЕ ТЕМЫ (Perplexity):\n═══════════════════════════════════════════════════\n${text.slice(0, 1200)}\n\nКАК ИСПОЛЬЗОВАТЬ: Эти реальные данные показывают что сейчас заходит аудитории. Найди ПОХОЖИЕ по уровню шока/парадокса истории, но ДРУГИЕ события (не копируй упомянутые здесь).`;
-
+    const text = data?.choices?.[0]?.message?.content?.trim() ?? "";
+    console.log(`[Perplexity:${label}] ${text.length} chars`);
+    return text ? `[${label}]\n${text.slice(0, 700)}` : "";
   } catch (err) {
-    console.error("Perplexity insights failed:", err);
+    console.error(`[Perplexity:${label}] failed:`, err);
     return "";
   }
+}
+
+async function getPerplexityInsights(): Promise<string> {
+  const key = process.env.PERPLEXITY_API_KEY;
+  if (!key) return "";
+
+  const today = new Date().toISOString().slice(0, 10);
+
+  const searches: [string, string][] = [
+    [
+      `Today is ${today}. Find 3-4 obscure historical military or government cover-up stories that are currently going viral on TikTok/YouTube Shorts in 2025. Provide specific event names, dates, numbers. No Chernobyl, Titanic, WWII generals.`,
+      "ВОЕННЫЕ/ГОССЕКРЕТЫ"
+    ],
+    [
+      `Today is ${today}. Find 3-4 shocking medical or scientific experiments from history that went viral on Reels/TikTok in 2025. Be specific: names, dates, countries, victim counts. Avoid well-known Tuskegee or Unit 731.`,
+      "МЕДИЦИНА/НАУКА"
+    ],
+    [
+      `Today is ${today}. Find 3-4 bizarre or absurd historical events (weird wars, animals changing history, insane political decisions) going viral on YouTube Shorts/TikTok in 2025. Very specific facts only.`,
+      "АБСУРД/СТРАННОЕ"
+    ],
+    [
+      `Today is ${today}. Find 3-4 obscure USSR or Russian Empire secrets and events (NOT Stalin/Gulag in general) that are trending on TikTok/Shorts in 2025. Specific operations, accidents, cover-ups with exact dates and numbers.`,
+      "РОССИЯ/СССР"
+    ],
+    [
+      `Today is ${today}. Find 3-4 forgotten heroes or tragic irony stories from history (people who saved thousands but died in obscurity, or were punished for their heroism) trending on TikTok/Shorts in 2025. Specific names and facts.`,
+      "ГЕРОИ/ИРОНИЯ СУДЬБЫ"
+    ],
+  ];
+
+  const results = await Promise.all(
+    searches.map(([query, label]) => perplexitySearch(key, query, label))
+  );
+
+  const nonEmpty = results.filter(Boolean);
+  if (nonEmpty.length === 0) return "";
+
+  return `\n\n═══════════════════════════════════════════════════
+LIVE WEB RESEARCH — ЧТО СЕЙЧАС ВИРУСИТСЯ (Perplexity, ${today}):
+Это РЕАЛЬНЫЕ тренды с интернета прямо сейчас. Используй как конкретные СЕМЕНА для тем.
+НЕ КОПИРУЙ эти события — найди похожие по уровню шока, но ДРУГИЕ малоизвестные истории.
+═══════════════════════════════════════════════════
+${nonEmpty.join("\n\n")}
+═══════════════════════════════════════════════════`;
 }
 
 const upload = multer({
