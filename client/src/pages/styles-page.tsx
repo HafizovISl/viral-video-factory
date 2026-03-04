@@ -222,8 +222,10 @@ export default function StylesPage() {
 
   // ── NB style state ──
   const nbUploadRef = useRef<HTMLInputElement>(null);
-  const [nbUploading, setNbUploading] = useState(false);
-  const [nbUploadResult, setNbUploadResult] = useState<NbStylePreset | null>(null);
+  const [nbBatchActive, setNbBatchActive] = useState(false);
+  const [nbBatchTotal, setNbBatchTotal] = useState(0);
+  const [nbBatchDone, setNbBatchDone] = useState(0);
+  const [nbBatchResults, setNbBatchResults] = useState<BatchResult[]>([]);
 
   const { data: srefPresets = [], isLoading: srefLoading } = useQuery<SrefPreset[]>({
     queryKey: ["/api/sref-presets"],
@@ -298,25 +300,44 @@ export default function StylesPage() {
   };
 
   const handleNbFileSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    setNbUploading(true);
-    setNbUploadResult(null);
-    try {
-      const formData = new FormData();
-      formData.append("image", file);
-      const res = await fetch("/api/nb-style-presets/analyze-image", { method: "POST", body: formData });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.message || "Ошибка анализа");
-      setNbUploadResult(data);
-      queryClient.invalidateQueries({ queryKey: ["/api/nb-style-presets"] });
-      toast({ title: "Стиль добавлен!", description: data.name });
-    } catch (err: any) {
-      toast({ title: "Ошибка", description: err.message, variant: "destructive" });
-    } finally {
-      setNbUploading(false);
-      if (nbUploadRef.current) nbUploadRef.current.value = "";
+    const files = Array.from(e.target.files || []);
+    if (!files.length) return;
+
+    setNbBatchActive(true);
+    setNbBatchTotal(files.length);
+    setNbBatchDone(0);
+    setNbBatchResults([]);
+
+    const results: BatchResult[] = [];
+
+    for (const file of files) {
+      try {
+        const formData = new FormData();
+        formData.append("image", file);
+        const res = await fetch("/api/nb-style-presets/analyze-image", { method: "POST", body: formData });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.message || "Ошибка анализа");
+        results.push({ file: file.name, ok: true });
+        queryClient.invalidateQueries({ queryKey: ["/api/nb-style-presets"] });
+      } catch (err: any) {
+        results.push({ file: file.name, ok: false, error: err.message });
+      }
+      setNbBatchDone(prev => prev + 1);
+      setNbBatchResults([...results]);
+      if (files.indexOf(file) < files.length - 1) {
+        await new Promise(r => setTimeout(r, 500));
+      }
     }
+
+    const successCount = results.filter(r => r.ok).length;
+    const failCount = results.filter(r => !r.ok).length;
+    toast({
+      title: successCount > 0 ? `Добавлено ${successCount} стилей` : "Ни один стиль не добавлен",
+      description: failCount > 0 ? `${failCount} файлов не удалось распознать` : undefined,
+      variant: failCount === results.length ? "destructive" : "default",
+    });
+
+    if (nbUploadRef.current) nbUploadRef.current.value = "";
   };
 
   const handleManualCreate = () => {
@@ -467,50 +488,67 @@ export default function StylesPage() {
           <Card className="border-primary/30 bg-primary/5">
             <CardContent className="p-6 flex flex-col items-center gap-4 text-center">
               <div className="flex h-14 w-14 items-center justify-center rounded-full bg-primary/20">
-                {nbUploading ? <Loader2 className="h-7 w-7 text-primary animate-spin" /> : <Palette className="h-7 w-7 text-primary" />}
+                {nbBatchActive && nbBatchDone < nbBatchTotal
+                  ? <Loader2 className="h-7 w-7 text-primary animate-spin" />
+                  : <Palette className="h-7 w-7 text-primary" />}
               </div>
               <div>
                 <h2 className="text-base font-semibold">
-                  {nbUploading ? "Анализирую стиль..." : "Загрузить мудборд / референс"}
+                  {nbBatchActive && nbBatchDone < nbBatchTotal
+                    ? `Анализирую ${nbBatchDone + 1} из ${nbBatchTotal}...`
+                    : "Загрузить мудборды / референсы"}
                 </h2>
                 <p className="text-sm text-muted-foreground mt-1">
-                  {nbUploading
+                  {nbBatchActive && nbBatchDone < nbBatchTotal
                     ? "GPT-4o Vision определяет палитру, атмосферу и теги"
-                    : "Загрузи любое изображение — ИИ автоматически определит стиль и создаст описание"}
+                    : "Выбери одно или несколько изображений — ИИ определит стиль каждого"}
                 </p>
               </div>
+
+              {nbBatchActive && nbBatchTotal > 0 && (
+                <div className="w-full max-w-xs flex flex-col gap-1.5">
+                  <div className="flex justify-between text-xs text-muted-foreground">
+                    <span>{nbBatchDone} из {nbBatchTotal} обработано</span>
+                    <span>{Math.round((nbBatchDone / nbBatchTotal) * 100)}%</span>
+                  </div>
+                  <div className="h-2 rounded-full bg-muted overflow-hidden">
+                    <div
+                      className="h-full bg-primary transition-all duration-300 rounded-full"
+                      style={{ width: `${Math.round((nbBatchDone / nbBatchTotal) * 100)}%` }}
+                    />
+                  </div>
+                  <div className="flex flex-col gap-0.5 mt-1 text-left max-h-24 overflow-y-auto">
+                    {nbBatchResults.map((r, i) => (
+                      <div key={i} className="flex items-center gap-1.5 text-xs">
+                        {r.ok
+                          ? <CheckCircle2 className="h-3 w-3 text-green-500 shrink-0" />
+                          : <XCircle className="h-3 w-3 text-red-500 shrink-0" />}
+                        <span className="truncate text-muted-foreground">{r.file}</span>
+                        {!r.ok && r.error && <span className="text-red-400 shrink-0">— {r.error}</span>}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
 
               <Button
                 size="lg"
                 onClick={() => nbUploadRef.current?.click()}
-                disabled={nbUploading}
+                disabled={nbBatchActive && nbBatchDone < nbBatchTotal}
                 className="w-full max-w-xs"
                 data-testid="button-upload-nb-style"
               >
-                {nbUploading ? <Loader2 className="h-4 w-4 mr-2 animate-spin" /> : <Upload className="h-4 w-4 mr-2" />}
-                {nbUploading ? "Анализирую..." : "Выбрать изображение"}
+                {nbBatchActive && nbBatchDone < nbBatchTotal
+                  ? <><Loader2 className="h-4 w-4 mr-2 animate-spin" />Анализирую...</>
+                  : <><Upload className="h-4 w-4 mr-2" />Выбрать изображения</>}
               </Button>
-              <input ref={nbUploadRef} type="file" accept="image/*" className="hidden" onChange={handleNbFileSelected} data-testid="input-nb-style-image" />
+              <input ref={nbUploadRef} type="file" accept="image/*" multiple className="hidden" onChange={handleNbFileSelected} data-testid="input-nb-style-image" />
 
               <p className="text-xs text-muted-foreground max-w-sm">
-                Подойдёт любой мудборд, арт-референс или стильное изображение. Nano Banana использует его как визуальный ориентир при генерации.
+                Подойдёт любой мудборд, арт-референс или стильное изображение. Можно выбрать сразу несколько файлов.
               </p>
             </CardContent>
           </Card>
-
-          {nbUploadResult && (
-            <Card className="border-green-500/30 bg-green-500/5">
-              <CardContent className="p-4 flex gap-4 items-start">
-                <CheckCircle2 className="h-5 w-5 text-green-500 shrink-0 mt-0.5" />
-                <div className="flex-1 min-w-0">
-                  <p className="text-sm font-semibold text-green-400">Стиль добавлен!</p>
-                  <p className="text-sm font-bold mt-1">{nbUploadResult.name}</p>
-                  {nbUploadResult.colorPalette && <p className="text-xs text-muted-foreground mt-0.5">Палитра: {nbUploadResult.colorPalette}</p>}
-                  {nbUploadResult.atmosphere && <p className="text-xs text-muted-foreground">Атмосфера: {nbUploadResult.atmosphere}</p>}
-                </div>
-              </CardContent>
-            </Card>
-          )}
 
           {nbLoading ? (
             <div className="flex items-center justify-center py-12 text-muted-foreground">
