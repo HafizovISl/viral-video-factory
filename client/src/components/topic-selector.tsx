@@ -203,6 +203,22 @@ export function TopicSelector({ onSelect, onSelectBatch }: TopicSelectorProps) {
     toast({ title: `История сброшена — темы могут повторяться`, duration: 2000 });
   };
 
+  const handleRefreshTopics = () => {
+    const visibleTopics = topics.filter(t => !hiddenTitles.has(t.title));
+    if (visibleTopics.length > 0) {
+      const newDisliked = [...disliked];
+      visibleTopics.forEach(topic => {
+        if (!newDisliked.some(d => d.title === topic.title)) {
+          newDisliked.push(topicToPattern(topic));
+        }
+      });
+      const trimmed = newDisliked.slice(-MAX_STORED);
+      setDisliked(trimmed);
+      saveToStorage(DISLIKED_KEY, trimmed);
+    }
+    generateMutation.mutate();
+  };
+
   const handleTopicClick = (topic: TopicItem) => {
     const meta: Partial<TopicItem> = { structure_type: topic.structure_type, atmosphere: topic.atmosphere, viral_potential: topic.viral_potential };
     setSelectedTopics(prev => {
@@ -354,7 +370,7 @@ export function TopicSelector({ onSelect, onSelectBatch }: TopicSelectorProps) {
             <Button variant="outline" size="sm" onClick={() => setShowManualInput(true)} data-testid="button-manual-col-top">
               <Plus className="w-3.5 h-3.5 mr-1" />Своя тема
             </Button>
-            <Button variant="outline" size="sm" onClick={() => generateMutation.mutate()} disabled={generateMutation.isPending} data-testid="button-refresh-topics">
+            <Button variant="outline" size="sm" onClick={handleRefreshTopics} disabled={generateMutation.isPending} data-testid="button-refresh-topics">
               <RefreshCw className={`w-3.5 h-3.5 mr-1.5 ${generateMutation.isPending ? "animate-spin" : ""}`} />
               {generateMutation.isPending ? "Генерирую..." : "Другие темы"}
             </Button>
