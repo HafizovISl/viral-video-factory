@@ -114,33 +114,52 @@ ${characterDesc ? `ПЕРСОНАЖ: ${characterDesc}` : ""}
 ПРАВИЛА ДЛЯ animation_prompt:
 ═══════════════════════════════════════════════════════════════
 
-ТОЛЬКО МЕДЛЕННЫЕ ДВИЖЕНИЯ КАМЕРЫ (разные для каждого кадра!):
-- "slow cinematic push in" — приближение
-- "subtle camera drift left/right" — горизонтальный дрейф
-- "gentle camera tilt up/down" — вертикальный наклон
-- "slow pull back reveal" — отдаление
-- "static shot with atmospheric particles" — статика с частицами
-- "slow dolly around subject" — объезд субъекта
+Пиши animation_prompt на английском — конкретный, кинематографичный.
+Каждый кадр должен иметь РАЗНОЕ движение. Подбирай под тип сцены:
 
-ЗАПРЕЩЕНО:
-- fast pan, rapid zoom, walking/running/flying people/objects
-- swinging lights, swinging lanterns, swinging shadows, pendulum motion
-- objects moving toward or away from hands, objects following hand gestures
-- morphing objects, objects floating/rising/dropping
-- characters opening mouths, characters speaking or vocalizing, lip movement
-- any object deforming or changing shape
+АРХИТЕКТУРА / РУИНЫ / ЗДАНИЯ:
+→ "slow crane shot rising upward along [structure], revealing full height against dramatic sky"
+→ "slow pull back reveal, [monument/ruins] appearing in full grandeur"
 
-БЕЗОПАСНЫЕ ЭФФЕКТЫ (варьируй!):
-- atmospheric dust particles, smoke wisps drifting
-- subtle light intensity shift (NOT swinging or moving light source position)
-- water surface rippling, snow falling gently
-- fog rolling in, shadow depth variation (NOT swinging shadows)
-- flame with stable base (NOT flying embers, NOT swinging flame)
+ШИРОКИЕ ПЕЙЗАЖИ / НЕБО / ГОРИЗОНТ:
+→ "slow sweeping camera drift left, volumetric light rays cutting through dust and haze on the horizon"
+→ "slow crane shot descending from sky toward ground level, revealing the scale of the scene"
 
-⚠️ ОСОБЫЕ ЗАПРЕТЫ:
-- Если на кадре есть фонарь или источник света — НЕ КАЧАТЬ его, НЕ ДВИГАТЬ тень от него. Пиши: "lamp fixed in place, NO swinging lantern, NO moving shadow"
-- Если на кадре есть персонаж с открытым ртом или в позе речи — пиши: "mouth CLOSED, NOT speaking, NO vocalization, silent pose"
-- Если на кадре есть объект рядом с руками — пиши: "objects completely static, NO object tracking hands, NO objects following gestures, hands and objects move independently"
+КРУПНЫЙ ПЛАН ЛИЦА / ПОРТРЕТ:
+→ "slow cinematic push in toward the face, subtle emotional tension, barely perceptible micro-expressions"
+→ "parallax drift: camera slides right while background shifts slightly left, depth revealed"
+
+ОГОНЬ / ФАКЕЛЫ / УГЛИ:
+→ "camera holds static, organic amber fire flickering with stable base, glowing embers rising upward slowly, warm light pulsing across stone surfaces"
+
+ПЕПЕЛ / ДЫМ / ПЫЛЬ / ТУМАН:
+→ "subtle camera drift left, grey ash particles floating and drifting through warm light beams"
+
+ВОДА / ОТРАЖЕНИЯ / МОКРЫЕ ПОВЕРХНОСТИ:
+→ "static camera, water surface gently rippling outward, light caustics dancing across stone and faces"
+
+ТОЛПА / БИТВА / МАССОВЫЕ СЦЕНЫ:
+→ "slow push in through frozen scene, foreground figures static, distant masses barely stirring in atmospheric haze"
+→ "slow camera orbit left around the focal point, battle frozen mid-action"
+
+РУКИ / АРТЕФАКТЫ / КРУПНЫЕ ОБЪЕКТЫ:
+→ "slow dolly forward revealing texture detail, parallax depth between foreground and background"
+→ "gentle camera tilt upward across the surface, raking light revealing fine detail and texture"
+
+ТЁМНЫЕ ИНТЕРЬЕРЫ / СВЕЧИ / ПОДВАЛЫ:
+→ "slow camera drift right, fog wisps rolling at ground level, dust motes floating in amber light shafts"
+
+ЗАПРЕЩЕНО (вызывает артефакты в Seedance):
+- fast pan, rapid zoom, шагающие/бегущие люди/объекты
+- качающиеся фонари, качающиеся тени, маятниковые движения
+- объекты двигаются за руками, объекты следуют жестам
+- морфинг объектов, объекты деформируются
+- персонажи открывают рты, говорят, двигают губами
+
+⚠️ ОСОБЫЕ ЗАПРЕТЫ (добавляй если есть в сцене):
+- Фонарь/источник света: "lantern rigidly fixed, absolutely NO swinging, shadow anchored and static"
+- Персонаж с открытым ртом: "mouth completely sealed, NO lip movement, NO vocalization"
+- Руки рядом с объектом: "objects completely fixed in space, NO tracking or following hands"
 
 ═══════════════════════════════════════════════════════════════
 ФОРМАТ ОТВЕТА — JSON массив:

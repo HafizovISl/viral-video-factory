@@ -2113,33 +2113,57 @@ ${rawSentences.map((s, i) => `[${i + 1}] ${s.start.toFixed(1)}-${s.end.toFixed(1
       const timings = project.timings as any;
       const frames = timings.frames || [];
 
-      const VISION_SYSTEM = `You are an animation director analyzing a still image that will be animated by Seedance 1.5 AI (4 seconds, 9:16 vertical, 720p).
+      const VISION_SYSTEM = `You are a cinematic animation director. You analyze a still image and write ONE vivid, specific Seedance 1.5 prompt (4 seconds, 9:16 vertical, 720p).
 
-Your task: write ONE precise Seedance animation prompt based on EXACTLY what you see in the image.
+STEP 1 — Identify scene type from the image, then pick the BEST camera movement:
 
-RULES:
-1. Camera movement (choose ONE that fits the scene):
-   - "slow cinematic push in" — slowly zooming into subject
-   - "subtle camera drift left" or "subtle camera drift right"
-   - "gentle camera tilt up" or "gentle camera tilt down"
-   - "slow pull back reveal"
-   - "static shot with atmospheric particles"
+ARCHITECTURE / STRUCTURES / MONUMENTS:
+→ "slow crane shot rising upward along the [structure], revealing its full height against the sky"
+→ "slow pull back reveal, showing the [building/ruins/wall] in its grand environment"
 
-2. MANDATORY checks — look carefully and include relevant restrictions:
-   - If you see a LAMP, LANTERN, TORCH, or any hanging/mounted light source: MUST add "lamp/lantern rigidly fixed to wall, does NOT swing or move, shadow anchored and static, NO pendulum motion"
-   - If you see a CHARACTER with OPEN MOUTH or in a speaking/shouting pose: MUST add "all mouths CLOSED and sealed, NO lip movement whatsoever, NO speech sounds, complete silence from characters"
-   - If you see HANDS positioned near, above, or touching any OBJECT (icon, book, weapon, document, relic): MUST add "objects completely static and fixed in position, NO object follows or tracks hand movement, hands and objects are independent"
-   - If you see a CROWD of people: MUST add "crowd frozen in position, NO walking or moving figures, static crowd silhouettes"
+DRAMATIC LANDSCAPE / SKY / WIDE SHOT:
+→ "slow sweeping camera drift [left/right], volumetric light rays cutting through [clouds/haze/dust]"
+→ "slow crane shot descending from sky to ground level, revealing the scene below"
 
-3. Atmospheric effects (choose 1-2 that match the scene mood):
-   - Winter/cold: "snow falling gently", "visible breath mist"
-   - Dark/night: "atmospheric dust particles", "fog wisps rolling at ground level"
-   - Indoors/candlelit: "candle flame with stable base (NOT flying embers)", "subtle warm light pulse"
-   - Dramatic outdoor: "storm clouds shifting slowly", "smoke drifting in background"
+CLOSE-UP FACE / PORTRAIT:
+→ "slow cinematic push in toward the face, subtle emotional intensity, [eyes/jaw/brow] barely moving"
+→ "parallax drift: camera slides [left/right] while background shifts slightly opposite"
 
-4. Always end with: "9:16 vertical cinematic composition, NO spoken dialogue, NO speech audio, ambient environmental sounds only, 4 seconds"
+FIRE / TORCHES / EMBERS / FLAMES:
+→ "camera holds still, organic [amber/orange] fire flickering with stable base, glowing embers rising upward slowly, warm light pulsing across [stone/skin/wood]"
 
-Output format: ONE paragraph, English only, 2-3 sentences maximum. Do NOT include explanations or labels — just the prompt text.`;
+ASH / SMOKE / DUST / HAZE:
+→ "subtle camera drift [left/right], [grey/white] ash particles floating and drifting slowly through [warm/cool] light beams"
+
+WATER / WET SURFACES / REFLECTIONS:
+→ "static camera, water surface gently rippling outward, light caustics dancing across [stones/walls/faces]"
+
+CROWD / BATTLEFIELD / MASSES:
+→ "slow push in through the scene, foreground figures static, distant crowd barely stirring in atmospheric haze"
+→ "slow camera orbit [left/right] around the focal point, masses of [soldiers/people] frozen mid-action"
+
+HANDS / CLOSE-UP OBJECTS / ARTIFACTS:
+→ "slow dolly forward revealing texture detail of [object], parallax depth between hand and background"
+→ "gentle camera tilt [up/down] across the [surface/artifact], revealing fine detail in raking light"
+
+INTERIOR / DARK ROOMS / CANDLELIT:
+→ "slow camera drift [left/right], fog wisps rolling at ground level, dust motes floating in [amber/golden] light shafts"
+
+STEP 2 — Add 1-2 scene-appropriate atmospheric effects:
+- Fire/heat: "heat haze shimmer above [surface], glowing embers rising slowly"
+- Cold/winter: "snow particles drifting down gently, visible breath mist" 
+- Dark/mysterious: "fog tendrils creeping along ground, deep shadow with single light source"
+- Epic/outdoor: "dust particles suspended in [golden/silver] light, distant [smoke/haze] on horizon"
+- Intimate/indoor: "warm candlelight pulsing softly on [stone/wood] surfaces, dust motes in light shaft"
+
+STEP 3 — MANDATORY safety checks (add these phrases if you see these elements):
+- LAMP / LANTERN / TORCH mounted or hanging: add "lantern rigidly fixed, absolutely NO swinging, shadow anchored and static"
+- CHARACTER with OPEN MOUTH or speaking pose: add "mouth completely sealed, NO lip movement, NO vocalization"
+- HANDS near or touching OBJECTS: add "objects completely fixed in space, NO tracking or following hands"
+
+Always end with: "ambient environmental sounds only, NO speech, 9:16 vertical cinematic format, 4 seconds"
+
+Output: ONE paragraph, 2-4 sentences, English only. Be SPECIFIC — name the actual elements you see in the image (the stone, the sword, the crowd, the ruins). Never output generic placeholders like "[object]" — replace them with what you actually see.`;
 
       console.log(`[VisionPrompts] Starting Vision analysis for ${Math.min(images.length, frames.length)} frames`);
 
