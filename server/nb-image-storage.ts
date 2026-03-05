@@ -1,0 +1,91 @@
+import { Storage } from "@google-cloud/storage";
+import type { Response } from "express";
+import fs from "fs";
+
+const REPLIT_SIDECAR_ENDPOINT = "http://127.0.0.1:1106";
+
+const storageClient = new Storage({
+  credentials: {
+    audience: "replit",
+    subject_token_type: "access_token",
+    token_url: `${REPLIT_SIDECAR_ENDPOINT}/token`,
+    type: "external_account",
+    credential_source: {
+      url: `${REPLIT_SIDECAR_ENDPOINT}/credential`,
+      format: { type: "json", subject_token_field_name: "access_token" },
+    },
+    universe_domain: "googleapis.com",
+  } as any,
+  projectId: "",
+});
+
+function getPublicBucketAndBase(): { bucketName: string; basePath: string } {
+  const searchPaths = process.env.PUBLIC_OBJECT_SEARCH_PATHS || "";
+  const firstPath = searchPaths.split(",")[0]?.trim();
+  if (!firstPath) throw new Error("PUBLIC_OBJECT_SEARCH_PATHS not set");
+  const parts = firstPath.replace(/^\//, "").split("/");
+  return {
+    bucketName: parts[0],
+    basePath: parts.slice(1).join("/"),
+  };
+}
+
+export async function uploadNbStyleImage(
+  localFilePath: string,
+  filename: string,
+  mimeType: string
+): Promise<string> {
+  const { bucketName, basePath } = getPublicBucketAndBase();
+  const objectName = `${basePath}/nb-styles/${filename}`;
+
+  const bucket = storageClient.bucket(bucketName);
+  await bucket.upload(localFilePath, {
+    destination: objectName,
+    metadata: { contentType: mimeType },
+  });
+
+  console.log(`[NbStorage] Uploaded to GCS: ${bucketName}/${objectName}`);
+  return `/api/nb-styles/${filename}`;
+}
+
+export async function deleteNbStyleImage(imageUrl: string): Promise<void> {
+  const filename = imageUrl.replace(/^\/api\/nb-styles\//, "");
+  if (!filename || filename === imageUrl) return;
+
+  const { bucketName, basePath } = getPublicBucketAndBase();
+  const objectName = `${basePath}/nb-styles/${filename}`;
+
+  const bucket = storageClient.bucket(bucketName);
+  const file = bucket.file(objectName);
+
+  const [exists] = await file.exists();
+  if (exists) {
+    await file.delete();
+    console.log(`[NbStorage] Deleted from GCS: ${filename}`);
+  }
+}
+
+export async function streamNbStyleImage(
+  filename: string,
+  res: Response
+): Promise<void> {
+  const { bucketName, basePath } = getPublicBucketAndBase();
+  const objectName = `${basePath}/nb-styles/${filename}`;
+
+  const bucket = storageClient.bucket(bucketName);
+  const file = bucket.file(objectName);
+
+  const [exists] = await file.exists();
+  if (!exists) {
+    res.status(404).json({ message: "Image not found" });
+    return;
+  }
+
+  const [metadata] = await file.getMetadata();
+  res.set({
+    "Content-Type": (metadata.contentType as string) || "image/jpeg",
+    "Cache-Control": "public, max-age=31536000",
+  });
+
+  file.createReadStream().pipe(res);
+}

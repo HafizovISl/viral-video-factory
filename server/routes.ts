@@ -22,6 +22,7 @@ import fs from "fs";
 import path from "path";
 import ffmpeg from "fluent-ffmpeg";
 import { uploadVideoToStorage, getSignedDownloadUrl, videoExistsInStorage } from "./video-storage";
+import { uploadNbStyleImage, deleteNbStyleImage, streamNbStyleImage } from "./nb-image-storage";
 
 const cancelledProjects = new Set<number>();
 
@@ -2570,6 +2571,14 @@ Rules:
 
   // ─── NB Style Presets CRUD ───────────────────────────────────────────────────
 
+  app.get("/api/nb-styles/:filename", async (req, res) => {
+    try {
+      await streamNbStyleImage(req.params.filename, res);
+    } catch (error: any) {
+      if (!res.headersSent) res.status(500).json({ message: error.message });
+    }
+  });
+
   app.get("/api/nb-style-presets", async (_req, res) => {
     try {
       const presets = await storage.getNbStylePresets();
@@ -2596,9 +2605,13 @@ Rules:
       const id = parseInt(req.params.id);
       if (isNaN(id)) return res.status(400).json({ message: "Invalid preset ID" });
       const preset = await storage.getNbStylePreset(id);
-      if (preset?.imageUrl?.startsWith("/uploads/")) {
-        const filePath = path.join(process.cwd(), preset.imageUrl);
-        if (fs.existsSync(filePath)) fs.unlinkSync(filePath);
+      if (preset?.imageUrl) {
+        if (preset.imageUrl.startsWith("/api/nb-styles/")) {
+          await deleteNbStyleImage(preset.imageUrl).catch(e => console.warn("[NbStorage] Delete failed:", e.message));
+        } else if (preset.imageUrl.startsWith("/uploads/")) {
+          const filePath = path.join(process.cwd(), preset.imageUrl);
+          if (fs.existsSync(filePath)) fs.unlinkSync(filePath);
+        }
       }
       await storage.deleteNbStylePreset(id);
       res.json({ success: true });
@@ -2610,9 +2623,6 @@ Rules:
   app.post("/api/nb-style-presets/analyze-image", imageUpload.single("image"), async (req, res) => {
     try {
       if (!req.file) return res.status(400).json({ message: "No image file provided" });
-
-      const nbStylesDir = path.join(process.cwd(), "uploads", "nb-styles");
-      if (!fs.existsSync(nbStylesDir)) fs.mkdirSync(nbStylesDir, { recursive: true });
 
       const imageBuffer = fs.readFileSync(req.file.path);
       const base64Image = imageBuffer.toString("base64");
@@ -2657,27 +2667,23 @@ Rules:
         extracted = match ? JSON.parse(match[0]) : { name: "Новый стиль", description: "", colorPalette: "", atmosphere: "", tags: [] };
       }
 
-      // Save image file
-      const ext = path.extname(req.file.originalname) || ".jpg";
-      const tmpFileName = `nb_tmp_${Date.now()}${ext}`;
-      const tmpPath = path.join(nbStylesDir, tmpFileName);
-      fs.copyFileSync(req.file.path, tmpPath);
-      fs.unlinkSync(req.file.path);
-
+      // Create DB record first to get the ID
       const preset = await storage.createNbStylePreset({
         name: extracted.name || "Новый стиль",
         description: extracted.description || "",
         colorPalette: extracted.colorPalette || "",
         atmosphere: extracted.atmosphere || "",
         tags: Array.isArray(extracted.tags) ? extracted.tags : [],
-        imageUrl: `/uploads/nb-styles/${tmpFileName}`,
+        imageUrl: "",
       });
 
-      // Rename with real ID
+      // Upload image to Object Storage with final filename
+      const ext = path.extname(req.file.originalname) || ".jpg";
       const finalFileName = `nb_${preset.id}_style${ext}`;
-      const finalPath = path.join(nbStylesDir, finalFileName);
-      fs.renameSync(tmpPath, finalPath);
-      const updated = await storage.updateNbStylePreset(preset.id, { imageUrl: `/uploads/nb-styles/${finalFileName}` });
+      const imageUrl = await uploadNbStyleImage(req.file.path, finalFileName, req.file.mimetype);
+      fs.unlinkSync(req.file.path);
+
+      const updated = await storage.updateNbStylePreset(preset.id, { imageUrl });
 
       res.json(updated);
     } catch (error: any) {
