@@ -2873,6 +2873,10 @@ async function generateImagesProcess(projectId: number) {
       if (!prompt.toLowerCase().includes("no english")) {
         prompt += ", NO caption text overlays, NO subtitle text overlaid on the image, NO decorative title text over the scene";
       }
+      // Prevent bird's-eye / overhead / top-down compositions that make vertical format useless
+      if (!prompt.toLowerCase().includes("eye-level") && !prompt.toLowerCase().includes("eye level")) {
+        prompt += ", eye-level or low-angle camera perspective, NEVER bird's-eye view, NEVER overhead top-down view";
+      }
       return prompt;
     };
 
@@ -3424,7 +3428,7 @@ async function assembleVideoProcess(projectId: number, audioPath: string) {
           .input(combinedPath)
           .input(audioPath)
           .outputOptions([
-            "-filter_complex", `[0:v]${videoPostFilter}[outv];[0:a]volume=0.50[amb];[1:a]volume=1.0[vo];[amb][vo]amix=inputs=2:duration=longest:dropout_transition=1[outa]`,
+            "-filter_complex", `[0:v]${videoPostFilter}[outv];[0:a]volume=1.0[amb];[1:a]volume=1.0[vo];[amb][vo]amix=inputs=2:duration=longest:dropout_transition=1[outa]`,
             "-map", "[outv]",
             "-map", "[outa]",
             "-c:v", "libx264",
@@ -3440,7 +3444,7 @@ async function assembleVideoProcess(projectId: number, audioPath: string) {
           .on("error", (err: any) => reject(err))
           .run();
       });
-      console.log(`[Assembly] Audio mixed: ambient 50% + voiceover 100%, fade-in/out + vignette applied`);
+      console.log(`[Assembly] Audio mixed: ambient 100% + voiceover 100%, fade-in/out + vignette applied`);
     } catch {
       console.warn(`[Assembly] Ambient audio mix failed (clips may have no audio), falling back to voiceover only`);
       await new Promise<void>((resolve, reject) => {
