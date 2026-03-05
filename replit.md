@@ -43,6 +43,11 @@ AI-powered pipeline for creating viral video scripts for Instagram Reels / YouTu
 - `DELETE /api/sref-presets/:id` — Delete sref preset
 - `POST /api/sref-auto-select` — Claude auto-selects best sref preset for project topic
 - `POST /api/sref-presets/:id/generate-preview` — Generate preview image via Midjourney for sref code
+- `GET /api/nb-style-presets` — List all NB Style presets
+- `POST /api/nb-style-presets/analyze-image` — Upload moodboard image, Claude Vision analyzes style (palette, atmosphere, tags), saves to DB
+- `PATCH /api/nb-style-presets/:id` — Update NB style preset
+- `DELETE /api/nb-style-presets/:id` — Delete NB style preset (+ file cleanup)
+- `POST /api/nb-style-auto-select` — Claude reads project topic + all NB style descriptions and selects the best one
 - `POST /api/generate-videos` — Start async video animation (Kie.ai Seedance 1.5)
 - `POST /api/assemble-video` — Upload MP3 + FFmpeg assembly (trim, crossfade, concat, audio overlay)
 - `POST /api/add-subtitles` — Add subtitles to final video with selected style (10 styles available)
@@ -65,9 +70,10 @@ AI-powered pipeline for creating viral video scripts for Instagram Reels / YouTu
 - **Concurrency**: NB images=3 parallel (30s delay), MJ images=1 serial (15s delay), Videos=2 parallel
 
 ## Database Schema
-- `projects` table: id, topic, status, scenario (JSONB), timings (JSONB), images, videos, audio, finalVideo, subtitledVideo, totalScenes, totalDuration, **imageGenerator** (nano_banana|midjourney), **mjSpeed** (relaxed|fast|turbo), **selectedSrefCode**, timestamps
+- `projects` table: id, topic, status, scenario (JSONB), timings (JSONB), images, videos, audio, finalVideo, subtitledVideo, totalScenes, totalDuration, **imageGenerator** (nano_banana|midjourney), **mjSpeed** (relaxed|fast|turbo), **selectedSrefCode**, **selectedNbStyleId** (FK→nb_style_presets), timestamps
 - `production_status` table: id, projectId, status, progress, currentStep, imagesGenerated, imagesDone, videosGenerated, videosDone, voiceDone, estimatedTime, error, timestamps
 - `sref_presets` table: id, code, description, tags[], previewUrl, createdAt
+- `nb_style_presets` table: id, name, description, tags[], imageUrl, colorPalette, atmosphere, createdAt
 
 ## Project Statuses (Step-by-Step Workflow)
 - `draft` — Initial state

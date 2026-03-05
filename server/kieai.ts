@@ -337,6 +337,40 @@ export async function generateVideo(
   throw new Error("Video generation failed after retries");
 }
 
+export async function generateVideoTextOnly(
+  prompt: string,
+  duration: number = 4
+): Promise<string> {
+  const model = "bytedance/seedance-1.5-pro";
+  const input: Record<string, any> = {
+    prompt,
+    input_urls: [],
+    aspect_ratio: "9:16",
+    resolution: "720p",
+    duration: String(duration),
+    fixed_lens: false,
+    generate_audio: true,
+  };
+  console.log(`[Kie.ai] Seedance text-to-video (no image), ${duration}s`);
+
+  for (let attempt = 1; attempt <= 2; attempt++) {
+    const taskId = await createTask(model, input);
+    console.log(`[Kie.ai] Text-to-video task created: ${taskId} (attempt ${attempt})`);
+    try {
+      const urls = await pollUntilDone(taskId, 300000);
+      if (urls.length === 0) throw new Error("No video URL returned");
+      return urls[0];
+    } catch (err: any) {
+      if (attempt < 2 && !err.message?.includes("CONTENT_FLAGGED")) {
+        await sleep(5000);
+        continue;
+      }
+      throw err;
+    }
+  }
+  throw new Error("Text-to-video failed after retries");
+}
+
 export async function generateVoiceover(
   text: string,
   voice = "Rachel",
