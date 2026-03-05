@@ -83,6 +83,47 @@ export async function uploadProjectImage(
   return `/api/project-images/${filename}`;
 }
 
+export async function uploadProjectVideo(
+  localFilePath: string,
+  filename: string
+): Promise<string> {
+  const { bucketName, basePath } = getPublicBucketAndBase();
+  const objectName = `${basePath}/project-videos/${filename}`;
+
+  const bucket = storageClient.bucket(bucketName);
+  await bucket.upload(localFilePath, {
+    destination: objectName,
+    metadata: { contentType: "video/mp4" },
+  });
+
+  console.log(`[NbStorage] Uploaded project video to GCS: ${bucketName}/${objectName}`);
+  return `/api/project-videos/${filename}`;
+}
+
+export async function streamProjectVideo(
+  filename: string,
+  res: Response
+): Promise<void> {
+  const { bucketName, basePath } = getPublicBucketAndBase();
+  const objectName = `${basePath}/project-videos/${filename}`;
+
+  const bucket = storageClient.bucket(bucketName);
+  const file = bucket.file(objectName);
+
+  const [exists] = await file.exists();
+  if (!exists) {
+    res.status(404).json({ message: "Video not found" });
+    return;
+  }
+
+  res.set({
+    "Content-Type": "video/mp4",
+    "Cache-Control": "public, max-age=31536000",
+  });
+
+  file.createReadStream().pipe(res);
+}
+
 export async function streamProjectImage(
   filename: string,
   res: Response

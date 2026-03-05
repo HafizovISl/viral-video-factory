@@ -22,7 +22,7 @@ import fs from "fs";
 import path from "path";
 import ffmpeg from "fluent-ffmpeg";
 import { uploadVideoToStorage, getSignedDownloadUrl, videoExistsInStorage } from "./video-storage";
-import { uploadNbStyleImage, deleteNbStyleImage, streamNbStyleImage, uploadProjectImage, streamProjectImage } from "./nb-image-storage";
+import { uploadNbStyleImage, deleteNbStyleImage, streamNbStyleImage, uploadProjectImage, streamProjectImage, uploadProjectVideo, streamProjectVideo } from "./nb-image-storage";
 import os from "os";
 
 const cancelledProjects = new Set<number>();
@@ -1261,13 +1261,26 @@ atmosphere: "dark","mysterious","tense","inspiring","absurd","funny","triumphant
 
       console.log(`[RegenVideo] Frame ${frameIndex + 1} for project ${projectId}, prompt: ${animationPrompt.substring(0, 80)}...`);
 
-      const url = await generateVideo([imageUrl], animationPrompt, 4);
+      let url: string;
+      try {
+        url = await generateVideo([imageUrl], animationPrompt, 4);
+      } catch (seedanceErr: any) {
+        const isContentFlagged = seedanceErr.message?.includes("CONTENT_FLAGGED") || seedanceErr.message?.includes("E005");
+        if (isContentFlagged) {
+          console.warn(`[RegenVideo] E005 on frame ${frameIndex + 1} — using Ken Burns fallback`);
+          url = await kenBurnsVideoFromImage(imageUrl, projectId, frameIndex);
+        } else {
+          // Try simplified prompt once
+          console.warn(`[RegenVideo] Frame ${frameIndex + 1} first attempt failed, retrying with safe prompt`);
+          url = await generateVideo([imageUrl], "Slow cinematic push in, atmospheric particles, subtle ambient light shift", 4);
+        }
+      }
 
       while (videos.length <= frameIndex) videos.push("");
       videos[frameIndex] = url;
       await storage.updateProject(projectId, { videos });
 
-      console.log(`[RegenVideo] Frame ${frameIndex + 1} done: ${url.substring(0, 60)}...`);
+      console.log(`[RegenVideo] Frame ${frameIndex + 1} done`);
       res.json({ success: true, url, frameIndex });
     } catch (error: any) {
       console.error("Error regenerating video:", error);
@@ -2599,6 +2612,14 @@ Rules:
     }
   });
 
+  app.get("/api/project-videos/:filename", async (req, res) => {
+    try {
+      await streamProjectVideo(req.params.filename, res);
+    } catch (error: any) {
+      if (!res.headersSent) res.status(500).json({ message: error.message });
+    }
+  });
+
   app.post("/api/rotate-image", async (req, res) => {
     try {
       const { projectId, frameIndex, direction = "cw" } = req.body;
@@ -3118,6 +3139,45 @@ async function generateImagesProcess(projectId: number) {
   }
 }
 
+async function kenBurnsVideoFromImage(
+  imageUrl: string,
+  projectId: number,
+  frameIndex: number
+): Promise<string> {
+  const fullUrl = imageUrl.startsWith("http") ? imageUrl : `${getServerBaseUrl()}${imageUrl}`;
+
+  const tmpDir = os.tmpdir();
+  const tmpInput = path.join(tmpDir, `kb_in_${projectId}_${frameIndex}_${Date.now()}.jpg`);
+  const tmpOutput = path.join(tmpDir, `kb_out_${projectId}_${frameIndex}_${Date.now()}.mp4`);
+
+  const imgResp = await fetch(fullUrl, { signal: AbortSignal.timeout(30000) });
+  if (!imgResp.ok) throw new Error(`Failed to download image for Ken Burns: ${imgResp.status}`);
+  fs.writeFileSync(tmpInput, Buffer.from(await imgResp.arrayBuffer()));
+
+  await new Promise<void>((resolve, reject) => {
+    ffmpeg()
+      .input(tmpInput)
+      .inputOptions(["-loop", "1"])
+      .videoFilter(
+        "scale=720:1280:force_original_aspect_ratio=increase,crop=720:1280," +
+        "zoompan=z='min(zoom+0.0015,1.3)':d=120:x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':s=720x1280"
+      )
+      .outputOptions(["-t", "4", "-r", "30", "-pix_fmt", "yuv420p", "-c:v", "libx264", "-preset", "ultrafast", "-crf", "23", "-an"])
+      .output(tmpOutput)
+      .on("end", () => resolve())
+      .on("error", (err: any) => reject(err))
+      .run();
+  });
+
+  const filename = `proj_${projectId}_f${frameIndex + 1}_kb_${Date.now()}.mp4`;
+  const videoUrl = await uploadProjectVideo(tmpOutput, filename);
+
+  try { fs.unlinkSync(tmpInput); } catch {}
+  try { fs.unlinkSync(tmpOutput); } catch {}
+
+  return videoUrl;
+}
+
 async function generateVideosProcess(projectId: number) {
   try {
     cancelledProjects.delete(projectId);
@@ -3170,19 +3230,45 @@ async function generateVideosProcess(projectId: number) {
     const MAX_RETRIES = 2;
 
     const generateVideoWithRetry = async (imageUrl: string, animationPrompt: string, index: number) => {
+      // First attempt: try with original prompt
+      // Second attempt: try with simplified safe prompt
+      // If E005 content flag: fall back to Ken Burns (FFmpeg slow zoom)
+      const prompts = [
+        animationPrompt,
+        "Slow cinematic push in, atmospheric particles floating, subtle ambient light shift, smooth fluid motion",
+      ];
+
       for (let attempt = 0; attempt <= MAX_RETRIES; attempt++) {
         if (isCancelled()) return;
+        const promptToUse = prompts[Math.min(attempt, prompts.length - 1)];
         try {
-          const url = await generateVideo([imageUrl], animationPrompt, videoDuration);
+          const url = await generateVideo([imageUrl], promptToUse, videoDuration);
           videos[index] = url;
-          console.log(`[Video ${index + 1}/${totalVideos}] Done${attempt > 0 ? ` (retry ${attempt})` : ""} (Seedance 1.5): ${url.substring(0, 60)}...`);
+          console.log(`[Video ${index + 1}/${totalVideos}] Done${attempt > 0 ? ` (retry ${attempt})` : ""} (Seedance 1.5)`);
           return;
         } catch (err: any) {
+          const isContentFlagged = err.message?.includes("CONTENT_FLAGGED") || err.message?.includes("E005");
+
+          if (isContentFlagged) {
+            // E005: Kie.ai rejects this image — fall back to Ken Burns (FFmpeg slow zoom)
+            console.warn(`[Video ${index + 1}/${totalVideos}] E005 content flag — falling back to Ken Burns zoom effect`);
+            try {
+              const kbUrl = await kenBurnsVideoFromImage(imageUrl, projectId, index);
+              videos[index] = kbUrl;
+              console.log(`[Video ${index + 1}/${totalVideos}] Ken Burns fallback success`);
+              return;
+            } catch (kbErr: any) {
+              console.error(`[Video ${index + 1}/${totalVideos}] Ken Burns also failed:`, kbErr.message);
+              videos[index] = `error:${err.message}`;
+              return;
+            }
+          }
+
           if (attempt < MAX_RETRIES) {
             console.warn(`[Video ${index + 1}/${totalVideos}] Attempt ${attempt + 1} failed, retrying in 10s: ${err.message}`);
             await new Promise(r => setTimeout(r, 10000));
           } else {
-            console.error(`[Video ${index + 1}/${totalVideos}] Failed after ${MAX_RETRIES + 1} attempts (Seedance 1.5):`, err.message);
+            console.error(`[Video ${index + 1}/${totalVideos}] Failed after ${MAX_RETRIES + 1} attempts:`, err.message);
             videos[index] = `error:${err.message}`;
           }
         }
