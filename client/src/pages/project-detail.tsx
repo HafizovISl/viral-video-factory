@@ -2060,10 +2060,30 @@ function VideosGalleryCollapsible({
   const [imageRegeneratingSet, setImageRegeneratingSet] = useState<Set<number>>(new Set());
   const [imageSofteningSet, setImageSofteningSet] = useState<Set<number>>(new Set());
   const [imagePromptEdits, setImagePromptEdits] = useState<Record<number, string>>({});
+  const [recoverLoading, setRecoverLoading] = useState(false);
   const { toast } = useToast();
 
   const validCount = videos.filter((u) => u && !u.startsWith("error:")).length;
   const failedCount = videos.filter((u) => !u || u.startsWith("error:")).length;
+
+  const handleRecoverTasks = async () => {
+    if (!projectId) return;
+    setRecoverLoading(true);
+    try {
+      const res = await apiRequest("POST", `/api/recover-video-tasks/${projectId}`);
+      const data = await res.json();
+      if (data.recovered?.length > 0) {
+        toast({ title: `Восстановлено ${data.recovered.length} видео из Kie.ai`, description: "Страница обновится автоматически" });
+        queryClient.invalidateQueries({ queryKey: ["/api/projects", projectId] });
+      } else {
+        toast({ title: "Нет готовых задач", description: `Задач в очереди: ${data.total}. Попробуйте позже или перегенерируйте кадры вручную.` });
+      }
+    } catch (err: any) {
+      toast({ title: "Ошибка", description: err.message, variant: "destructive" });
+    } finally {
+      setRecoverLoading(false);
+    }
+  };
 
   if (videos.length === 0) return null;
 
@@ -2152,7 +2172,19 @@ function VideosGalleryCollapsible({
 
           {failedFrames.length > 0 && (
             <div className="space-y-2">
-              <p className="text-xs font-medium text-destructive/80 uppercase tracking-wide">Кадры с ошибкой</p>
+              <div className="flex items-center justify-between">
+                <p className="text-xs font-medium text-destructive/80 uppercase tracking-wide">Кадры с ошибкой</p>
+                <button
+                  onClick={handleRecoverTasks}
+                  disabled={recoverLoading}
+                  className="flex items-center gap-1.5 text-xs text-primary hover:text-primary/80 disabled:opacity-50 transition-colors"
+                  data-testid="button-recover-video-tasks"
+                  title="Проверить: вдруг Kie.ai уже сгенерировал видео после отказа"
+                >
+                  {recoverLoading ? <Loader2 className="h-3 w-3 animate-spin" /> : <RefreshCw className="h-3 w-3" />}
+                  Проверить незавершённые задачи в Kie.ai
+                </button>
+              </div>
               {failedFrames.map(({ i }) => {
                 const isVideoRegen = videoRegeneratingSet.has(i);
                 const isImageRegen = imageRegeneratingSet.has(i);

@@ -100,7 +100,7 @@ async function sleep(ms: number) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-async function pollUntilDone(taskId: string, maxWaitMs = 600000): Promise<string[]> {
+export async function pollUntilDone(taskId: string, maxWaitMs = 600000): Promise<string[]> {
   const startTime = Date.now();
   let interval = 3000;
 
@@ -292,6 +292,32 @@ export async function generateImageMidjourney(
 
   // MJ returns 4 images — take the first one
   console.log(`[MJ] Got ${urls.length} images, using first`);
+  return urls[0];
+}
+
+export async function createVideoTask(
+  imageUrls: string[],
+  prompt: string,
+  duration: number = 4
+): Promise<string> {
+  const model = "bytedance/seedance-1.5-pro";
+  const input: Record<string, any> = {
+    prompt,
+    input_urls: imageUrls,
+    aspect_ratio: "9:16",
+    resolution: "720p",
+    duration: String(duration),
+    fixed_lens: false,
+    generate_audio: true,
+  };
+  const taskId = await createTask(model, input);
+  console.log(`[Kie.ai] Video task created: ${taskId}`);
+  return taskId;
+}
+
+export async function pollVideoTask(taskId: string, maxWaitMs = 600000): Promise<string> {
+  const urls = await pollUntilDone(taskId, maxWaitMs);
+  if (urls.length === 0) throw new Error("No video URL returned");
   return urls[0];
 }
 

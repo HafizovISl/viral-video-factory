@@ -11,6 +11,8 @@ import {
   generateImage,
   generateImageMidjourney,
   generateVideo,
+  createVideoTask,
+  pollVideoTask,
   generateVoiceover,
   checkCredits,
   runConcurrent,
@@ -1285,6 +1287,51 @@ atmosphere: "dark","mysterious","tense","inspiring","absurd","funny","triumphant
     } catch (error: any) {
       console.error("Error regenerating video:", error);
       res.status(500).json({ message: error.message });
+    }
+  });
+
+  app.post("/api/recover-video-tasks/:projectId", async (req, res) => {
+    try {
+      const projectId = Number(req.params.projectId);
+      const project = await storage.getProject(projectId);
+      if (!project) return res.status(404).json({ message: "Project not found" });
+
+      const taskIds = (project.videoTaskIds || []) as string[];
+      const videos = (project.videos || []) as string[];
+      const recovered: number[] = [];
+      const updatedTaskIds = [...taskIds];
+      const updatedVideos = [...videos];
+
+      for (let i = 0; i < taskIds.length; i++) {
+        const taskId = taskIds[i];
+        if (!taskId) continue;
+
+        try {
+          console.log(`[Recover] Checking taskId ${taskId} for frame ${i + 1}...`);
+          const urls = await pollUntilDone(taskId, 30000);
+          if (urls.length > 0) {
+            updatedVideos[i] = urls[0];
+            updatedTaskIds[i] = "";
+            recovered.push(i);
+            console.log(`[Recover] Frame ${i + 1} recovered: ${urls[0].substring(0, 60)}`);
+          }
+        } catch (err: any) {
+          console.warn(`[Recover] Frame ${i + 1} taskId ${taskId} not done yet or failed: ${err.message}`);
+        }
+      }
+
+      if (recovered.length > 0) {
+        await storage.updateProject(projectId, {
+          videos: updatedVideos,
+          videoTaskIds: updatedTaskIds,
+          ...(updatedVideos.every(v => v && !v.startsWith("error:")) ? { status: "videos_ready" } : {}),
+        });
+      }
+
+      res.json({ recovered, total: taskIds.filter(Boolean).length });
+    } catch (err: any) {
+      console.error("Error recovering video tasks:", err);
+      res.status(500).json({ message: err.message });
     }
   });
 
@@ -3247,6 +3294,7 @@ async function generateVideosProcess(projectId: number) {
     });
 
     const videos: string[] = new Array(totalImages).fill("");
+    const videoTaskIds: string[] = new Array(totalImages).fill("");
     let completedCount = 0;
 
     const isCancelled = () => cancelledProjects.has(projectId);
@@ -3254,9 +3302,6 @@ async function generateVideosProcess(projectId: number) {
     const MAX_RETRIES = 2;
 
     const generateVideoWithRetry = async (imageUrl: string, animationPrompt: string, index: number) => {
-      // First attempt: try with original prompt
-      // Second attempt: try with simplified safe prompt
-      // If E005 content flag: fall back to Ken Burns (FFmpeg slow zoom)
       const prompts = [
         animationPrompt,
         "Slow cinematic push in, atmospheric particles floating, subtle ambient light shift, smooth fluid motion",
@@ -3266,16 +3311,24 @@ async function generateVideosProcess(projectId: number) {
         if (isCancelled()) return;
         const promptToUse = prompts[Math.min(attempt, prompts.length - 1)];
         try {
-          const url = await generateVideo([imageUrl], promptToUse, videoDuration);
+          // Save taskId to DB BEFORE polling — so if polling fails, we can recover later
+          const taskId = await createVideoTask([imageUrl], promptToUse, videoDuration);
+          videoTaskIds[index] = taskId;
+          await storage.updateProject(projectId, { videoTaskIds: [...videoTaskIds] });
+
+          const url = await pollVideoTask(taskId);
           videos[index] = url;
+          videoTaskIds[index] = "";
+          await storage.updateProject(projectId, { videoTaskIds: [...videoTaskIds] });
           console.log(`[Video ${index + 1}/${totalVideos}] Done${attempt > 0 ? ` (retry ${attempt})` : ""} (Seedance 1.5)`);
           return;
         } catch (err: any) {
           const isContentFlagged = err.message?.includes("CONTENT_FLAGGED") || err.message?.includes("E005");
 
           if (isContentFlagged) {
-            // E005: Kie.ai rejects this image — fall back to Ken Burns (FFmpeg slow zoom)
             console.warn(`[Video ${index + 1}/${totalVideos}] E005 content flag — falling back to Ken Burns zoom effect`);
+            videoTaskIds[index] = "";
+            await storage.updateProject(projectId, { videoTaskIds: [...videoTaskIds] });
             try {
               const kbUrl = await kenBurnsVideoFromImage(imageUrl, projectId, index);
               videos[index] = kbUrl;
@@ -3294,6 +3347,7 @@ async function generateVideosProcess(projectId: number) {
           } else {
             console.error(`[Video ${index + 1}/${totalVideos}] Failed after ${MAX_RETRIES + 1} attempts:`, err.message);
             videos[index] = `error:${err.message}`;
+            // Keep taskId in DB — Kie.ai may finish the task later, recovery route can fetch result
           }
         }
       }
