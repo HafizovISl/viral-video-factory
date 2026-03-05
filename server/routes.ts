@@ -1159,11 +1159,22 @@ atmosphere: "dark","mysterious","tense","inspiring","absurd","funny","triumphant
       const hasFramePrompts = timings?.promptsGenerated && timingFrames.length > 0 && timingFrames[0]?.image_prompt;
 
       const enforceRules = (prompt: string): string => {
+        // Replace overhead/bird's-eye compositions that destroy vertical framing
+        prompt = prompt
+          .replace(/\boverhead\s+(view|shot|perspective|angle)\b/gi, "dramatic close-up view")
+          .replace(/\bbird['']?s[-\s]?eye\s+(view|shot|perspective)\b/gi, "dramatic eye-level view")
+          .replace(/\btop[-\s]?down\s+(view|shot|perspective|angle)\b/gi, "low-angle perspective")
+          .replace(/\btop[-\s]?(view|angle|shot)\b/gi, "eye-level view")
+          .replace(/\barial\s+(view|shot|perspective)\b/gi, "ground-level view")
+          .replace(/\bfrom\s+above\b/gi, "from eye level");
         if (!prompt.toLowerCase().includes("vertical")) {
           prompt += ", STRICTLY 9:16 VERTICAL portrait orientation, taller than wide";
         }
         if (!prompt.toLowerCase().includes("no english")) {
           prompt += ", NO caption text overlays, NO subtitle text overlaid on the image, NO decorative title text over the scene";
+        }
+        if (!prompt.toLowerCase().includes("eye-level") && !prompt.toLowerCase().includes("eye level")) {
+          prompt += ", eye-level or low-angle camera perspective, NEVER bird's-eye view, NEVER top-down composition";
         }
         return prompt;
       };
@@ -2936,15 +2947,22 @@ async function generateImagesProcess(projectId: number) {
     const MAX_RETRIES = 2;
 
     const enforcePromptRules = (prompt: string): string => {
+      // Replace overhead/bird's-eye compositions that destroy vertical framing
+      prompt = prompt
+        .replace(/\boverhead\s+(view|shot|perspective|angle)\b/gi, "dramatic close-up view")
+        .replace(/\bbird['']?s[-\s]?eye\s+(view|shot|perspective)\b/gi, "dramatic eye-level view")
+        .replace(/\btop[-\s]?down\s+(view|shot|perspective|angle)\b/gi, "low-angle perspective")
+        .replace(/\btop[-\s]?(view|angle|shot)\b/gi, "eye-level view")
+        .replace(/\barial\s+(view|shot|perspective)\b/gi, "ground-level view")
+        .replace(/\bfrom\s+above\b/gi, "from eye level");
       if (!prompt.toLowerCase().includes("vertical")) {
         prompt += ", STRICTLY 9:16 VERTICAL portrait orientation, taller than wide";
       }
       if (!prompt.toLowerCase().includes("no english")) {
         prompt += ", NO caption text overlays, NO subtitle text overlaid on the image, NO decorative title text over the scene";
       }
-      // Prevent bird's-eye / overhead / top-down compositions that make vertical format useless
       if (!prompt.toLowerCase().includes("eye-level") && !prompt.toLowerCase().includes("eye level")) {
-        prompt += ", eye-level or low-angle camera perspective, NEVER bird's-eye view, NEVER overhead top-down view";
+        prompt += ", eye-level or low-angle camera perspective, NEVER bird's-eye view, NEVER top-down composition";
       }
       return prompt;
     };
