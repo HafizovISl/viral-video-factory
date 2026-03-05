@@ -22,7 +22,8 @@ import fs from "fs";
 import path from "path";
 import ffmpeg from "fluent-ffmpeg";
 import { uploadVideoToStorage, getSignedDownloadUrl, videoExistsInStorage } from "./video-storage";
-import { uploadNbStyleImage, deleteNbStyleImage, streamNbStyleImage } from "./nb-image-storage";
+import { uploadNbStyleImage, deleteNbStyleImage, streamNbStyleImage, uploadProjectImage, streamProjectImage } from "./nb-image-storage";
+import os from "os";
 
 const cancelledProjects = new Set<number>();
 
@@ -2576,6 +2577,74 @@ Rules:
       await streamNbStyleImage(req.params.filename, res);
     } catch (error: any) {
       if (!res.headersSent) res.status(500).json({ message: error.message });
+    }
+  });
+
+  app.get("/api/project-images/:filename", async (req, res) => {
+    try {
+      await streamProjectImage(req.params.filename, res);
+    } catch (error: any) {
+      if (!res.headersSent) res.status(500).json({ message: error.message });
+    }
+  });
+
+  app.post("/api/rotate-image", async (req, res) => {
+    try {
+      const { projectId, frameIndex, direction = "cw" } = req.body;
+      if (!projectId || frameIndex === undefined) {
+        return res.status(400).json({ message: "projectId and frameIndex are required" });
+      }
+
+      const project = await storage.getProject(Number(projectId));
+      if (!project) return res.status(404).json({ message: "Project not found" });
+
+      const images = (project.images as string[]) || [];
+      const imageUrl = images[frameIndex];
+      if (!imageUrl || imageUrl.startsWith("error:")) {
+        return res.status(400).json({ message: "No valid image at this frame" });
+      }
+
+      // Resolve full URL for download
+      const fullUrl = imageUrl.startsWith("http") ? imageUrl : `${getServerBaseUrl()}${imageUrl}`;
+
+      // Download image to temp file
+      const tmpDir = os.tmpdir();
+      const tmpInput = path.join(tmpDir, `rotate_in_${Date.now()}.jpg`);
+      const tmpOutput = path.join(tmpDir, `rotate_out_${Date.now()}.jpg`);
+
+      const imgResp = await fetch(fullUrl);
+      if (!imgResp.ok) throw new Error(`Failed to download image: ${imgResp.status}`);
+      const imgBuf = Buffer.from(await imgResp.arrayBuffer());
+      fs.writeFileSync(tmpInput, imgBuf);
+
+      // Rotate with ffmpeg: transpose=1 = 90°CW, transpose=2 = 90°CCW
+      const transposeValue = direction === "ccw" ? 2 : 1;
+      await new Promise<void>((resolve, reject) => {
+        ffmpeg(tmpInput)
+          .videoFilters(`transpose=${transposeValue}`)
+          .output(tmpOutput)
+          .on("end", () => resolve())
+          .on("error", (err: any) => reject(err))
+          .run();
+      });
+
+      // Upload rotated image to GCS
+      const filename = `proj_${projectId}_frame${frameIndex + 1}_rot${direction}_${Date.now()}.jpg`;
+      const newUrl = await uploadProjectImage(tmpOutput, filename, "image/jpeg");
+
+      // Cleanup temp files
+      try { fs.unlinkSync(tmpInput); } catch {}
+      try { fs.unlinkSync(tmpOutput); } catch {}
+
+      // Update project images array
+      images[frameIndex] = newUrl;
+      await storage.updateProject(Number(projectId), { images });
+
+      console.log(`[RotateImage] Frame ${frameIndex + 1} rotated ${direction === "ccw" ? "90°CCW" : "90°CW"} → ${newUrl}`);
+      res.json({ success: true, url: newUrl, frameIndex });
+    } catch (error: any) {
+      console.error("[RotateImage] Error:", error);
+      res.status(500).json({ message: error.message });
     }
   });
 

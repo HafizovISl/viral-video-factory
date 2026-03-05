@@ -65,6 +65,49 @@ export async function deleteNbStyleImage(imageUrl: string): Promise<void> {
   }
 }
 
+export async function uploadProjectImage(
+  localFilePath: string,
+  filename: string,
+  mimeType: string
+): Promise<string> {
+  const { bucketName, basePath } = getPublicBucketAndBase();
+  const objectName = `${basePath}/project-images/${filename}`;
+
+  const bucket = storageClient.bucket(bucketName);
+  await bucket.upload(localFilePath, {
+    destination: objectName,
+    metadata: { contentType: mimeType },
+  });
+
+  console.log(`[NbStorage] Uploaded project image to GCS: ${bucketName}/${objectName}`);
+  return `/api/project-images/${filename}`;
+}
+
+export async function streamProjectImage(
+  filename: string,
+  res: Response
+): Promise<void> {
+  const { bucketName, basePath } = getPublicBucketAndBase();
+  const objectName = `${basePath}/project-images/${filename}`;
+
+  const bucket = storageClient.bucket(bucketName);
+  const file = bucket.file(objectName);
+
+  const [exists] = await file.exists();
+  if (!exists) {
+    res.status(404).json({ message: "Image not found" });
+    return;
+  }
+
+  const [metadata] = await file.getMetadata();
+  res.set({
+    "Content-Type": (metadata.contentType as string) || "image/jpeg",
+    "Cache-Control": "public, max-age=31536000",
+  });
+
+  file.createReadStream().pipe(res);
+}
+
 export async function streamNbStyleImage(
   filename: string,
   res: Response
