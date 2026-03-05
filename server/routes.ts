@@ -2744,6 +2744,67 @@ ${presetsText}
     }
   });
 
+  app.post("/api/test-style-images", async (req, res) => {
+    try {
+      const { projectId, nbStyleIds } = req.body;
+      if (!projectId || !Array.isArray(nbStyleIds) || nbStyleIds.length === 0) {
+        return res.status(400).json({ message: "projectId and nbStyleIds required" });
+      }
+
+      const project = await storage.getProject(Number(projectId));
+      if (!project) return res.status(404).json({ message: "Project not found" });
+
+      const timings = project.timings as any;
+      const scenario = project.scenario as any;
+      const hasFramePrompts = timings?.promptsGenerated && timings?.frames?.[0]?.image_prompt;
+
+      let testPrompt: string;
+      if (hasFramePrompts) {
+        testPrompt = timings.frames[0].image_prompt;
+      } else if (scenario?.scenes?.[0]?.image_prompt) {
+        testPrompt = scenario.scenes[0].image_prompt;
+      } else {
+        return res.status(400).json({ message: "Нет промпта для изображения. Сначала сгенерируй промпты по кадрам или сценарий." });
+      }
+
+      if (!testPrompt.toLowerCase().includes("vertical")) {
+        testPrompt += ", STRICTLY 9:16 VERTICAL portrait orientation, taller than wide";
+      }
+
+      const styleIds = (nbStyleIds as number[]).slice(0, 5);
+      const results: Array<{ styleId: number; styleName: string; styleImageUrl: string; generatedUrl?: string; error?: string }> = [];
+
+      for (const styleId of styleIds) {
+        const preset = await storage.getNbStylePreset(styleId);
+        if (!preset) {
+          results.push({ styleId, styleName: "Неизвестный стиль", styleImageUrl: "", error: "Стиль не найден" });
+          continue;
+        }
+
+        let refImages: string[] = [];
+        if (preset.imageUrl) {
+          const fullRefUrl = `${getServerBaseUrl()}${preset.imageUrl}`;
+          try {
+            const check = await fetch(fullRefUrl, { method: "HEAD", signal: AbortSignal.timeout(5000) });
+            if (check.ok) refImages = [fullRefUrl];
+          } catch {}
+        }
+
+        try {
+          console.log(`[StyleTest] Generating for "${preset.name}" (ref: ${refImages.length > 0 ? "yes" : "no"})`);
+          const url = await generateImage(testPrompt, "9:16", refImages);
+          results.push({ styleId, styleName: preset.name, styleImageUrl: preset.imageUrl, generatedUrl: url });
+        } catch (err: any) {
+          results.push({ styleId, styleName: preset.name, styleImageUrl: preset.imageUrl, error: err.message?.slice(0, 100) });
+        }
+      }
+
+      res.json({ success: true, results, promptPreview: testPrompt.slice(0, 120) });
+    } catch (error: any) {
+      res.status(500).json({ message: error.message });
+    }
+  });
+
   return httpServer;
 }
 

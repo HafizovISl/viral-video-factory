@@ -29,6 +29,8 @@ import {
   Pencil,
   Save,
   X,
+  Check,
+  Palette,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -625,6 +627,31 @@ function TimingsReadySection({
   const [nbAutoSelectLoading, setNbAutoSelectLoading] = useState(false);
   const [nbAutoSelectedPreset, setNbAutoSelectedPreset] = useState<NbStylePreset | null>(null);
 
+  // Style test feature
+  const [showStyleTest, setShowStyleTest] = useState(false);
+  const [styleTestSelected, setStyleTestSelected] = useState<Set<number>>(new Set());
+  const [styleTestRunning, setStyleTestRunning] = useState(false);
+  const [styleTestResults, setStyleTestResults] = useState<Array<{ styleId: number; styleName: string; styleImageUrl: string; generatedUrl?: string; error?: string }>>([]);
+
+  const runStyleTest = async () => {
+    if (styleTestSelected.size === 0 || !projectId) return;
+    setStyleTestRunning(true);
+    setStyleTestResults([]);
+    try {
+      const res = await apiRequest("POST", "/api/test-style-images", {
+        projectId,
+        nbStyleIds: Array.from(styleTestSelected),
+      });
+      const data = await res.json();
+      if (!data.success) throw new Error(data.message || "Ошибка");
+      setStyleTestResults(data.results || []);
+    } catch (err: any) {
+      toast({ title: "Ошибка теста стилей", description: err.message, variant: "destructive" });
+    } finally {
+      setStyleTestRunning(false);
+    }
+  };
+
   const { data: srefPresets = [] } = useQuery<SrefPreset[]>({
     queryKey: ["/api/sref-presets"],
     enabled: imageGenerator === "midjourney",
@@ -956,6 +983,128 @@ function TimingsReadySection({
                   </p>
                 )}
               </div>
+
+              {/* Style Test Panel */}
+              {nbStylePresets.length > 0 && (
+                <div className="border border-border/50 rounded-lg overflow-hidden">
+                  <button
+                    onClick={() => {
+                      setShowStyleTest(v => !v);
+                      if (showStyleTest) { setStyleTestResults([]); setStyleTestSelected(new Set()); }
+                    }}
+                    className="w-full flex items-center justify-between px-3 py-2.5 hover:bg-muted/20 transition-colors text-left"
+                    data-testid="button-toggle-style-test"
+                  >
+                    <div className="flex items-center gap-2">
+                      <Palette className="w-3.5 h-3.5 text-primary" />
+                      <span className="text-xs font-medium">Сравнить стили</span>
+                      <span className="text-[10px] text-muted-foreground hidden sm:inline">— 1 кадр по нескольким стилям</span>
+                    </div>
+                    <ChevronDown className={`w-3.5 h-3.5 text-muted-foreground transition-transform ${showStyleTest ? "rotate-180" : ""}`} />
+                  </button>
+
+                  {showStyleTest && (
+                    <div className="p-3 border-t border-border/50 space-y-3">
+                      {styleTestResults.length === 0 ? (
+                        <>
+                          <p className="text-xs text-muted-foreground">Выбери до 5 стилей для сравнения:</p>
+                          <div className="grid grid-cols-2 gap-1.5 max-h-72 overflow-y-auto pr-0.5">
+                            {nbStylePresets.map(preset => {
+                              const isSelected = styleTestSelected.has(preset.id);
+                              return (
+                                <button
+                                  key={preset.id}
+                                  onClick={() => {
+                                    setStyleTestSelected(prev => {
+                                      const next = new Set(prev);
+                                      if (next.has(preset.id)) next.delete(preset.id);
+                                      else if (next.size < 5) next.add(preset.id);
+                                      return next;
+                                    });
+                                  }}
+                                  className={`flex items-center gap-2 p-2 rounded border text-left transition-all ${isSelected ? "border-primary bg-primary/10" : "border-border hover:border-primary/40"}`}
+                                  data-testid={`button-style-test-select-${preset.id}`}
+                                >
+                                  {preset.imageUrl && (
+                                    <img src={preset.imageUrl} alt="" className="h-10 w-7 object-cover rounded shrink-0" />
+                                  )}
+                                  <div className="flex-1 min-w-0">
+                                    <p className="text-[11px] font-medium leading-tight line-clamp-2">{preset.name}</p>
+                                    {preset.atmosphere && <p className="text-[10px] text-muted-foreground mt-0.5">{preset.atmosphere}</p>}
+                                  </div>
+                                  <div className={`w-4 h-4 rounded border-2 flex items-center justify-center shrink-0 transition-colors ${isSelected ? "bg-primary border-primary" : "border-muted-foreground/40"}`}>
+                                    {isSelected && <Check className="w-2.5 h-2.5 text-primary-foreground" />}
+                                  </div>
+                                </button>
+                              );
+                            })}
+                          </div>
+                          <Button
+                            size="sm"
+                            className="w-full"
+                            disabled={styleTestSelected.size === 0 || styleTestRunning}
+                            onClick={runStyleTest}
+                            data-testid="button-run-style-test"
+                          >
+                            {styleTestRunning ? (
+                              <><Loader2 className="w-3.5 h-3.5 mr-2 animate-spin" />Генерирую... (~{styleTestSelected.size * 15}с)</>
+                            ) : (
+                              <><Palette className="w-3.5 h-3.5 mr-2" />Запустить тест {styleTestSelected.size > 0 ? `(${styleTestSelected.size})` : ""}</>
+                            )}
+                          </Button>
+                        </>
+                      ) : (
+                        <div className="space-y-3">
+                          <div className="flex items-center justify-between">
+                            <p className="text-xs font-medium text-muted-foreground">Результаты — выбери понравившийся:</p>
+                            <button
+                              onClick={() => { setStyleTestResults([]); setStyleTestSelected(new Set()); }}
+                              className="text-xs text-muted-foreground hover:text-foreground transition-colors"
+                            >
+                              ← Заново
+                            </button>
+                          </div>
+                          <div className="grid grid-cols-2 gap-3">
+                            {styleTestResults.map(r => (
+                              <div key={r.styleId} className="space-y-1.5">
+                                <p className="text-[11px] font-medium truncate">{r.styleName}</p>
+                                {r.generatedUrl ? (
+                                  <>
+                                    <img
+                                      src={r.generatedUrl}
+                                      alt={r.styleName}
+                                      className="w-full aspect-[9/16] object-cover rounded-md border border-border/50"
+                                    />
+                                    <Button
+                                      size="sm"
+                                      variant={selectedNbStyleId === r.styleId ? "default" : "outline"}
+                                      className="w-full h-7 text-xs"
+                                      onClick={() => {
+                                        setSelectedNbStyleId(r.styleId);
+                                        saveGeneratorSettings({ selectedNbStyleId: r.styleId });
+                                        toast({ title: `✓ Выбран стиль: ${r.styleName}`, duration: 2000 });
+                                      }}
+                                      data-testid={`button-select-test-style-${r.styleId}`}
+                                    >
+                                      {selectedNbStyleId === r.styleId
+                                        ? <><CheckCircle2 className="w-3 h-3 mr-1" />Выбран</>
+                                        : "Выбрать этот стиль"}
+                                    </Button>
+                                  </>
+                                ) : (
+                                  <div className="w-full aspect-[9/16] bg-muted/20 rounded-md border border-border/50 flex items-center justify-center p-2">
+                                    <p className="text-[10px] text-muted-foreground text-center">{r.error || "Ошибка генерации"}</p>
+                                  </div>
+                                )}
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
           )}
 
