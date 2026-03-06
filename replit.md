@@ -97,7 +97,7 @@ AI-powered pipeline for creating viral video scripts for Instagram Reels / YouTu
 - **Frame-specific prompts**: After Whisper extracts timings, Claude generates image/animation prompts matching each frame's actual audio text
 - **Strict vertical format**: All image prompts enforce 9:16 VERTICAL portrait orientation
 - **Safe animation**: No walking/running/flying in animation prompts — only camera movement + atmospheric effects
-- **Viral patterns**: Claude prompt includes patterns from 5 successful videos (792k-380k views)
+- **Viral patterns**: Claude prompt v3 — 18 top-video mega-analysis (15M+ total views): 12 viral rules, 8 hook formulas, 6 theme-based visual palettes, "name in finale" technique, staccato rhythm, priority topic categories
 - **Whisper integration**: Word-level timestamps, sentence-based grouping into frames
 - **Step-by-step production**: scenario → timings → (frame prompts) → images → videos → assembly → subtitles → done
 - **Crossfade transitions**: 0.3s fade-in/fade-out between clips for smooth transitions
