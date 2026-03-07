@@ -1469,7 +1469,13 @@ atmosphere: "dark","mysterious","tense","inspiring","absurd","funny","triumphant
             console.warn(`[Regenerate MJ] Frame ${frameIndex + 1} strategy "${strategy.label}" failed: ${stratErr.message}`);
           }
         }
-        if (mjError) throw mjError;
+        if (mjError) {
+          // All MJ strategies failed (likely content policy). Fall back to Nano Banana.
+          console.warn(`[Regenerate MJ] Frame ${frameIndex + 1} all MJ strategies failed, falling back to Nano Banana`);
+          console.warn(`[Regenerate MJ] Failed prompt snippet: ${prompt.slice(0, 150)}`);
+          url = await generateImage(prompt, "9:16");
+          console.log(`[Regenerate MJ] Frame ${frameIndex + 1} generated via NB fallback`);
+        }
       } else {
         url = await generateImage(prompt, "9:16");
 
@@ -3766,8 +3772,17 @@ async function generateImagesProcess(projectId: number) {
           }
         }
         if (!done) {
-          console.error(`[MJ Image ${i + 1}/${totalScenes}] All strategies failed`);
-          images[i] = `error:all MJ strategies failed`;
+          // All MJ strategies failed (likely content policy). Fall back to Nano Banana.
+          console.warn(`[MJ Image ${i + 1}/${totalScenes}] All MJ strategies failed — falling back to Nano Banana`);
+          console.warn(`[MJ Image ${i + 1}/${totalScenes}] Failed prompt snippet: ${prompt.slice(0, 150)}`);
+          try {
+            const nbUrl = await generateImage(prompt, "9:16");
+            images[i] = nbUrl;
+            console.log(`[MJ Image ${i + 1}/${totalScenes}] ✓ Done via NB fallback`);
+          } catch (nbErr: any) {
+            console.error(`[MJ Image ${i + 1}/${totalScenes}] NB fallback also failed: ${nbErr.message}`);
+            images[i] = `error:all strategies failed`;
+          }
         }
         return;
       }
