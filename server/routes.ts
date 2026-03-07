@@ -24,7 +24,7 @@ import fs from "fs";
 import path from "path";
 import ffmpeg from "fluent-ffmpeg";
 import { uploadVideoToStorage, getSignedDownloadUrl, videoExistsInStorage } from "./video-storage";
-import { uploadNbStyleImage, deleteNbStyleImage, streamNbStyleImage, downloadNbStyleImageAsBuffer, uploadProjectImage, streamProjectImage, uploadProjectVideo, streamProjectVideo } from "./nb-image-storage";
+import { uploadNbStyleImage, deleteNbStyleImage, streamNbStyleImage, downloadNbStyleImageAsBuffer, downloadNbStyleImageAsDataUrl, uploadProjectImage, streamProjectImage, uploadProjectVideo, streamProjectVideo } from "./nb-image-storage";
 import os from "os";
 
 const cancelledProjects = new Set<number>();
@@ -3288,29 +3288,33 @@ ${presetsText}
           continue;
         }
 
+        // Load reference image from GCS as base64 data URL — bypasses URL accessibility issues
         let refImages: string[] = [];
         if (preset.imageUrl) {
-          const fullRefUrl = `${getServerBaseUrl()}${preset.imageUrl}`;
           try {
-            const check = await fetch(fullRefUrl, { method: "HEAD", signal: AbortSignal.timeout(5000) });
-            if (check.ok) refImages = [fullRefUrl];
-          } catch {}
+            const dataUrl = await downloadNbStyleImageAsDataUrl(preset.imageUrl);
+            if (dataUrl) {
+              refImages = [dataUrl];
+              console.log(`[StyleTest] Ref image "${preset.name}" loaded from GCS (${Math.round(dataUrl.length / 1024)}KB base64)`);
+            } else {
+              console.warn(`[StyleTest] GCS image not found for "${preset.name}": ${preset.imageUrl}`);
+            }
+          } catch (e: any) {
+            console.warn(`[StyleTest] Failed to load ref from GCS for "${preset.name}": ${e.message}`);
+          }
         }
 
         try {
-          console.log(`[StyleTest] Generating for "${preset.name}" (ref: ${refImages.length > 0 ? "yes" : "no"})`);
-          let activeRefImages = [...refImages];
+          console.log(`[StyleTest] Generating for "${preset.name}" — ref: ${refImages.length > 0 ? "YES (base64)" : "NO (no style)"}`);
           let kieUrl: string | undefined;
           for (let attempt = 0; attempt <= 1; attempt++) {
+            const useRef = attempt === 0 ? refImages : [];
             try {
-              kieUrl = await generateImage(testPrompt, "9:16", activeRefImages);
+              kieUrl = await generateImage(testPrompt, "9:16", useRef);
               break;
             } catch (err: any) {
-              const isRefErr = activeRefImages.length > 0 &&
-                (err.message?.includes("failed to download") || err.message?.includes("get file base64"));
-              if (isRefErr && attempt === 0) {
-                console.warn(`[StyleTest] Ref image unreachable, retrying without ref...`);
-                activeRefImages = [];
+              if (attempt === 0 && refImages.length > 0) {
+                console.warn(`[StyleTest] Attempt 1 failed (${err.message?.slice(0, 80)}), retrying without ref...`);
                 continue;
               }
               throw err;
@@ -3318,20 +3322,21 @@ ${presetsText}
           }
           if (!kieUrl) throw new Error("No URL returned from image generation");
 
-          // Download from Kie.ai and upload to GCS so it's served from our own domain
+          // Download from Kie.ai and save to local uploads/style-tests/ (served by Express /uploads static)
           let finalUrl = kieUrl;
           try {
             const imgResp = await fetch(kieUrl, { signal: AbortSignal.timeout(30000) });
             if (imgResp.ok) {
               const buf = Buffer.from(await imgResp.arrayBuffer());
-              const tmpFile = path.join(os.tmpdir(), `style_test_${styleId}_${Date.now()}.png`);
-              fs.writeFileSync(tmpFile, buf);
-              const gcsFilename = `style_test_${styleId}_${Date.now()}.png`;
-              finalUrl = await uploadProjectImage(tmpFile, gcsFilename, "image/png");
-              try { fs.unlinkSync(tmpFile); } catch {}
+              const localDir = path.join(process.cwd(), "uploads", "style-tests");
+              fs.mkdirSync(localDir, { recursive: true });
+              const localFilename = `style_test_${styleId}_${Date.now()}.png`;
+              fs.writeFileSync(path.join(localDir, localFilename), buf);
+              finalUrl = `/uploads/style-tests/${localFilename}`;
+              console.log(`[StyleTest] Saved generated image locally: ${finalUrl}`);
             }
           } catch (dlErr: any) {
-            console.warn(`[StyleTest] Could not re-upload to GCS (${dlErr.message}), using raw Kie URL`);
+            console.warn(`[StyleTest] Could not save locally (${dlErr.message}), using raw Kie URL`);
           }
 
           results.push({ styleId, styleName: preset.name, styleImageUrl: preset.imageUrl, generatedUrl: finalUrl });
@@ -3361,22 +3366,21 @@ async function generateImagesProcess(projectId: number) {
     const selectedSrefCode = project.selectedSrefCode || undefined;
     const useMidjourney = imageGenerator === "midjourney";
 
-    // NB style reference image — validate URL before using
+    // NB style reference image — load directly from GCS as base64 (bypasses URL accessibility issues)
     let validatedNbRefImages: string[] = [];
     if (!useMidjourney && project.selectedNbStyleId) {
       const nbStyle = await storage.getNbStylePreset(project.selectedNbStyleId);
       if (nbStyle?.imageUrl) {
-        const fullRefUrl = `${getServerBaseUrl()}${nbStyle.imageUrl}`;
         try {
-          const check = await fetch(fullRefUrl, { method: "HEAD", signal: AbortSignal.timeout(5000) });
-          if (check.ok) {
-            validatedNbRefImages = [fullRefUrl];
-            console.log(`[Images] NB style reference validated: "${nbStyle.name}" (${fullRefUrl})`);
+          const dataUrl = await downloadNbStyleImageAsDataUrl(nbStyle.imageUrl);
+          if (dataUrl) {
+            validatedNbRefImages = [dataUrl];
+            console.log(`[Images] NB style ref loaded from GCS: "${nbStyle.name}" (${Math.round(dataUrl.length / 1024)}KB base64)`);
           } else {
-            console.warn(`[Images] NB style reference not accessible (HTTP ${check.status}), generating without reference`);
+            console.warn(`[Images] NB style image not found in GCS: ${nbStyle.imageUrl}`);
           }
         } catch (e: any) {
-          console.warn(`[Images] NB style reference check failed (${e.message}), generating without reference`);
+          console.warn(`[Images] NB style GCS load failed (${e.message}), generating without reference`);
         }
       }
     }

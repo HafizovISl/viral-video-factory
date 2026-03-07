@@ -250,8 +250,16 @@ export async function generateImage(
   aspectRatio = "9:16",
   referenceImages: string[] = []
 ): Promise<string> {
-  // Kie.ai image_input expects a single URL string, not an array
+  // Kie.ai image_input expects a single string (URL or base64 data URL)
   const imageInput = referenceImages.length > 0 ? referenceImages[0] : undefined;
+  if (imageInput) {
+    const preview = imageInput.startsWith("data:") 
+      ? `base64 data URL (${Math.round(imageInput.length / 1024)}KB)`
+      : imageInput.slice(0, 80);
+    console.log(`[Kie.ai] generateImage with image_input: ${preview}`);
+  } else {
+    console.log(`[Kie.ai] generateImage without reference image`);
+  }
   const taskId = await createTask("nano-banana-2", {
     prompt,
     negative_prompt: IMAGE_NEGATIVE_PROMPT,

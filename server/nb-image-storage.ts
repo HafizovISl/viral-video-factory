@@ -149,6 +149,13 @@ export async function streamProjectImage(
   file.createReadStream().pipe(res);
 }
 
+export async function downloadNbStyleImageAsDataUrl(imageUrl: string): Promise<string | null> {
+  const result = await downloadNbStyleImageAsBuffer(imageUrl);
+  if (!result) return null;
+  const base64 = result.buffer.toString("base64");
+  return `data:${result.mimeType};base64,${base64}`;
+}
+
 export async function downloadNbStyleImageAsBuffer(imageUrl: string): Promise<{ buffer: Buffer; mimeType: string } | null> {
   const filename = imageUrl.replace(/^\/api\/nb-styles\//, "");
   if (!filename || filename === imageUrl) return null;
