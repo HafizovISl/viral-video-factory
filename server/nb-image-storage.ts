@@ -149,6 +149,33 @@ export async function streamProjectImage(
   file.createReadStream().pipe(res);
 }
 
+export async function downloadNbStyleImageAsBuffer(imageUrl: string): Promise<{ buffer: Buffer; mimeType: string } | null> {
+  const filename = imageUrl.replace(/^\/api\/nb-styles\//, "");
+  if (!filename || filename === imageUrl) return null;
+
+  const { bucketName, basePath } = getPublicBucketAndBase();
+  const objectName = `${basePath}/nb-styles/${filename}`;
+
+  const bucket = storageClient.bucket(bucketName);
+  const file = bucket.file(objectName);
+
+  const [exists] = await file.exists();
+  if (!exists) return null;
+
+  const [metadata] = await file.getMetadata();
+  const mimeType = (metadata.contentType as string) || "image/jpeg";
+
+  const chunks: Buffer[] = [];
+  await new Promise<void>((resolve, reject) => {
+    const stream = file.createReadStream();
+    stream.on("data", (chunk: Buffer) => chunks.push(chunk));
+    stream.on("end", resolve);
+    stream.on("error", reject);
+  });
+
+  return { buffer: Buffer.concat(chunks), mimeType };
+}
+
 export async function streamNbStyleImage(
   filename: string,
   res: Response

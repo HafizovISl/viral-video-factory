@@ -24,7 +24,7 @@ import fs from "fs";
 import path from "path";
 import ffmpeg from "fluent-ffmpeg";
 import { uploadVideoToStorage, getSignedDownloadUrl, videoExistsInStorage } from "./video-storage";
-import { uploadNbStyleImage, deleteNbStyleImage, streamNbStyleImage, uploadProjectImage, streamProjectImage, uploadProjectVideo, streamProjectVideo } from "./nb-image-storage";
+import { uploadNbStyleImage, deleteNbStyleImage, streamNbStyleImage, downloadNbStyleImageAsBuffer, uploadProjectImage, streamProjectImage, uploadProjectVideo, streamProjectVideo } from "./nb-image-storage";
 import os from "os";
 
 const cancelledProjects = new Set<number>();
@@ -2928,11 +2928,20 @@ Rules:
 
       const openaiClient = new OpenAI({ apiKey: process.env.OPENAI_API_KEY });
 
-      // Build content array with all images
-      const imageContents: any[] = images.slice(0, 5).map(img => {
-        const fullUrl = img.imageUrl.startsWith("http") ? img.imageUrl : `${getServerBaseUrl()}${img.imageUrl}`;
-        return { type: "image_url", image_url: { url: fullUrl, detail: "low" } };
-      });
+      // Download images from GCS and convert to base64 (OpenAI can't access Replit internal URLs)
+      const imageContents: any[] = [];
+      for (const img of images.slice(0, 5)) {
+        const result = await downloadNbStyleImageAsBuffer(img.imageUrl);
+        if (result) {
+          const base64 = result.buffer.toString("base64");
+          const dataUrl = `data:${result.mimeType};base64,${base64}`;
+          imageContents.push({ type: "image_url", image_url: { url: dataUrl, detail: "low" } });
+        }
+      }
+
+      if (imageContents.length === 0) {
+        return res.status(400).json({ message: "Не удалось загрузить изображения для анализа" });
+      }
 
       const visionPromptText = `You are analyzing ${images.length} reference images from the same visual style collection.
 These images all share a common aesthetic. Analyze their collective style and return ONLY valid JSON:
