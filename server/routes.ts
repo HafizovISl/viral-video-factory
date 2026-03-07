@@ -1560,11 +1560,12 @@ atmosphere: "dark","mysterious","tense","inspiring","absurd","funny","triumphant
         return res.status(400).json({ message: "Нет изображения для этого кадра — сначала сгенерируйте изображение" });
       }
 
-      // Resolve relative/proxy URLs to publicly accessible HTTPS URL for Kie.ai
+      // Resolve relative/proxy URLs to server public URL for Kie.ai.
+      // Do NOT use GCS direct URLs (bucket ACL may prevent public access).
       const resolvedImageUrl = imageUrl.startsWith("https://") || imageUrl.startsWith("http://")
         ? imageUrl
-        : (getProjectImagePublicGcsUrl(imageUrl) || `${getServerBaseUrl()}${imageUrl}`);
-      console.log(`[RegenVideo] Image URL resolved: ${resolvedImageUrl.slice(0, 80)}`);
+        : `${getServerBaseUrl()}${imageUrl}`;
+      console.log(`[RegenVideo] Image URL resolved: ${resolvedImageUrl.slice(0, 100)}`);
 
       const hasFramePrompts = timings?.promptsGenerated && timingFrames[frameIndex]?.animation_prompt;
       const defaultPrompt = hasFramePrompts
@@ -4026,17 +4027,14 @@ async function generateVideosProcess(projectId: number) {
 
     const MAX_RETRIES = 2;
 
-    // Resolve any relative/proxy image URL to a direct publicly accessible HTTPS URL for Kie.ai
+    // Resolve any relative/proxy image URL to a direct publicly accessible HTTPS URL for Kie.ai.
+    // Use the server's own public URL (the deployed app URL) — this is always accessible from Kie.ai.
+    // Do NOT use GCS URLs directly (makePublic() may fail due to bucket-level ACL restrictions).
     const resolveImageUrlForKieAi = (imageUrl: string): string => {
       if (imageUrl.startsWith("https://") || imageUrl.startsWith("http://")) return imageUrl;
-      // Proxy path → GCS public URL
-      const gcsUrl = getProjectImagePublicGcsUrl(imageUrl);
-      if (gcsUrl) {
-        console.log(`[Video] Resolved proxy URL to GCS: ${gcsUrl.slice(0, 80)}`);
-        return gcsUrl;
-      }
-      // Fallback: prepend server base URL (works in dev, may fail externally in prod)
-      return `${getServerBaseUrl()}${imageUrl}`;
+      const serverUrl = `${getServerBaseUrl()}${imageUrl}`;
+      console.log(`[Video] Resolved proxy URL to server: ${serverUrl.slice(0, 100)}`);
+      return serverUrl;
     };
 
     const generateVideoWithRetry = async (imageUrl: string, animationPrompt: string, index: number) => {

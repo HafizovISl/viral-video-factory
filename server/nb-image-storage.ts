@@ -121,16 +121,10 @@ export async function uploadProjectImage(
     metadata: { contentType: mimeType },
   });
 
-  // Make publicly accessible so Kie.ai can fetch directly via GCS URL for video generation
-  try {
-    await bucket.file(objectName).makePublic();
-    const gcsUrl = buildPublicGcsUrl(bucketName, objectName);
-    console.log(`[NbStorage] Project image public on GCS: ${gcsUrl}`);
-    return gcsUrl; // Return direct GCS HTTPS URL
-  } catch (e: any) {
-    console.warn(`[NbStorage] makePublic failed (${e.message}) — falling back to proxy path`);
-    return `/api/project-images/${filename}`;
-  }
+  // Always return the server proxy path — Kie.ai accesses images via the deployed server URL.
+  // (Direct GCS access requires makePublic() but bucket-level ACL may prevent it.)
+  console.log(`[NbStorage] Project image uploaded to GCS: ${bucketName}/${objectName}`);
+  return `/api/project-images/${filename}`;
 }
 
 export async function uploadProjectVideo(
