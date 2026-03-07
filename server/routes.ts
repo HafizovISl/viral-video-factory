@@ -317,7 +317,7 @@ function getFallbackTopics(excludeTopics: string[] = []) {
   const excludeSet = new Set(excludeTopics.map(t => t.toLowerCase()));
   const filtered = all.filter(t => !excludeSet.has(t.title.toLowerCase()));
 
-  const types = ["shock", "hero", "mystery", "absurd", "triumph", "russia", "ancient"];
+  const types = ["shock", "hero", "mystery", "absurd", "triumph", "russia", "ancient", "sacred"];
   const result: typeof all = [];
   for (const type of types) {
     const byType = filtered.filter(t => t.structure_type === type);
@@ -801,7 +801,7 @@ export async function registerRoutes(
       const perplexityBlock = await perplexityPromise;
 
       const TOPIC_GENERATION_PROMPT = `Ты — элитный стратег вирусного контента для Reels/Shorts/TikTok. Твоя задача — находить исторические истории которые ОСТАНАВЛИВАЮТ скролл.
-
+${excludedBlock}${dislikedBlock}${preferredBlock}
 ЗАДАЧА: Сгенерируй РОВНО 24 темы — по 3 в каждой из 8 категорий. ОБЯЗАТЕЛЬНО.
 
 Seed: ${randomSeed}
@@ -904,7 +904,6 @@ ${vaultSamples}
 Распутин — ТОЛЬКО если есть нераскрытый новый угол (не "его убийство"), например связь с разведкой
 
 НЕ БОЛЕЕ 30% тем про смерть/убийства!
-${excludedBlock}${dislikedBlock}${preferredBlock}
 
 ════════════════════════════════════════════════════
 РЕАЛЬНЫЕ ДАННЫЕ — ХУКИ ИЗ ТОП-ВИДЕО КОНКУРЕНТОВ:
@@ -1175,7 +1174,32 @@ atmosphere: "dark","mysterious","tense","inspiring","absurd","funny","triumphant
         return res.json({ success: false, message: "No valid topics after sanitization", topics: getFallbackTopics(allExcluded) });
       }
 
-      res.json({ success: true, topics: sanitized });
+      // Balance categories: ensure exactly 3 per type, backfill from fallback if missing
+      const ALL_TYPES = ["shock", "hero", "mystery", "absurd", "triumph", "russia", "ancient", "sacred"];
+      const byType: Record<string, any[]> = {};
+      for (const type of ALL_TYPES) byType[type] = [];
+      for (const t of sanitized) {
+        if (ALL_TYPES.includes(t.structure_type)) byType[t.structure_type].push(t);
+      }
+
+      // Identify which categories are missing topics
+      const missingTypes = ALL_TYPES.filter(type => byType[type].length === 0);
+      if (missingTypes.length > 0) {
+        console.log(`[TopicGen] Missing categories: ${missingTypes.join(",")} — backfilling from fallback`);
+        const fallbackAll = getFallbackTopics([...allExcluded, ...sanitized.map((t: any) => t.title)]);
+        for (const type of missingTypes) {
+          const fallbackForType = fallbackAll.filter((t: any) => t.structure_type === type).slice(0, 3);
+          byType[type].push(...fallbackForType);
+        }
+      }
+
+      // Take exactly 3 per category (no more, no less where possible)
+      const balanced: any[] = [];
+      for (const type of ALL_TYPES) {
+        balanced.push(...byType[type].slice(0, 3));
+      }
+
+      res.json({ success: true, topics: balanced });
     } catch (error: any) {
       console.error("Error generating topics:", error);
       res.json({ success: false, message: error.message || "Failed to generate topics", topics: getFallbackTopics(allExcluded) });
