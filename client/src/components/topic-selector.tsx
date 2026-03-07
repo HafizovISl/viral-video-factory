@@ -12,7 +12,7 @@ export interface TopicItem {
   description: string;
   key_facts: string[];
   viral_potential: number;
-  structure_type: "shock" | "hero" | "absurd" | "triumph" | "mystery" | "russia" | "ancient";
+  structure_type: "shock" | "hero" | "absurd" | "triumph" | "mystery" | "russia" | "ancient" | "sacred";
   atmosphere: string;
   why_viral?: string;
 }
@@ -85,9 +85,10 @@ const COLUMN_CONFIG: Record<string, {
   triumph: { label: "Триумф",         emoji: "🏆", color: "text-emerald-400", headerBg: "bg-emerald-950/60 border-emerald-500/40", border: "border-emerald-900/40", selectedBorder: "border-emerald-400 ring-1 ring-emerald-400/30 bg-emerald-950/30", cardBg: "hover:bg-emerald-950/20" },
   russia:  { label: "Россия / СССР",  emoji: "🐻", color: "text-orange-400",  headerBg: "bg-orange-950/60 border-orange-500/40", border: "border-orange-900/40",  selectedBorder: "border-orange-400 ring-1 ring-orange-400/30 bg-orange-950/30", cardBg: "hover:bg-orange-950/20" },
   ancient: { label: "Древний мир",    emoji: "🏛",  color: "text-yellow-400",  headerBg: "bg-yellow-950/60 border-yellow-500/40", border: "border-yellow-900/40",  selectedBorder: "border-yellow-400 ring-1 ring-yellow-400/30 bg-yellow-950/30", cardBg: "hover:bg-yellow-950/20" },
+  sacred:  { label: "Вера и табу",    emoji: "🔥", color: "text-rose-300",    headerBg: "bg-rose-950/60 border-rose-500/40",     border: "border-rose-900/40",    selectedBorder: "border-rose-400 ring-1 ring-rose-400/30 bg-rose-950/30",   cardBg: "hover:bg-rose-950/20" },
 };
 
-const COLUMN_ORDER = ["shock", "hero", "mystery", "absurd", "triumph", "russia", "ancient"] as const;
+const COLUMN_ORDER = ["shock", "hero", "mystery", "absurd", "triumph", "russia", "ancient", "sacred"] as const;
 
 export function TopicSelector({ onSelect, onSelectBatch }: TopicSelectorProps) {
   const { toast } = useToast();
@@ -288,7 +289,7 @@ export function TopicSelector({ onSelect, onSelectBatch }: TopicSelectorProps) {
         <div className="max-w-2xl w-full text-center space-y-8">
           <div>
             <h1 className="text-3xl font-bold mb-3" data-testid="text-topic-title">Создать вирусный ролик</h1>
-            <p className="text-muted-foreground text-lg" data-testid="text-topic-subtitle">AI генерирует 21 тему — по 3 в каждой категории</p>
+            <p className="text-muted-foreground text-lg" data-testid="text-topic-subtitle">AI генерирует 24 темы — по 3 в каждой категории</p>
           </div>
           <div className="grid grid-cols-4 gap-2 max-w-lg mx-auto">
             {COLUMN_ORDER.map(type => {
@@ -306,9 +307,9 @@ export function TopicSelector({ onSelect, onSelectBatch }: TopicSelectorProps) {
               {generateMutation.isPending ? <RefreshCw className="w-10 h-10 text-primary animate-spin" /> : <Sparkles className="w-10 h-10 text-primary" />}
               <div>
                 <p className="text-xl font-bold" data-testid="text-generate-label">
-                  {generateMutation.isPending ? "Генерирую 21 тему..." : "Сгенерировать 21 вирусную тему"}
+                  {generateMutation.isPending ? "Генерирую 24 темы..." : "Сгенерировать 24 вирусные темы"}
                 </p>
-                {!generateMutation.isPending && <p className="text-muted-foreground mt-1 text-sm">7 категорий × 3 темы: шок, герои, загадки, абсурд, триумф, Россия/СССР, Древний мир</p>}
+                {!generateMutation.isPending && <p className="text-muted-foreground mt-1 text-sm">8 категорий × 3 темы: шок, герои, загадки, абсурд, триумф, Россия/СССР, Древний мир, Вера и табу</p>}
               </div>
             </CardContent>
           </Card>
