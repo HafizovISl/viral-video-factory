@@ -448,15 +448,37 @@ export async function registerRoutes(
         content = gptResponse.choices[0]?.message?.content?.trim() || "";
         console.log(`[Scenario] GPT-4o response length: ${content.length} chars, finish_reason: ${gptResponse.choices[0]?.finish_reason}`);
       } else {
-        const response = await anthropic.messages.create({
-          model: "claude-sonnet-4-6",
-          max_tokens: 16384,
-          temperature: 0.7,
-          system: CLAUDE_MASTER_SYSTEM_PROMPT,
-          messages: [{ role: "user", content: userMessage }],
-        });
-        content = response.content.filter((b: any) => b.type === "text").map((b: any) => b.text).join("");
-        console.log(`[Scenario] Claude response length: ${content.length} chars, stop_reason: ${response.stop_reason}`);
+        // Claude with automatic GPT-4o fallback on credit error
+        try {
+          const response = await anthropic.messages.create({
+            model: "claude-sonnet-4-6",
+            max_tokens: 16384,
+            temperature: 0.7,
+            system: CLAUDE_MASTER_SYSTEM_PROMPT,
+            messages: [{ role: "user", content: userMessage }],
+          });
+          content = response.content.filter((b: any) => b.type === "text").map((b: any) => b.text).join("");
+          console.log(`[Scenario] Claude response length: ${content.length} chars, stop_reason: ${response.stop_reason}`);
+        } catch (claudeErr: any) {
+          const isLowBalance = claudeErr?.message?.includes("credit balance") || claudeErr?.message?.includes("Your credit balance");
+          if (isLowBalance) {
+            console.warn(`[Scenario] Claude credit balance too low — falling back to GPT-4o`);
+            const openaiClient = new OpenAI({ apiKey: process.env.OPENAI_API_KEY });
+            const gptFallback = await openaiClient.chat.completions.create({
+              model: "gpt-4o",
+              max_tokens: 16384,
+              temperature: 0.7,
+              messages: [
+                { role: "system", content: CLAUDE_MASTER_SYSTEM_PROMPT },
+                { role: "user", content: userMessage },
+              ],
+            });
+            content = gptFallback.choices[0]?.message?.content?.trim() || "";
+            console.log(`[Scenario] GPT-4o fallback success, tokens=${gptFallback.usage?.completion_tokens}`);
+          } else {
+            throw claudeErr;
+          }
+        }
       }
 
       if (!content || content.length === 0) {
@@ -1000,8 +1022,9 @@ atmosphere: "dark","mysterious","tense","inspiring","absurd","funny","triumphant
         }
         content = gptResponse?.choices?.[0]?.message?.content?.trim() || "";
       } else {
-        // ── Claude path (default) ──────────────────────────────────────────
+        // ── Claude path (default) with GPT-4o fallback on credit error ─────
         let response: any;
+        let claudeFailed = false;
         const modelsToTry = ["claude-haiku-4-5", "claude-sonnet-4-6"];
         let modelUsed = modelsToTry[0];
         outerLoop:
@@ -1022,6 +1045,12 @@ atmosphere: "dark","mysterious","tense","inspiring","absurd","funny","triumphant
               break outerLoop;
             } catch (err: any) {
               const isOverloaded = err?.status === 529 || err?.message?.includes("overloaded") || err?.message?.includes("Overloaded");
+              const isLowBalance = err?.message?.includes("credit balance") || err?.message?.includes("Your credit balance");
+              if (isLowBalance) {
+                console.warn(`[TopicGen] Claude credit balance too low — falling back to GPT-4o`);
+                claudeFailed = true;
+                break outerLoop;
+              }
               if (isOverloaded && attempt < 3) {
                 console.log(`[TopicGen] ${model} overloaded, retry ${attempt}/3 in ${attempt * 3}s...`);
                 await new Promise(r => setTimeout(r, attempt * 3000));
@@ -1035,8 +1064,22 @@ atmosphere: "dark","mysterious","tense","inspiring","absurd","funny","triumphant
             }
           }
         }
-        if (!response) throw new Error("All Claude models overloaded");
-        content = response.content.filter((b: any) => b.type === "text").map((b: any) => b.text).join("");
+
+        if (claudeFailed || !response) {
+          // Fallback to GPT-4o
+          console.log(`[TopicGen] Falling back to GPT-4o`);
+          const openaiClient = new OpenAI({ apiKey: process.env.OPENAI_API_KEY });
+          const gptFallback = await openaiClient.chat.completions.create({
+            model: "gpt-4o",
+            max_tokens: 8000,
+            temperature: 1.0,
+            messages: [{ role: "user", content: TOPIC_GENERATION_PROMPT }],
+          });
+          content = gptFallback?.choices?.[0]?.message?.content?.trim() || "";
+          console.log(`[TopicGen] GPT-4o fallback success, tokens=${gptFallback.usage?.completion_tokens}`);
+        } else {
+          content = response.content.filter((b: any) => b.type === "text").map((b: any) => b.text).join("");
+        }
       }
 
       // Extract JSON - handle markdown code blocks and both object/array formats
