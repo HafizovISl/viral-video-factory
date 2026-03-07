@@ -55,10 +55,11 @@ export default function NewProject() {
   }, []);
 
   const generateMutation = useMutation({
-    mutationFn: async (params: { topic: string; atmosphere: string }) => {
+    mutationFn: async (params: { topic: string; atmosphere: string; provider?: string }) => {
       const res = await apiRequest("POST", "/api/projects/generate", {
         topic: params.topic,
         atmosphere: params.atmosphere,
+        provider: params.provider || "claude",
       });
       return res.json();
     },
@@ -103,6 +104,7 @@ export default function NewProject() {
     generateMutation.mutate({
       topic,
       atmosphere: meta.atmosphere || "dramatic",
+      provider: (metadata as any)?.provider || "claude",
     });
   };
 
@@ -118,6 +120,7 @@ export default function NewProject() {
           const res = await apiRequest("POST", "/api/projects/generate", {
             topic,
             atmosphere: (metadata as TopicMetadata).atmosphere || "dramatic",
+            provider: (metadata as any)?.provider || "claude",
           });
           const data = await res.json();
           setBatchTopics(prev => prev.map((b, i) => i === idx ? { ...b, status: "done", projectId: data.projectId } : b));

@@ -404,7 +404,7 @@ export async function registerRoutes(
   app.post("/api/projects/generate", async (req, res) => {
     let project: any = null;
     try {
-      const { topic, atmosphere = "dramatic" } = req.body;
+      const { topic, atmosphere = "dramatic", provider = "claude" } = req.body;
 
       if (!topic || typeof topic !== "string" || !topic.trim()) {
         return res.status(400).json({ message: "Topic is required" });
@@ -422,15 +422,7 @@ export async function registerRoutes(
         mystical: "Mystical, ethereal, cosmic",
       };
 
-      const response = await anthropic.messages.create({
-        model: "claude-sonnet-4-6",
-        max_tokens: 16384,
-        temperature: 0.7,
-        system: CLAUDE_MASTER_SYSTEM_PROMPT,
-        messages: [
-          {
-            role: "user",
-            content: `Создай вирусный ролик на тему: "${topic}".
+      const userMessage = `Создай вирусный ролик на тему: "${topic}".
 
 Длина: 70-90 секунд (точная длительность будет определена по аудио)
 Атмосфера: ${atmosphereMap[atmosphere] || atmosphere}
@@ -438,17 +430,36 @@ export async function registerRoutes(
 ВАЖНО:
 1. Верни ТОЛЬКО чистый JSON без markdown, без \`\`\`json, без комментариев. Начни сразу с { и закончи }.
 2. Каждый кадр МИНИМУМ 5 слов в voiceover_text! Не делай кадры из 1-2 слов типа "1839 год." — это плохо!
-3. Текст должен РАССКАЗЫВАТЬ историю, а не перечислять факты телеграфным стилем.`,
-          },
-        ],
-      });
+3. Текст должен РАССКАЗЫВАТЬ историю, а не перечислять факты телеграфным стилем.`;
 
-      const content =
-        response.content.filter((b: any) => b.type === "text").map((b: any) => b.text).join("");
+      let content = "";
 
-      console.log(`[Scenario] Claude response length: ${content.length} chars, stop_reason: ${response.stop_reason}`);
+      if (provider === "openai") {
+        const openaiClient = new OpenAI({ apiKey: process.env.OPENAI_API_KEY });
+        const gptResponse = await openaiClient.chat.completions.create({
+          model: "gpt-4o",
+          max_tokens: 16384,
+          temperature: 0.7,
+          messages: [
+            { role: "system", content: CLAUDE_MASTER_SYSTEM_PROMPT },
+            { role: "user", content: userMessage },
+          ],
+        });
+        content = gptResponse.choices[0]?.message?.content?.trim() || "";
+        console.log(`[Scenario] GPT-4o response length: ${content.length} chars, finish_reason: ${gptResponse.choices[0]?.finish_reason}`);
+      } else {
+        const response = await anthropic.messages.create({
+          model: "claude-sonnet-4-6",
+          max_tokens: 16384,
+          temperature: 0.7,
+          system: CLAUDE_MASTER_SYSTEM_PROMPT,
+          messages: [{ role: "user", content: userMessage }],
+        });
+        content = response.content.filter((b: any) => b.type === "text").map((b: any) => b.text).join("");
+        console.log(`[Scenario] Claude response length: ${content.length} chars, stop_reason: ${response.stop_reason}`);
+      }
 
-      if (response.stop_reason === "end_turn" && content.length === 0) {
+      if (!content || content.length === 0) {
         await storage.updateProject(project.id, { status: "error" });
         return res.status(500).json({ message: "AI returned empty response" });
       }
@@ -478,10 +489,6 @@ export async function registerRoutes(
         scenarioData = JSON.parse(jsonString);
       } catch (parseErr: any) {
         console.error("[Scenario] JSON parse error:", parseErr.message);
-        console.error("[Scenario] Truncated response? stop_reason:", response.stop_reason);
-        if (response.stop_reason === "max_tokens") {
-          console.error("[Scenario] Response was truncated by max_tokens limit!");
-        }
         console.error("[Scenario] Last 200 chars:", content.substring(content.length - 200));
         await storage.updateProject(project.id, { status: "error" });
         return res

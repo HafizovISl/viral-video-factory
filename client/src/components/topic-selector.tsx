@@ -243,7 +243,10 @@ export function TopicSelector({ onSelect, onSelectBatch }: TopicSelectorProps) {
 
   const handleContinue = () => {
     if (showTopics && selectedTopics.size > 0) {
-      const entries = Array.from(selectedTopics.entries()).map(([topic, metadata]) => ({ topic, metadata }));
+      const entries = Array.from(selectedTopics.entries()).map(([topic, metadata]) => ({
+        topic,
+        metadata: { ...metadata, provider: pendingProviderRef.current },
+      }));
       if (entries.length === 1) {
         onSelect(entries[0].topic, entries[0].metadata);
       } else if (onSelectBatch) {
