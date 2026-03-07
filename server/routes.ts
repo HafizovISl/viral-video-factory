@@ -79,6 +79,30 @@ async function resolveNbStyleRefUrl(imageUrl: string, label = "ref"): Promise<st
   return null;
 }
 
+// Uses Claude Haiku to rewrite an image prompt that triggered MJ content policy.
+// Strips problematic content (death imagery, occult symbols, extreme violence, gore)
+// while preserving the visual composition, lighting, characters and cinematic quality.
+async function rewritePromptForMjSafety(originalPrompt: string): Promise<string> {
+  const anthropic = new Anthropic();
+  const resp = await anthropic.messages.create({
+    model: "claude-haiku-4-5",
+    max_tokens: 400,
+    system: `You are an expert at rewriting image prompts for Midjourney so they pass content moderation.
+Rules:
+- Remove or soften references to: death, corpses, skulls, blood, gore, extreme violence, occult symbols, dark rituals, suffering, agony, hell, demons
+- Replace with neutral equivalents: "ancient symbols" instead of "occult sigils", "dramatic lighting" instead of "hellfire", "weathered stone" instead of "bones"
+- Keep: artistic style, composition, lighting quality, characters, cinematic atmosphere, color palette
+- Keep ALL technical MJ tags (9:16, cinematic, illustration, etc.)
+- Output ONLY the rewritten prompt, no explanation`,
+    messages: [{
+      role: "user",
+      content: `Rewrite this Midjourney prompt to pass content moderation while keeping the visual style:\n\n${originalPrompt}`
+    }]
+  });
+  const text = resp.content[0].type === "text" ? resp.content[0].text.trim() : originalPrompt;
+  return text;
+}
+
 // Downloads a MJ CDN URL (ephemeral) and persists it to GCS as a permanent project image URL.
 // MJ Discord CDN URLs expire within hours — this prevents broken image links.
 async function persistMjImageToGcs(mjUrl: string, projectId: number, frameIndex: number): Promise<string> {
@@ -1470,11 +1494,19 @@ atmosphere: "dark","mysterious","tense","inspiring","absurd","funny","triumphant
           }
         }
         if (mjError) {
-          // All MJ strategies failed (likely content policy). Fall back to Nano Banana.
-          console.warn(`[Regenerate MJ] Frame ${frameIndex + 1} all MJ strategies failed, falling back to Nano Banana`);
-          console.warn(`[Regenerate MJ] Failed prompt snippet: ${prompt.slice(0, 150)}`);
-          url = await generateImage(prompt, "9:16");
-          console.log(`[Regenerate MJ] Frame ${frameIndex + 1} generated via NB fallback`);
+          // All 3 MJ strategies failed — likely content policy. Ask Claude to rewrite the prompt.
+          console.warn(`[Regenerate MJ] Frame ${frameIndex + 1} all strategies failed, asking Claude to rewrite prompt`);
+          console.warn(`[Regenerate MJ] Original prompt snippet: ${prompt.slice(0, 200)}`);
+          try {
+            const safePrompt = await rewritePromptForMjSafety(prompt);
+            console.log(`[Regenerate MJ] Claude safe prompt: ${safePrompt.slice(0, 200)}`);
+            const mjUrl = await generateImageMidjourney(safePrompt, mjSpeed, undefined);
+            url = await persistMjImageToGcs(mjUrl, projectId, frameIndex);
+            console.log(`[Regenerate MJ] Frame ${frameIndex + 1} done (Claude-rewritten prompt)`);
+          } catch (rewriteErr: any) {
+            console.error(`[Regenerate MJ] Claude-rewritten prompt also failed: ${rewriteErr.message}`);
+            throw mjError; // re-throw the original error
+          }
         }
       } else {
         url = await generateImage(prompt, "9:16");
@@ -3772,15 +3804,18 @@ async function generateImagesProcess(projectId: number) {
           }
         }
         if (!done) {
-          // All MJ strategies failed (likely content policy). Fall back to Nano Banana.
-          console.warn(`[MJ Image ${i + 1}/${totalScenes}] All MJ strategies failed — falling back to Nano Banana`);
-          console.warn(`[MJ Image ${i + 1}/${totalScenes}] Failed prompt snippet: ${prompt.slice(0, 150)}`);
+          // All 3 MJ strategies failed — likely content policy. Ask Claude to rewrite the prompt.
+          console.warn(`[MJ Image ${i + 1}/${totalScenes}] All strategies failed — Claude rewrite attempt`);
+          console.warn(`[MJ Image ${i + 1}/${totalScenes}] Original prompt: ${prompt.slice(0, 200)}`);
           try {
-            const nbUrl = await generateImage(prompt, "9:16");
-            images[i] = nbUrl;
-            console.log(`[MJ Image ${i + 1}/${totalScenes}] ✓ Done via NB fallback`);
-          } catch (nbErr: any) {
-            console.error(`[MJ Image ${i + 1}/${totalScenes}] NB fallback also failed: ${nbErr.message}`);
+            const safePrompt = await rewritePromptForMjSafety(prompt);
+            console.log(`[MJ Image ${i + 1}/${totalScenes}] Claude safe prompt: ${safePrompt.slice(0, 200)}`);
+            const mjUrl = await generateImageMidjourney(safePrompt, mjSpeed, undefined);
+            const url = await persistMjImageToGcs(mjUrl, projectId, i);
+            images[i] = url;
+            console.log(`[MJ Image ${i + 1}/${totalScenes}] ✓ Done (Claude-rewritten prompt)`);
+          } catch (rewriteErr: any) {
+            console.error(`[MJ Image ${i + 1}/${totalScenes}] Claude-rewrite also failed: ${rewriteErr.message}`);
             images[i] = `error:all strategies failed`;
           }
         }
