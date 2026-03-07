@@ -942,7 +942,7 @@ ${excludedBlock}${dislikedBlock}${preferredBlock}
    Применяй 8 формул заголовков к этому пространству как к любому другому — парадокс, предательство,
    антитезис работают здесь так же как в медицине или военной истории
    Не ограничивай эпохой — любое время, любая религия или система ценностей
-   → 3 темы, structure_type: "shock"
+   → 3 темы, structure_type: "sacred"
 
 ════════════════════════════════════════════════════
 ФОРМАТ ОТВЕТА — JSON (РОВНО 24 элемента):
@@ -961,7 +961,7 @@ ${excludedBlock}${dislikedBlock}${preferredBlock}
   ]
 }
 
-structure_type: ТОЧНО одно из: "shock","hero","mystery","absurd","triumph","russia","ancient"
+structure_type: ТОЧНО одно из: "shock","hero","mystery","absurd","triumph","russia","ancient","sacred"
 atmosphere: "dark","mysterious","tense","inspiring","absurd","funny","triumphant","epic","sacred"
 Ровно 3 темы каждого типа = 24 итого. Верни ТОЛЬКО JSON.`;
 
