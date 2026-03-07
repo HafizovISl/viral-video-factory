@@ -1155,7 +1155,7 @@ atmosphere: "dark","mysterious","tense","inspiring","absurd","funny","triumphant
       }
 
       // Validate and sanitize each topic
-      const validTypes = ["shock", "hero", "mystery", "absurd", "triumph", "russia", "ancient"];
+      const validTypes = ["shock", "hero", "mystery", "absurd", "triumph", "russia", "ancient", "sacred"];
       const sanitized = topicsArr
         .filter((t: any) => t && typeof t === "object" && t.title && t.structure_type)
         .map((t: any) => ({
