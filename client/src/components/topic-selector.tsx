@@ -198,6 +198,13 @@ export function TopicSelector({ onSelect, onSelectBatch }: TopicSelectorProps) {
     toast({ title: type === "disliked" ? "Чёрный список очищен" : "Список понравившихся очищен", duration: 2000 });
   };
 
+  const handleRestoreColumn = (structureType: string) => {
+    const topicTitlesInCol = topics.filter(t => t.structure_type === structureType).map(t => t.title);
+    const updated = disliked.filter(d => !topicTitlesInCol.includes(d.title));
+    setDisliked(updated); saveToStorage(DISLIKED_KEY, updated);
+    toast({ title: "Темы восстановлены", duration: 1500 });
+  };
+
   const handleResetHistory = () => {
     setRejectedTopics([]);
     saveRejectedToStorage([]);
@@ -454,9 +461,13 @@ export function TopicSelector({ onSelect, onSelectBatch }: TopicSelectorProps) {
                       );
                     })}
                     {colTopics.length === 0 && (
-                      <div className="flex flex-col items-center justify-center h-20 rounded-lg border border-dashed border-muted-foreground/20">
-                        <span className="text-[11px] text-muted-foreground/50">скрыты</span>
-                        {hiddenInCol > 0 && <span className="text-[10px] text-muted-foreground/30 mt-0.5">{hiddenInCol} 👎</span>}
+                      <div className="flex flex-col items-center justify-center h-20 rounded-lg border border-dashed border-muted-foreground/20 gap-1">
+                        <span className="text-[11px] text-muted-foreground/50">{hiddenInCol} 👎 скрыто</span>
+                        <button
+                          onClick={() => handleRestoreColumn(type)}
+                          className="text-[10px] text-primary/60 hover:text-primary transition-colors underline underline-offset-2"
+                          data-testid={`button-restore-col-${type}`}
+                        >восстановить</button>
                       </div>
                     )}
                   </div>
