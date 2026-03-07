@@ -1,6 +1,6 @@
 import { db } from "./db";
-import { projects, productionStatus, srefPresets, nbStylePresets, type Project, type ProductionStatus, type SrefPreset, type InsertSrefPreset, type NbStylePreset, type InsertNbStylePreset } from "@shared/schema";
-import { eq, desc } from "drizzle-orm";
+import { projects, productionStatus, srefPresets, nbStylePresets, nbStyleImages, type Project, type ProductionStatus, type SrefPreset, type InsertSrefPreset, type NbStylePreset, type InsertNbStylePreset, type NbStyleImage, type InsertNbStyleImage } from "@shared/schema";
+import { eq, desc, asc } from "drizzle-orm";
 
 export interface IStorage {
   getProjects(): Promise<Project[]>;
@@ -21,6 +21,9 @@ export interface IStorage {
   createNbStylePreset(data: InsertNbStylePreset): Promise<NbStylePreset>;
   updateNbStylePreset(id: number, data: Partial<InsertNbStylePreset>): Promise<NbStylePreset | undefined>;
   deleteNbStylePreset(id: number): Promise<void>;
+  getNbStyleImages(presetId: number): Promise<NbStyleImage[]>;
+  createNbStyleImage(data: InsertNbStyleImage): Promise<NbStyleImage>;
+  deleteNbStyleImage(id: number): Promise<void>;
 }
 
 export class DatabaseStorage implements IStorage {
@@ -134,6 +137,21 @@ export class DatabaseStorage implements IStorage {
 
   async deleteNbStylePreset(id: number): Promise<void> {
     await db.delete(nbStylePresets).where(eq(nbStylePresets.id, id));
+  }
+
+  async getNbStyleImages(presetId: number): Promise<NbStyleImage[]> {
+    return db.select().from(nbStyleImages)
+      .where(eq(nbStyleImages.presetId, presetId))
+      .orderBy(asc(nbStyleImages.order), asc(nbStyleImages.createdAt));
+  }
+
+  async createNbStyleImage(data: InsertNbStyleImage): Promise<NbStyleImage> {
+    const [created] = await db.insert(nbStyleImages).values(data).returning();
+    return created;
+  }
+
+  async deleteNbStyleImage(id: number): Promise<void> {
+    await db.delete(nbStyleImages).where(eq(nbStyleImages.id, id));
   }
 }
 

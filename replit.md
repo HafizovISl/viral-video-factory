@@ -47,6 +47,11 @@ AI-powered pipeline for creating viral video scripts for Instagram Reels / YouTu
 - `POST /api/nb-style-presets/analyze-image` — Upload moodboard image, Claude Vision analyzes style (palette, atmosphere, tags), saves to DB
 - `PATCH /api/nb-style-presets/:id` — Update NB style preset
 - `DELETE /api/nb-style-presets/:id` — Delete NB style preset (+ file cleanup)
+- `POST /api/nb-style-presets` — Create empty style collection (name + stats)
+- `GET /api/nb-style-presets/:id/images` — Get all images in a collection
+- `POST /api/nb-style-presets/:id/images` — Upload image to existing collection
+- `DELETE /api/nb-style-images/:id` — Remove image from collection
+- `POST /api/nb-style-presets/:id/analyze-collection` — Claude Vision analyzes ALL images in collection together
 - `POST /api/nb-style-auto-select` — Claude reads project topic + all NB style descriptions and selects the best one
 - `POST /api/generate-videos` — Start async video animation (Kie.ai Seedance 1.5)
 - `POST /api/assemble-video` — Upload MP3 + FFmpeg assembly (trim, crossfade, concat, audio overlay)
@@ -73,7 +78,8 @@ AI-powered pipeline for creating viral video scripts for Instagram Reels / YouTu
 - `projects` table: id, topic, status, scenario (JSONB), timings (JSONB), images, videos, audio, finalVideo, subtitledVideo, totalScenes, totalDuration, **imageGenerator** (nano_banana|midjourney), **mjSpeed** (relaxed|fast|turbo), **selectedSrefCode**, **selectedNbStyleId** (FK→nb_style_presets), timestamps
 - `production_status` table: id, projectId, status, progress, currentStep, imagesGenerated, imagesDone, videosGenerated, videosDone, voiceDone, estimatedTime, error, timestamps
 - `sref_presets` table: id, code, description, tags[], previewUrl, createdAt
-- `nb_style_presets` table: id, name, description, tags[], imageUrl, colorPalette, atmosphere, createdAt
+- `nb_style_presets` table: id, name, description, tags[], imageUrl (primary ref), colorPalette, atmosphere, **viewsCount**, **likesCount**, **sourceUrl**, createdAt
+- `nb_style_images` table: id, presetId (FK→nb_style_presets), imageUrl, order, createdAt — multiple images per style collection
 
 ## Project Statuses (Step-by-Step Workflow)
 - `draft` — Initial state

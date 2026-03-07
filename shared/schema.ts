@@ -100,11 +100,14 @@ export type ProductionStatus = typeof productionStatus.$inferSelect;
 export const nbStylePresets = pgTable("nb_style_presets", {
   id: serial("id").primaryKey(),
   name: text("name").notNull(),
-  description: text("description").notNull(),
+  description: text("description").notNull().default(""),
   tags: text("tags").array().default(sql`'{}'::text[]`),
-  imageUrl: text("image_url").notNull(),
+  imageUrl: text("image_url").notNull().default(""),
   colorPalette: text("color_palette"),
   atmosphere: text("atmosphere"),
+  viewsCount: integer("views_count").default(0),
+  likesCount: integer("likes_count").default(0),
+  sourceUrl: text("source_url"),
   createdAt: timestamp("created_at").default(sql`CURRENT_TIMESTAMP`).notNull(),
 });
 
@@ -115,6 +118,22 @@ export const insertNbStylePresetSchema = createInsertSchema(nbStylePresets).omit
 
 export type InsertNbStylePreset = z.infer<typeof insertNbStylePresetSchema>;
 export type NbStylePreset = typeof nbStylePresets.$inferSelect;
+
+export const nbStyleImages = pgTable("nb_style_images", {
+  id: serial("id").primaryKey(),
+  presetId: integer("preset_id").notNull(),
+  imageUrl: text("image_url").notNull(),
+  order: integer("order").default(0),
+  createdAt: timestamp("created_at").default(sql`CURRENT_TIMESTAMP`).notNull(),
+});
+
+export const insertNbStyleImageSchema = createInsertSchema(nbStyleImages).omit({
+  id: true,
+  createdAt: true,
+});
+
+export type InsertNbStyleImage = z.infer<typeof insertNbStyleImageSchema>;
+export type NbStyleImage = typeof nbStyleImages.$inferSelect;
 
 export const srefPresets = pgTable("sref_presets", {
   id: serial("id").primaryKey(),

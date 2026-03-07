@@ -2841,6 +2841,140 @@ Rules:
     }
   });
 
+  app.post("/api/nb-style-presets", async (req, res) => {
+    try {
+      const { name, viewsCount, likesCount, sourceUrl } = req.body;
+      if (!name?.trim()) return res.status(400).json({ message: "name required" });
+      const preset = await storage.createNbStylePreset({
+        name: name.trim(),
+        description: "",
+        tags: [],
+        imageUrl: "",
+        viewsCount: viewsCount ? Number(viewsCount) : 0,
+        likesCount: likesCount ? Number(likesCount) : 0,
+        sourceUrl: sourceUrl || null,
+      });
+      res.json(preset);
+    } catch (error: any) {
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  app.get("/api/nb-style-presets/:id/images", async (req, res) => {
+    try {
+      const id = parseInt(req.params.id);
+      if (isNaN(id)) return res.status(400).json({ message: "Invalid preset ID" });
+      const images = await storage.getNbStyleImages(id);
+      res.json(images);
+    } catch (error: any) {
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  app.post("/api/nb-style-presets/:id/images", imageUpload.single("image"), async (req, res) => {
+    try {
+      const id = parseInt(req.params.id);
+      if (isNaN(id)) return res.status(400).json({ message: "Invalid preset ID" });
+      if (!req.file) return res.status(400).json({ message: "No image file provided" });
+
+      const preset = await storage.getNbStylePreset(id);
+      if (!preset) return res.status(404).json({ message: "Preset not found" });
+
+      const existingImages = await storage.getNbStyleImages(id);
+      const ext = path.extname(req.file.originalname) || ".jpg";
+      const finalFileName = `nb_${id}_img${existingImages.length + 1}${ext}`;
+      const imageUrl = await uploadNbStyleImage(req.file.path, finalFileName, req.file.mimetype);
+      fs.unlinkSync(req.file.path);
+
+      const img = await storage.createNbStyleImage({
+        presetId: id,
+        imageUrl,
+        order: existingImages.length,
+      });
+
+      // If this is the first image, set it as the primary imageUrl for the preset
+      if (!preset.imageUrl) {
+        await storage.updateNbStylePreset(id, { imageUrl });
+      }
+
+      res.json(img);
+    } catch (error: any) {
+      console.error("NB add image error:", error);
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  app.delete("/api/nb-style-images/:id", async (req, res) => {
+    try {
+      const id = parseInt(req.params.id);
+      if (isNaN(id)) return res.status(400).json({ message: "Invalid image ID" });
+      await storage.deleteNbStyleImage(id);
+      res.json({ success: true });
+    } catch (error: any) {
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  app.post("/api/nb-style-presets/:id/analyze-collection", async (req, res) => {
+    try {
+      const id = parseInt(req.params.id);
+      if (isNaN(id)) return res.status(400).json({ message: "Invalid preset ID" });
+
+      const preset = await storage.getNbStylePreset(id);
+      if (!preset) return res.status(404).json({ message: "Preset not found" });
+
+      const images = await storage.getNbStyleImages(id);
+      if (images.length === 0) return res.status(400).json({ message: "No images in collection" });
+
+      const openaiClient = new OpenAI({ apiKey: process.env.OPENAI_API_KEY });
+
+      // Build content array with all images
+      const imageContents: any[] = images.slice(0, 5).map(img => {
+        const fullUrl = img.imageUrl.startsWith("http") ? img.imageUrl : `${getServerBaseUrl()}${img.imageUrl}`;
+        return { type: "image_url", image_url: { url: fullUrl, detail: "low" } };
+      });
+
+      const visionPromptText = `You are analyzing ${images.length} reference images from the same visual style collection.
+These images all share a common aesthetic. Analyze their collective style and return ONLY valid JSON:
+{
+  "description": "2-3 sentence description in Russian: color palette, lighting, composition, mood, what makes this style unique for viral video content",
+  "colorPalette": "Main colors as comma-separated list in Russian",
+  "atmosphere": "ONE word in Russian: меланхолия | тревога | вдохновение | мистика | напряжение | тоска | торжество | тишина | ужас | надежда | драма",
+  "tags": ["tag1", "tag2", "tag3", "tag4", "tag5"]
+}
+Focus on shared visual elements across ALL images. Respond with ONLY the JSON object.`;
+
+      imageContents.push({ type: "text", text: visionPromptText });
+
+      const visionResult = await openaiClient.chat.completions.create({
+        model: "gpt-4o-mini",
+        max_tokens: 600,
+        messages: [{ role: "user", content: imageContents }],
+      });
+
+      const rawText = visionResult.choices[0]?.message?.content?.trim() || "{}";
+      let extracted: { description: string; colorPalette: string; atmosphere: string; tags: string[] };
+      try {
+        extracted = JSON.parse(rawText);
+      } catch {
+        const match = rawText.match(/\{[\s\S]*\}/);
+        extracted = match ? JSON.parse(match[0]) : { description: "", colorPalette: "", atmosphere: "", tags: [] };
+      }
+
+      const updated = await storage.updateNbStylePreset(id, {
+        description: extracted.description || "",
+        colorPalette: extracted.colorPalette || "",
+        atmosphere: extracted.atmosphere || "",
+        tags: Array.isArray(extracted.tags) ? extracted.tags : [],
+      });
+
+      res.json(updated);
+    } catch (error: any) {
+      console.error("NB analyze-collection error:", error);
+      res.status(500).json({ message: error.message });
+    }
+  });
+
   app.post("/api/nb-style-presets/analyze-image", imageUpload.single("image"), async (req, res) => {
     try {
       if (!req.file) return res.status(400).json({ message: "No image file provided" });
@@ -2905,6 +3039,9 @@ Rules:
       fs.unlinkSync(req.file.path);
 
       const updated = await storage.updateNbStylePreset(preset.id, { imageUrl });
+
+      // Also create an nb_style_image record for collection support
+      await storage.createNbStyleImage({ presetId: preset.id, imageUrl, order: 0 });
 
       res.json(updated);
     } catch (error: any) {
