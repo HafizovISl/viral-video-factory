@@ -30,6 +30,33 @@ function getPublicBucketAndBase(): { bucketName: string; basePath: string } {
   };
 }
 
+export function buildPublicGcsUrl(bucketName: string, objectName: string): string {
+  return `https://storage.googleapis.com/${bucketName}/${objectName}`;
+}
+
+export function getNbStylePublicGcsUrl(imageUrl: string): string | null {
+  const filename = imageUrl.replace(/^\/api\/nb-styles\//, "");
+  if (!filename || filename === imageUrl) return null;
+  const { bucketName, basePath } = getPublicBucketAndBase();
+  return buildPublicGcsUrl(bucketName, `${basePath}/nb-styles/${filename}`);
+}
+
+// Attempt to make an existing nb-style file public (for files uploaded before makePublic was added)
+export async function tryMakeNbStylePublic(imageUrl: string): Promise<boolean> {
+  const filename = imageUrl.replace(/^\/api\/nb-styles\//, "");
+  if (!filename || filename === imageUrl) return false;
+  try {
+    const { bucketName, basePath } = getPublicBucketAndBase();
+    const objectName = `${basePath}/nb-styles/${filename}`;
+    await storageClient.bucket(bucketName).file(objectName).makePublic();
+    console.log(`[NbStorage] Made public on-demand: ${objectName}`);
+    return true;
+  } catch (e: any) {
+    console.warn(`[NbStorage] tryMakeNbStylePublic failed: ${e.message}`);
+    return false;
+  }
+}
+
 export async function uploadNbStyleImage(
   localFilePath: string,
   filename: string,
@@ -43,6 +70,14 @@ export async function uploadNbStyleImage(
     destination: objectName,
     metadata: { contentType: mimeType },
   });
+
+  // Make publicly accessible so Kie.ai can fetch directly via GCS URL
+  try {
+    await bucket.file(objectName).makePublic();
+    console.log(`[NbStorage] Made public: ${objectName}`);
+  } catch (e: any) {
+    console.warn(`[NbStorage] makePublic failed (${e.message}) — will serve via proxy`);
+  }
 
   console.log(`[NbStorage] Uploaded to GCS: ${bucketName}/${objectName}`);
   return `/api/nb-styles/${filename}`;

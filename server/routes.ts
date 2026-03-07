@@ -24,7 +24,7 @@ import fs from "fs";
 import path from "path";
 import ffmpeg from "fluent-ffmpeg";
 import { uploadVideoToStorage, getSignedDownloadUrl, videoExistsInStorage } from "./video-storage";
-import { uploadNbStyleImage, deleteNbStyleImage, streamNbStyleImage, downloadNbStyleImageAsBuffer, downloadNbStyleImageAsDataUrl, uploadProjectImage, streamProjectImage, uploadProjectVideo, streamProjectVideo } from "./nb-image-storage";
+import { uploadNbStyleImage, deleteNbStyleImage, streamNbStyleImage, downloadNbStyleImageAsBuffer, downloadNbStyleImageAsDataUrl, getNbStylePublicGcsUrl, tryMakeNbStylePublic, uploadProjectImage, streamProjectImage, uploadProjectVideo, streamProjectVideo } from "./nb-image-storage";
 import os from "os";
 
 const cancelledProjects = new Set<number>();
@@ -33,6 +33,50 @@ function getServerBaseUrl(): string {
   if (process.env.REPLIT_DEV_DOMAIN) return `https://${process.env.REPLIT_DEV_DOMAIN}`;
   if (process.env.REPLIT_DOMAINS) return `https://${process.env.REPLIT_DOMAINS.split(",")[0]}`;
   return `http://localhost:5000`;
+}
+
+// Resolve a publicly accessible HTTPS URL for an NB style image so Kie.ai can fetch it.
+// Returns a verified URL or null (generation will proceed without reference).
+async function resolveNbStyleRefUrl(imageUrl: string, label = "ref"): Promise<string | null> {
+  const gcsUrl = getNbStylePublicGcsUrl(imageUrl);
+  if (!gcsUrl) return null;
+
+  // 1. Try the direct GCS public URL (works if file was made public on upload)
+  try {
+    const check = await fetch(gcsUrl, { method: "HEAD", signal: AbortSignal.timeout(8000) });
+    if (check.ok) {
+      console.log(`[NbRef:${label}] GCS public URL OK: ${gcsUrl.slice(0, 80)}`);
+      return gcsUrl;
+    }
+    console.log(`[NbRef:${label}] GCS URL returned HTTP ${check.status}, trying makePublic...`);
+  } catch (e: any) {
+    console.log(`[NbRef:${label}] GCS HEAD error (${e.message}), trying makePublic...`);
+  }
+
+  // 2. Try to make the file public (for files uploaded before makePublic was added)
+  const madePublic = await tryMakeNbStylePublic(imageUrl);
+  if (madePublic) {
+    try {
+      const verify = await fetch(gcsUrl, { method: "HEAD", signal: AbortSignal.timeout(5000) });
+      if (verify.ok) {
+        console.log(`[NbRef:${label}] Now public, GCS URL: ${gcsUrl.slice(0, 80)}`);
+        return gcsUrl;
+      }
+    } catch {}
+  }
+
+  // 3. Last resort: proxy through our own server (works in production, may not work in dev for Kie.ai)
+  const serverUrl = `${getServerBaseUrl()}${imageUrl}`;
+  try {
+    const check = await fetch(serverUrl, { method: "HEAD", signal: AbortSignal.timeout(5000) });
+    if (check.ok) {
+      console.log(`[NbRef:${label}] Falling back to server proxy: ${serverUrl}`);
+      return serverUrl;
+    }
+  } catch {}
+
+  console.warn(`[NbRef:${label}] No accessible URL found for ${imageUrl}, skipping ref`);
+  return null;
 }
 
 async function perplexitySearch(key: string, query: string, label: string): Promise<string> {
@@ -3288,24 +3332,15 @@ ${presetsText}
           continue;
         }
 
-        // Load reference image from GCS as base64 data URL — bypasses URL accessibility issues
+        // Get publicly accessible URL for the reference image so Kie.ai can fetch it
         let refImages: string[] = [];
         if (preset.imageUrl) {
-          try {
-            const dataUrl = await downloadNbStyleImageAsDataUrl(preset.imageUrl);
-            if (dataUrl) {
-              refImages = [dataUrl];
-              console.log(`[StyleTest] Ref image "${preset.name}" loaded from GCS (${Math.round(dataUrl.length / 1024)}KB base64)`);
-            } else {
-              console.warn(`[StyleTest] GCS image not found for "${preset.name}": ${preset.imageUrl}`);
-            }
-          } catch (e: any) {
-            console.warn(`[StyleTest] Failed to load ref from GCS for "${preset.name}": ${e.message}`);
-          }
+          const refUrl = await resolveNbStyleRefUrl(preset.imageUrl, preset.name);
+          if (refUrl) refImages = [refUrl];
         }
 
         try {
-          console.log(`[StyleTest] Generating for "${preset.name}" — ref: ${refImages.length > 0 ? "YES (base64)" : "NO (no style)"}`);
+          console.log(`[StyleTest] Generating for "${preset.name}" — ref: ${refImages.length > 0 ? "YES (" + refImages[0].slice(0, 60) + "...)" : "NO (no style)"}`);
           let kieUrl: string | undefined;
           for (let attempt = 0; attempt <= 1; attempt++) {
             const useRef = attempt === 0 ? refImages : [];
@@ -3366,21 +3401,17 @@ async function generateImagesProcess(projectId: number) {
     const selectedSrefCode = project.selectedSrefCode || undefined;
     const useMidjourney = imageGenerator === "midjourney";
 
-    // NB style reference image — load directly from GCS as base64 (bypasses URL accessibility issues)
+    // NB style reference image — resolve to a publicly accessible URL for Kie.ai
     let validatedNbRefImages: string[] = [];
     if (!useMidjourney && project.selectedNbStyleId) {
       const nbStyle = await storage.getNbStylePreset(project.selectedNbStyleId);
       if (nbStyle?.imageUrl) {
-        try {
-          const dataUrl = await downloadNbStyleImageAsDataUrl(nbStyle.imageUrl);
-          if (dataUrl) {
-            validatedNbRefImages = [dataUrl];
-            console.log(`[Images] NB style ref loaded from GCS: "${nbStyle.name}" (${Math.round(dataUrl.length / 1024)}KB base64)`);
-          } else {
-            console.warn(`[Images] NB style image not found in GCS: ${nbStyle.imageUrl}`);
-          }
-        } catch (e: any) {
-          console.warn(`[Images] NB style GCS load failed (${e.message}), generating without reference`);
+        const refUrl = await resolveNbStyleRefUrl(nbStyle.imageUrl, nbStyle.name);
+        if (refUrl) {
+          validatedNbRefImages = [refUrl];
+          console.log(`[Images] NB style ref resolved for "${nbStyle.name}": ${refUrl.slice(0, 80)}`);
+        } else {
+          console.warn(`[Images] NB style "${nbStyle.name}" ref URL not accessible, generating without reference`);
         }
       }
     }
