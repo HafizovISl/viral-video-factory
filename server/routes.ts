@@ -24,7 +24,7 @@ import fs from "fs";
 import path from "path";
 import ffmpeg from "fluent-ffmpeg";
 import { uploadVideoToStorage, getSignedDownloadUrl, videoExistsInStorage } from "./video-storage";
-import { uploadNbStyleImage, deleteNbStyleImage, streamNbStyleImage, downloadNbStyleImageAsBuffer, downloadNbStyleImageAsDataUrl, getNbStylePublicGcsUrl, tryMakeNbStylePublic, uploadProjectImage, streamProjectImage, uploadProjectVideo, streamProjectVideo } from "./nb-image-storage";
+import { uploadNbStyleImage, deleteNbStyleImage, streamNbStyleImage, downloadNbStyleImageAsBuffer, downloadNbStyleImageAsDataUrl, getNbStylePublicGcsUrl, tryMakeNbStylePublic, uploadProjectImage, streamProjectImage, uploadProjectVideo, streamProjectVideo, getProjectImagePublicGcsUrl } from "./nb-image-storage";
 import os from "os";
 
 const cancelledProjects = new Set<number>();
@@ -1560,6 +1560,12 @@ atmosphere: "dark","mysterious","tense","inspiring","absurd","funny","triumphant
         return res.status(400).json({ message: "Нет изображения для этого кадра — сначала сгенерируйте изображение" });
       }
 
+      // Resolve relative/proxy URLs to publicly accessible HTTPS URL for Kie.ai
+      const resolvedImageUrl = imageUrl.startsWith("https://") || imageUrl.startsWith("http://")
+        ? imageUrl
+        : (getProjectImagePublicGcsUrl(imageUrl) || `${getServerBaseUrl()}${imageUrl}`);
+      console.log(`[RegenVideo] Image URL resolved: ${resolvedImageUrl.slice(0, 80)}`);
+
       const hasFramePrompts = timings?.promptsGenerated && timingFrames[frameIndex]?.animation_prompt;
       const defaultPrompt = hasFramePrompts
         ? timingFrames[frameIndex].animation_prompt
@@ -1570,7 +1576,7 @@ atmosphere: "dark","mysterious","tense","inspiring","absurd","funny","triumphant
 
       let url: string;
       try {
-        url = await generateVideo([imageUrl], animationPrompt, 4);
+        url = await generateVideo([resolvedImageUrl], animationPrompt, 4);
       } catch (seedanceErr: any) {
         const isContentFlagged = seedanceErr.message?.includes("CONTENT_FLAGGED") || seedanceErr.message?.includes("E005");
         if (isContentFlagged) {
@@ -1579,7 +1585,7 @@ atmosphere: "dark","mysterious","tense","inspiring","absurd","funny","triumphant
         } else {
           // Try simplified prompt once
           console.warn(`[RegenVideo] Frame ${frameIndex + 1} first attempt failed, retrying with safe prompt`);
-          url = await generateVideo([imageUrl], "Slow cinematic push in, atmospheric particles, subtle ambient light shift", 4);
+          url = await generateVideo([resolvedImageUrl], "Slow cinematic push in, atmospheric particles, subtle ambient light shift", 4);
         }
       }
 
@@ -4020,7 +4026,21 @@ async function generateVideosProcess(projectId: number) {
 
     const MAX_RETRIES = 2;
 
+    // Resolve any relative/proxy image URL to a direct publicly accessible HTTPS URL for Kie.ai
+    const resolveImageUrlForKieAi = (imageUrl: string): string => {
+      if (imageUrl.startsWith("https://") || imageUrl.startsWith("http://")) return imageUrl;
+      // Proxy path → GCS public URL
+      const gcsUrl = getProjectImagePublicGcsUrl(imageUrl);
+      if (gcsUrl) {
+        console.log(`[Video] Resolved proxy URL to GCS: ${gcsUrl.slice(0, 80)}`);
+        return gcsUrl;
+      }
+      // Fallback: prepend server base URL (works in dev, may fail externally in prod)
+      return `${getServerBaseUrl()}${imageUrl}`;
+    };
+
     const generateVideoWithRetry = async (imageUrl: string, animationPrompt: string, index: number) => {
+      const resolvedUrl = resolveImageUrlForKieAi(imageUrl);
       const prompts = [
         animationPrompt,
         "Slow cinematic push in, atmospheric particles floating, subtle ambient light shift, smooth fluid motion",
@@ -4031,7 +4051,7 @@ async function generateVideosProcess(projectId: number) {
         const promptToUse = prompts[Math.min(attempt, prompts.length - 1)];
         try {
           // Save taskId to DB BEFORE polling — so if polling fails, we can recover later
-          const taskId = await createVideoTask([imageUrl], promptToUse, videoDuration);
+          const taskId = await createVideoTask([resolvedUrl], promptToUse, videoDuration);
           videoTaskIds[index] = taskId;
           await storage.updateProject(projectId, { videoTaskIds: [...videoTaskIds] });
 

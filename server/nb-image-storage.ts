@@ -100,6 +100,13 @@ export async function deleteNbStyleImage(imageUrl: string): Promise<void> {
   }
 }
 
+export function getProjectImagePublicGcsUrl(imageUrl: string): string | null {
+  const filename = imageUrl.replace(/^\/api\/project-images\//, "");
+  if (!filename || filename === imageUrl) return null;
+  const { bucketName, basePath } = getPublicBucketAndBase();
+  return buildPublicGcsUrl(bucketName, `${basePath}/project-images/${filename}`);
+}
+
 export async function uploadProjectImage(
   localFilePath: string,
   filename: string,
@@ -114,8 +121,16 @@ export async function uploadProjectImage(
     metadata: { contentType: mimeType },
   });
 
-  console.log(`[NbStorage] Uploaded project image to GCS: ${bucketName}/${objectName}`);
-  return `/api/project-images/${filename}`;
+  // Make publicly accessible so Kie.ai can fetch directly via GCS URL for video generation
+  try {
+    await bucket.file(objectName).makePublic();
+    const gcsUrl = buildPublicGcsUrl(bucketName, objectName);
+    console.log(`[NbStorage] Project image public on GCS: ${gcsUrl}`);
+    return gcsUrl; // Return direct GCS HTTPS URL
+  } catch (e: any) {
+    console.warn(`[NbStorage] makePublic failed (${e.message}) — falling back to proxy path`);
+    return `/api/project-images/${filename}`;
+  }
 }
 
 export async function uploadProjectVideo(
