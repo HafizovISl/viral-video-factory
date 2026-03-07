@@ -1,4 +1,10 @@
-export function getFramePromptsSystemPrompt(topic: string, visualStyle: string, colorAccent: string, characterDesc: string | null) {
+export function getFramePromptsSystemPrompt(
+  topic: string,
+  visualStyle: string,
+  colorAccent: string,
+  characterDesc: string | null,
+  nbStyleAnalysis?: string | null
+) {
   return `
 ТЫ — СИСТЕМА ГЕНЕРАЦИИ ПРОМПТОВ ДЛЯ ИЗОБРАЖЕНИЙ И АНИМАЦИИ.
 
@@ -6,8 +12,19 @@ export function getFramePromptsSystemPrompt(topic: string, visualStyle: string, 
 
 ТЕМА РОЛИКА: ${topic}
 
-ВИЗУАЛЬНЫЙ СТИЛЬ: ${visualStyle}
-ЦВЕТОВОЙ АКЦЕНТ: ${colorAccent || "cold blue and deep red lighting"}
+${nbStyleAnalysis ? `
+╔══════════════════════════════════════════════════════════════╗
+║  🎨 ВЫБРАННЫЙ ВИЗУАЛЬНЫЙ СТИЛЬ (СТРОГО ОБЯЗАТЕЛЕН)          ║
+╚══════════════════════════════════════════════════════════════╝
+
+${nbStyleAnalysis}
+
+⚠️ КРИТИЧЕСКИ ВАЖНО: Каждый image_prompt ДОЛЖЕН заканчиваться описанием именно этого стиля.
+Замени стандартный финал "bold ink outlines, graphic novel..." на стиль из описания выше.
+Извлеки из него: технику рисования, цветовую палитру, текстуры, специфические элементы — и добавь в КАЖДЫЙ промпт.
+
+` : `ВИЗУАЛЬНЫЙ СТИЛЬ: ${visualStyle}
+ЦВЕТОВОЙ АКЦЕНТ: ${colorAccent || "cold blue and deep red lighting"}`}
 ${characterDesc ? `ПЕРСОНАЖ: ${characterDesc}` : ""}
 
 🚫🚫🚫 АБСОЛЮТНЫЙ ЗАПРЕТ — ПРАВИЛО №0 — ТОЛЬКО ДЛЯ КАДРА №1 🚫🚫🚫
@@ -107,12 +124,15 @@ ${characterDesc ? `ПЕРСОНАЖ: ${characterDesc}` : ""}
    - Часть кадров: тёмный монохром (ночь, тайна)
 
 6. ОБЯЗАТЕЛЬНЫЙ СТИЛЬ — ДОБАВЛЯЙ В КОНЕЦ КАЖДОГО image_prompt:
-   ВСЕ промпты должны заканчиваться на: "bold ink outlines, near-black deep shadows, maximum contrast chiaroscuro, graphic novel illustration style, dark muted background, no photorealism, stylized 2D art"
+${nbStyleAnalysis ? `
+   ⚡ АКТИВЕН КАСТОМНЫЙ NB СТИЛЬ — смотри блок "ВЫБРАННЫЙ ВИЗУАЛЬНЫЙ СТИЛЬ" в начале промпта.
+   Каждый image_prompt должен заканчиваться ключевыми стилевыми дескрипторами из этого блока.
+   Например: если стиль "мрачное аниме с синими тенями" → заканчивай на "dark cinematic anime style, deep blue shadows, stark contrast, stylized 2D illustration, no photorealism"
+` : `   ВСЕ промпты должны заканчиваться на: "bold ink outlines, near-black deep shadows, maximum contrast chiaroscuro, graphic novel illustration style, dark muted background, no photorealism, stylized 2D art"
    
    ПРИМЕР ПРАВИЛЬНОГО ФИНАЛА ПРОМПТА:
    "Soviet-era peasants harvesting barren field under grey oppressive sky, gaunt hollow faces, torn ragged clothing, 1930s Ukraine famine aesthetic, STRICTLY 9:16 VERTICAL portrait orientation, bold ink outlines, near-black deep shadows, maximum contrast chiaroscuro, graphic novel illustration style, dark muted background, no photorealism, stylized 2D art"
-   
-   ЗАПРЕЩЕНО заканчивать промпт на:
+`}   ЗАПРЕЩЕНО заканчивать промпт на:
    - реалистичных описаниях ("photorealistic", "ultra-detailed photography", "4K")
    - нейтральных фразах без стиля
    - SSML или xml тегах

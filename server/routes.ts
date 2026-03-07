@@ -2298,7 +2298,70 @@ ${rawSentences.map((s, i) => `[${i + 1}] ${s.start.toFixed(1)}-${s.end.toFixed(1
       const characterDesc = scenario.character?.description || null;
       const topic = scenario.topic || project.topic;
 
-      const systemPrompt = getFramePromptsSystemPrompt(topic, visualStyle, colorAccent, characterDesc);
+      // Analyze NB style collection images with Claude Vision for style-aware prompts
+      let nbStyleAnalysis: string | null = null;
+      if (project.selectedNbStyleId) {
+        try {
+          const nbPreset = await storage.getNbStylePreset(project.selectedNbStyleId);
+          if (nbPreset) {
+            // Collect up to 4 images: primary + collection images
+            const collectionImages = await storage.getNbStyleImages(nbPreset.id);
+            const imageUrlsToAnalyze: string[] = [];
+            if (nbPreset.imageUrl) imageUrlsToAnalyze.push(nbPreset.imageUrl);
+            for (const img of collectionImages.slice(0, 3)) {
+              if (img.imageUrl && !imageUrlsToAnalyze.includes(img.imageUrl)) {
+                imageUrlsToAnalyze.push(img.imageUrl);
+              }
+            }
+
+            // Download images from GCS as base64 for Claude Vision
+            const visionContent: any[] = [];
+            for (const imgUrl of imageUrlsToAnalyze.slice(0, 4)) {
+              const result = await downloadNbStyleImageAsBuffer(imgUrl);
+              if (result) {
+                visionContent.push({
+                  type: "image",
+                  source: { type: "base64", media_type: result.mimeType, data: result.buffer.toString("base64") },
+                });
+              }
+            }
+
+            if (visionContent.length > 0) {
+              visionContent.push({
+                type: "text",
+                text: `Это изображения из коллекции стиля "${nbPreset.name}".
+${nbPreset.description ? `Описание стиля: ${nbPreset.description}` : ""}
+${nbPreset.colorPalette ? `Цветовая палитра: ${nbPreset.colorPalette}` : ""}
+${nbPreset.atmosphere ? `Атмосфера: ${nbPreset.atmosphere}` : ""}
+
+Проанализируй КОНКРЕТНЫЕ технические характеристики этого стиля для использования в промптах Nano Banana:
+
+1. ТЕХНИКА: (акварель/масло/карандаш/цифровая живопись/анимационный стиль/и т.д.)
+2. ЦВЕТОВАЯ ПАЛИТРА: (точные цвета, насыщенность, контраст)
+3. ОСВЕЩЕНИЕ: (мягкое/жёсткое/драматическое/цветное/направление)
+4. ТЕКСТУРЫ И ЛИНИИ: (штриховка/гладкие/зернистые/пастозные мазки)
+5. ХАРАКТЕРНЫЕ ЭЛЕМЕНТЫ: (уникальные детали визуального стиля)
+6. ФОРМУЛА СТИЛЯ ДЛЯ ПРОМПТА: напиши 1-2 строки на АНГЛИЙСКОМ, которые нужно добавить в конец каждого промпта для Nano Banana, чтобы результат соответствовал этому стилю.
+
+Отвечай кратко и точно — это будет использоваться как инструкция для генерации промптов изображений.`,
+              });
+
+              console.log(`[FramePrompts] Analyzing ${visionContent.length - 1} NB style images with Claude Vision for "${nbPreset.name}"`);
+              const visionResp = await anthropic.messages.create({
+                model: "claude-sonnet-4-6",
+                max_tokens: 800,
+                messages: [{ role: "user", content: visionContent }],
+              });
+              nbStyleAnalysis = (visionResp.content.find((b: any) => b.type === "text") as any)?.text || null;
+              console.log(`[FramePrompts] NB style analysis: ${nbStyleAnalysis?.slice(0, 200)}...`);
+            }
+          }
+        } catch (e: any) {
+          console.warn(`[FramePrompts] NB style analysis failed (${e.message}), proceeding without style context`);
+        }
+      }
+
+      const systemPrompt = getFramePromptsSystemPrompt(topic, visualStyle, colorAccent, characterDesc, nbStyleAnalysis);
 
       const SHOT_ROTATION = ["extreme_close_up", "medium", "wide", "close_up", "detail", "medium", "extreme_wide", "close_up", "overhead", "medium", "detail", "wide", "pov", "close_up", "extreme_close_up", "medium", "wide", "detail", "medium", "close_up", "extreme_wide", "overhead", "detail", "medium", "wide", "close_up", "pov", "extreme_close_up", "medium", "detail", "wide", "close_up", "medium", "detail", "overhead", "extreme_close_up", "wide", "medium", "close_up", "detail"];
       const SUBJECT_ROTATION = ["character_face", "environment", "object", "character_action", "crowd", "architecture", "character_face", "nature_element", "object", "character_action", "environment", "symbolic", "character_face", "object", "crowd", "character_action", "architecture", "character_face", "environment", "detail", "crowd", "object", "character_action", "nature_element", "character_face", "architecture", "symbolic", "object", "character_action", "environment", "crowd", "character_face", "object", "architecture", "nature_element", "character_action", "symbolic", "environment", "crowd", "object"];
@@ -3946,27 +4009,22 @@ async function assembleVideoProcess(projectId: number, audioPath: string) {
         });
       };
 
-      // Fallback: plain encode with anullsrc audio (no fade, just duration trim)
-      const clipDur = Math.min(segmentDuration, SOURCE_VIDEO_DURATION);
+      // Fallback: encode without fade filter, but WITH slow-motion if needed
       const fallbackCopy = async () => {
-        console.warn(`[Assembly] Frame ${pair.index + 1}: using fallback encode`);
+        console.warn(`[Assembly] Frame ${pair.index + 1}: using fallback encode (dur=${segmentDuration.toFixed(1)}s)`);
+        const needsSlow = segmentDuration > SOURCE_VIDEO_DURATION;
+        const slowF = needsSlow ? (segmentDuration / SOURCE_VIDEO_DURATION).toFixed(6) : null;
+        const vFilter = slowF ? `[0:v]setpts=${slowF}*PTS[outv]` : `[0:v]setpts=PTS-STARTPTS[outv]`;
         await new Promise<void>((resolve, reject) => {
           ffmpeg(downloadPath)
             .input("anullsrc=r=44100:cl=stereo")
-            .inputOptions(["-f", "lavfi", "-t", clipDur.toFixed(2)])
-            .complexFilter([
-              `[0:v]setpts=PTS-STARTPTS[outv]`,
-              `[1:a]aresample=44100[outa]`,
-            ])
+            .inputOptions(["-f", "lavfi", "-t", segmentDuration.toFixed(2)])
+            .complexFilter([vFilter, `[1:a]aresample=44100[outa]`])
             .outputOptions([
-              "-map", "[outv]",
-              "-map", "[outa]",
-              "-c:v", "libx264",
-              "-c:a", "aac",
-              "-preset", "ultrafast",
-              "-pix_fmt", "yuv420p",
-              "-r", "30",
-              "-t", clipDur.toFixed(2),
+              "-map", "[outv]", "-map", "[outa]",
+              "-c:v", "libx264", "-c:a", "aac",
+              "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-r", "30",
+              "-t", segmentDuration.toFixed(2),
             ])
             .output(trimmedPath)
             .on("end", () => resolve())
@@ -3976,7 +4034,7 @@ async function assembleVideoProcess(projectId: number, audioPath: string) {
       };
 
       if (segmentDuration <= SOURCE_VIDEO_DURATION) {
-        // Trim: use anullsrc for consistent audio format, force 30fps
+        // Trim + fade
         try {
           const cmd = ffmpeg(downloadPath)
             .input("anullsrc=r=44100:cl=stereo")
@@ -3986,24 +4044,20 @@ async function assembleVideoProcess(projectId: number, audioPath: string) {
               `[1:a]aresample=44100[outa]`,
             ])
             .outputOptions([
-              "-map", "[outv]",
-              "-map", "[outa]",
-              "-c:v", "libx264",
-              "-c:a", "aac",
-              "-preset", "ultrafast",
-              "-pix_fmt", "yuv420p",
-              "-r", "30",
+              "-map", "[outv]", "-map", "[outa]",
+              "-c:v", "libx264", "-c:a", "aac",
+              "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-r", "30",
               "-t", segmentDuration.toFixed(2),
             ]);
           cmd.output(trimmedPath);
-          await runFfmpegWithTimeout(cmd, 25000);
+          await runFfmpegWithTimeout(cmd, 60000);
         } catch (err: any) {
           console.warn(`[Assembly] Frame ${pair.index + 1}: trim failed (${err.message?.slice(0, 60)}), fallback`);
           if (fs.existsSync(trimmedPath)) try { fs.unlinkSync(trimmedPath); } catch {}
           await fallbackCopy();
         }
       } else {
-        // Slow-motion: stretch 4s clip to fill segmentDuration via setpts, force 30fps
+        // Slow-motion: stretch source video to fill segmentDuration, separate pass for fade
         const slowFactor = (segmentDuration / SOURCE_VIDEO_DURATION).toFixed(6);
         console.log(`[Assembly] Frame ${pair.index + 1}: slow-motion x${(segmentDuration / SOURCE_VIDEO_DURATION).toFixed(2)} (${SOURCE_VIDEO_DURATION}s → ${segmentDuration.toFixed(1)}s)`);
         try {
@@ -4011,21 +4065,19 @@ async function assembleVideoProcess(projectId: number, audioPath: string) {
             .input("anullsrc=r=44100:cl=stereo")
             .inputOptions(["-f", "lavfi", "-t", segmentDuration.toFixed(2)])
             .complexFilter([
-              `[0:v]setpts=${slowFactor}*PTS,${fadeFilter}[outv]`,
+              // Split into separate filter chain elements — avoids issues with semicolons in complex chains
+              `[0:v]setpts=${slowFactor}*PTS[slowed]`,
+              `[slowed]${fadeFilter}[outv]`,
               `[1:a]aresample=44100[outa]`,
             ])
             .outputOptions([
-              "-map", "[outv]",
-              "-map", "[outa]",
-              "-c:v", "libx264",
-              "-c:a", "aac",
-              "-preset", "ultrafast",
-              "-pix_fmt", "yuv420p",
-              "-r", "30",
+              "-map", "[outv]", "-map", "[outa]",
+              "-c:v", "libx264", "-c:a", "aac",
+              "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-r", "30",
               "-t", segmentDuration.toFixed(2),
             ]);
           cmd.output(trimmedPath);
-          await runFfmpegWithTimeout(cmd, 25000);
+          await runFfmpegWithTimeout(cmd, 90000);
         } catch (err: any) {
           console.warn(`[Assembly] Frame ${pair.index + 1}: slow-motion failed (${err.message?.slice(0, 60)}), fallback`);
           if (fs.existsSync(trimmedPath)) try { fs.unlinkSync(trimmedPath); } catch {}
