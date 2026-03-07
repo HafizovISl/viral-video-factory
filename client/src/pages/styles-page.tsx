@@ -633,6 +633,13 @@ export default function StylesPage() {
       {/* ── Nano Banana Tab ── */}
       {activeTab === "nb" && (
         <>
+          {/* Tip about what NB styles are */}
+          <div className="rounded-lg border border-amber-500/30 bg-amber-500/5 px-4 py-3 text-xs text-amber-200/80 space-y-1">
+            <p className="font-semibold text-amber-300">💡 Что такое NB-стиль?</p>
+            <p>Это <strong>художественный стиль</strong> — цветовая палитра, атмосфера, техника изображения. Nano Banana использует его как <em>визуальный ориентир</em> при генерации.</p>
+            <p className="text-amber-200/60">⚠️ Не загружай скриншоты своих же сгенерированных видео — тогда все новые изображения будут похожи на тот же кадр (каменные таблички, и т.д.). Загружай мудборды с понравившимся <strong>стилем рисовки</strong>: кино-кадр, тёмное аниме, живопись, графика.</p>
+          </div>
+
           {/* Create collection button / form */}
           <div>
             <Button

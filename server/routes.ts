@@ -3284,8 +3284,42 @@ ${presetsText}
 
         try {
           console.log(`[StyleTest] Generating for "${preset.name}" (ref: ${refImages.length > 0 ? "yes" : "no"})`);
-          const url = await generateImage(testPrompt, "9:16", refImages);
-          results.push({ styleId, styleName: preset.name, styleImageUrl: preset.imageUrl, generatedUrl: url });
+          let activeRefImages = [...refImages];
+          let kieUrl: string | undefined;
+          for (let attempt = 0; attempt <= 1; attempt++) {
+            try {
+              kieUrl = await generateImage(testPrompt, "9:16", activeRefImages);
+              break;
+            } catch (err: any) {
+              const isRefErr = activeRefImages.length > 0 &&
+                (err.message?.includes("failed to download") || err.message?.includes("get file base64"));
+              if (isRefErr && attempt === 0) {
+                console.warn(`[StyleTest] Ref image unreachable, retrying without ref...`);
+                activeRefImages = [];
+                continue;
+              }
+              throw err;
+            }
+          }
+          if (!kieUrl) throw new Error("No URL returned from image generation");
+
+          // Download from Kie.ai and upload to GCS so it's served from our own domain
+          let finalUrl = kieUrl;
+          try {
+            const imgResp = await fetch(kieUrl, { signal: AbortSignal.timeout(30000) });
+            if (imgResp.ok) {
+              const buf = Buffer.from(await imgResp.arrayBuffer());
+              const tmpFile = path.join(os.tmpdir(), `style_test_${styleId}_${Date.now()}.png`);
+              fs.writeFileSync(tmpFile, buf);
+              const gcsFilename = `style_test_${styleId}_${Date.now()}.png`;
+              finalUrl = await uploadProjectImage(tmpFile, gcsFilename, "image/png");
+              try { fs.unlinkSync(tmpFile); } catch {}
+            }
+          } catch (dlErr: any) {
+            console.warn(`[StyleTest] Could not re-upload to GCS (${dlErr.message}), using raw Kie URL`);
+          }
+
+          results.push({ styleId, styleName: preset.name, styleImageUrl: preset.imageUrl, generatedUrl: finalUrl });
         } catch (err: any) {
           results.push({ styleId, styleName: preset.name, styleImageUrl: preset.imageUrl, error: err.message?.slice(0, 100) });
         }
