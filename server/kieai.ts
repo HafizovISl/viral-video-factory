@@ -250,10 +250,12 @@ export async function generateImage(
   aspectRatio = "9:16",
   referenceImages: string[] = []
 ): Promise<string> {
+  // Kie.ai image_input expects a single URL string, not an array
+  const imageInput = referenceImages.length > 0 ? referenceImages[0] : undefined;
   const taskId = await createTask("nano-banana-2", {
     prompt,
     negative_prompt: IMAGE_NEGATIVE_PROMPT,
-    image_input: referenceImages,
+    ...(imageInput ? { image_input: imageInput } : {}),
     aspect_ratio: aspectRatio,
     resolution: "1K",
     output_format: "png",

@@ -3252,9 +3252,24 @@ ${presetsText}
 
       let testPrompt: string;
       if (hasFramePrompts) {
-        testPrompt = timings.frames[0].image_prompt;
-      } else if (scenario?.scenes?.[0]?.image_prompt) {
-        testPrompt = scenario.scenes[0].image_prompt;
+        // Pick a middle frame (1/3 into the story) — avoids "hook" frames which are often just objects/tablets
+        const frames = timings.frames as any[];
+        const pickIdx = Math.min(Math.floor(frames.length / 3), frames.length - 1);
+        // Find first frame with a human/character prompt near that index, fallback to pickIdx
+        let bestIdx = pickIdx;
+        for (let i = pickIdx; i < Math.min(pickIdx + 4, frames.length); i++) {
+          const p: string = frames[i]?.image_prompt || "";
+          if (/\b(person|man|woman|soldier|figure|warrior|human|crowd|people|face|portrait)\b/i.test(p)) {
+            bestIdx = i;
+            break;
+          }
+        }
+        testPrompt = frames[bestIdx].image_prompt;
+      } else if (scenario?.scenes) {
+        const scenes = scenario.scenes as any[];
+        const pickIdx = Math.min(Math.floor(scenes.length / 3), scenes.length - 1);
+        testPrompt = scenes[pickIdx]?.image_prompt || scenes[0]?.image_prompt;
+        if (!testPrompt) return res.status(400).json({ message: "Нет промпта для изображения. Сначала сгенерируй сценарий." });
       } else {
         return res.status(400).json({ message: "Нет промпта для изображения. Сначала сгенерируй промпты по кадрам или сценарий." });
       }
