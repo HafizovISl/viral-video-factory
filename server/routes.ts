@@ -30,6 +30,11 @@ import os from "os";
 const cancelledProjects = new Set<number>();
 
 function getServerBaseUrl(): string {
+  // In production, ALWAYS use REPLIT_DOMAINS (the deployed .repl.app URL) — it's publicly accessible.
+  // REPLIT_DEV_DOMAIN is the dev-preview URL (picard.replit.dev) which may be inaccessible from external services.
+  if (process.env.NODE_ENV === "production" && process.env.REPLIT_DOMAINS) {
+    return `https://${process.env.REPLIT_DOMAINS.split(",")[0]}`;
+  }
   if (process.env.REPLIT_DEV_DOMAIN) return `https://${process.env.REPLIT_DEV_DOMAIN}`;
   if (process.env.REPLIT_DOMAINS) return `https://${process.env.REPLIT_DOMAINS.split(",")[0]}`;
   return `http://localhost:5000`;
