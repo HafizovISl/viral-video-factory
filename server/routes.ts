@@ -1419,8 +1419,47 @@ atmosphere: "dark","mysterious","tense","inspiring","absurd","funny","triumphant
 
       let url: string;
       if (useMidjourney) {
-        url = await generateImageMidjourney(prompt, mjSpeed, selectedSrefCode);
-        console.log(`[Regenerate MJ] Frame ${frameIndex + 1} done`);
+        // MJ retry strategy: 1) full prompt+sref, 2) no sref, 3) simplified prompt
+        let mjError: Error | null = null;
+
+        // Attempt 1: full prompt + sref
+        try {
+          url = await generateImageMidjourney(prompt, mjSpeed, selectedSrefCode);
+          console.log(`[Regenerate MJ] Frame ${frameIndex + 1} done (attempt 1)`);
+        } catch (err1: any) {
+          mjError = err1;
+          console.warn(`[Regenerate MJ] Frame ${frameIndex + 1} attempt 1 failed: ${err1.message}`);
+
+          // Attempt 2: no sref (sref codes are the most common cause of MJ failures)
+          if (selectedSrefCode) {
+            try {
+              console.log(`[Regenerate MJ] Frame ${frameIndex + 1} retry without sref...`);
+              url = await generateImageMidjourney(prompt, mjSpeed, undefined);
+              console.log(`[Regenerate MJ] Frame ${frameIndex + 1} done (attempt 2, no sref)`);
+              mjError = null;
+            } catch (err2: any) {
+              mjError = err2;
+              console.warn(`[Regenerate MJ] Frame ${frameIndex + 1} attempt 2 failed: ${err2.message}`);
+            }
+          }
+
+          // Attempt 3: simplified prompt (first 200 chars + mandatory quality tags)
+          if (mjError) {
+            const simplifiedPrompt = prompt.slice(0, 200).replace(/,\s*$/, "") +
+              ", STRICTLY 9:16 VERTICAL portrait orientation, cinematic illustration, dark atmospheric style, highly detailed";
+            try {
+              console.log(`[Regenerate MJ] Frame ${frameIndex + 1} retry with simplified prompt...`);
+              url = await generateImageMidjourney(simplifiedPrompt, mjSpeed, undefined);
+              console.log(`[Regenerate MJ] Frame ${frameIndex + 1} done (attempt 3, simplified)`);
+              mjError = null;
+            } catch (err3: any) {
+              mjError = err3;
+              console.warn(`[Regenerate MJ] Frame ${frameIndex + 1} attempt 3 failed: ${err3.message}`);
+            }
+          }
+
+          if (mjError) throw mjError;
+        }
       } else {
         url = await generateImage(prompt, "9:16");
 
@@ -3687,23 +3726,36 @@ async function generateImagesProcess(projectId: number) {
       const prompt = getImagePrompt(i);
 
       if (useMidjourney) {
-        // Midjourney: up to 2 retries, no Vision check (MJ quality is high)
-        for (let attempt = 0; attempt <= 2; attempt++) {
+        // MJ retry strategy: 1) full prompt+sref, 2) no sref, 3) simplified prompt
+        const mjStrategies: Array<{ label: string; sref?: string; promptOverride?: string }> = [
+          { label: "full+sref" },
+          ...(selectedSrefCode ? [{ label: "no-sref", sref: undefined as undefined }] : []),
+          {
+            label: "simplified",
+            promptOverride: prompt.slice(0, 200).replace(/,\s*$/, "") +
+              ", STRICTLY 9:16 VERTICAL portrait orientation, cinematic illustration, dark atmospheric style, highly detailed",
+          },
+        ];
+
+        let done = false;
+        for (const strategy of mjStrategies) {
           if (isCancelled()) return;
+          const usePrompt = strategy.promptOverride || prompt;
+          const useSref = "sref" in strategy ? strategy.sref : selectedSrefCode;
           try {
-            const url = await generateImageMidjourney(prompt, mjSpeed, selectedSrefCode);
+            const url = await generateImageMidjourney(usePrompt, mjSpeed, useSref);
             images[i] = url;
-            console.log(`[MJ Image ${i + 1}/${totalScenes}] ✓ Done${attempt > 0 ? ` after ${attempt + 1} attempts` : ""}`);
-            return;
+            console.log(`[MJ Image ${i + 1}/${totalScenes}] ✓ Done (${strategy.label})`);
+            done = true;
+            break;
           } catch (err: any) {
-            if (attempt < 2) {
-              console.warn(`[MJ Image ${i + 1}/${totalScenes}] Attempt ${attempt + 1} failed, retrying: ${err.message}`);
-              await new Promise(r => setTimeout(r, 8000));
-            } else {
-              console.error(`[MJ Image ${i + 1}/${totalScenes}] Failed after 3 attempts:`, err.message);
-              images[i] = `error:${err.message}`;
-            }
+            console.warn(`[MJ Image ${i + 1}/${totalScenes}] Strategy "${strategy.label}" failed: ${err.message}`);
+            await new Promise(r => setTimeout(r, 5000));
           }
+        }
+        if (!done) {
+          console.error(`[MJ Image ${i + 1}/${totalScenes}] All strategies failed`);
+          images[i] = `error:all MJ strategies failed`;
         }
         return;
       }
