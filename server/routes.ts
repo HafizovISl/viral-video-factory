@@ -79,6 +79,29 @@ async function resolveNbStyleRefUrl(imageUrl: string, label = "ref"): Promise<st
   return null;
 }
 
+// Downloads a MJ CDN URL (ephemeral) and persists it to GCS as a permanent project image URL.
+// MJ Discord CDN URLs expire within hours — this prevents broken image links.
+async function persistMjImageToGcs(mjUrl: string, projectId: number, frameIndex: number): Promise<string> {
+  try {
+    const response = await fetch(mjUrl, { signal: AbortSignal.timeout(30000) });
+    if (!response.ok) throw new Error(`HTTP ${response.status} downloading MJ image`);
+    const buffer = Buffer.from(await response.arrayBuffer());
+
+    const tmpPath = `/tmp/mj_image_${projectId}_${frameIndex}_${Date.now()}.jpg`;
+    fs.writeFileSync(tmpPath, buffer);
+
+    const filename = `project_${projectId}_frame_${frameIndex + 1}_${Date.now()}.jpg`;
+    const gcsUrl = await uploadProjectImage(tmpPath, filename, "image/jpeg");
+
+    try { fs.unlinkSync(tmpPath); } catch {}
+    console.log(`[MJ] Persisted frame ${frameIndex + 1} to GCS: ${gcsUrl}`);
+    return gcsUrl;
+  } catch (err: any) {
+    console.warn(`[MJ] Failed to persist to GCS (${err.message}), using original MJ URL`);
+    return mjUrl; // fallback: return original URL even if it might expire
+  }
+}
+
 async function perplexitySearch(key: string, query: string, label: string): Promise<string> {
   try {
     const controller = new AbortController();
@@ -1422,44 +1445,31 @@ atmosphere: "dark","mysterious","tense","inspiring","absurd","funny","triumphant
         // MJ retry strategy: 1) full prompt+sref, 2) no sref, 3) simplified prompt
         let mjError: Error | null = null;
 
-        // Attempt 1: full prompt + sref
-        try {
-          url = await generateImageMidjourney(prompt, mjSpeed, selectedSrefCode);
-          console.log(`[Regenerate MJ] Frame ${frameIndex + 1} done (attempt 1)`);
-        } catch (err1: any) {
-          mjError = err1;
-          console.warn(`[Regenerate MJ] Frame ${frameIndex + 1} attempt 1 failed: ${err1.message}`);
-
-          // Attempt 2: no sref (sref codes are the most common cause of MJ failures)
-          if (selectedSrefCode) {
-            try {
-              console.log(`[Regenerate MJ] Frame ${frameIndex + 1} retry without sref...`);
-              url = await generateImageMidjourney(prompt, mjSpeed, undefined);
-              console.log(`[Regenerate MJ] Frame ${frameIndex + 1} done (attempt 2, no sref)`);
-              mjError = null;
-            } catch (err2: any) {
-              mjError = err2;
-              console.warn(`[Regenerate MJ] Frame ${frameIndex + 1} attempt 2 failed: ${err2.message}`);
-            }
+        const mjStrategies = [
+          { label: "full+sref", sref: selectedSrefCode, promptOverride: undefined as string | undefined },
+          ...(selectedSrefCode ? [{ label: "no-sref", sref: undefined as string | undefined, promptOverride: undefined as string | undefined }] : []),
+          {
+            label: "simplified", sref: undefined as string | undefined,
+            promptOverride: prompt.slice(0, 200).replace(/,\s*$/, "") +
+              ", STRICTLY 9:16 VERTICAL portrait orientation, cinematic illustration, dark atmospheric style, highly detailed",
+          },
+        ];
+        for (const strategy of mjStrategies) {
+          try {
+            const usePrompt = strategy.promptOverride || prompt;
+            console.log(`[Regenerate MJ] Frame ${frameIndex + 1} attempt "${strategy.label}"...`);
+            const mjUrl = await generateImageMidjourney(usePrompt, mjSpeed, strategy.sref);
+            // Persist to GCS — MJ CDN URLs expire within hours
+            url = await persistMjImageToGcs(mjUrl, projectId, frameIndex);
+            console.log(`[Regenerate MJ] Frame ${frameIndex + 1} done (${strategy.label})`);
+            mjError = null;
+            break;
+          } catch (stratErr: any) {
+            mjError = stratErr;
+            console.warn(`[Regenerate MJ] Frame ${frameIndex + 1} strategy "${strategy.label}" failed: ${stratErr.message}`);
           }
-
-          // Attempt 3: simplified prompt (first 200 chars + mandatory quality tags)
-          if (mjError) {
-            const simplifiedPrompt = prompt.slice(0, 200).replace(/,\s*$/, "") +
-              ", STRICTLY 9:16 VERTICAL portrait orientation, cinematic illustration, dark atmospheric style, highly detailed";
-            try {
-              console.log(`[Regenerate MJ] Frame ${frameIndex + 1} retry with simplified prompt...`);
-              url = await generateImageMidjourney(simplifiedPrompt, mjSpeed, undefined);
-              console.log(`[Regenerate MJ] Frame ${frameIndex + 1} done (attempt 3, simplified)`);
-              mjError = null;
-            } catch (err3: any) {
-              mjError = err3;
-              console.warn(`[Regenerate MJ] Frame ${frameIndex + 1} attempt 3 failed: ${err3.message}`);
-            }
-          }
-
-          if (mjError) throw mjError;
         }
+        if (mjError) throw mjError;
       } else {
         url = await generateImage(prompt, "9:16");
 
@@ -3743,7 +3753,9 @@ async function generateImagesProcess(projectId: number) {
           const usePrompt = strategy.promptOverride || prompt;
           const useSref = "sref" in strategy ? strategy.sref : selectedSrefCode;
           try {
-            const url = await generateImageMidjourney(usePrompt, mjSpeed, useSref);
+            const mjUrl = await generateImageMidjourney(usePrompt, mjSpeed, useSref);
+            // Persist MJ CDN URL to GCS (MJ URLs expire within hours)
+            const url = await persistMjImageToGcs(mjUrl, projectId, i);
             images[i] = url;
             console.log(`[MJ Image ${i + 1}/${totalScenes}] ✓ Done (${strategy.label})`);
             done = true;
