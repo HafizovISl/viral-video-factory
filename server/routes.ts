@@ -654,7 +654,7 @@ export async function registerRoutes(
   app.post("/api/topics/generate", async (req, res) => {
     let allExcluded: string[] = [];
     try {
-      const { category = "mixed", excludeTopics = [], dislikedPatterns = [], preferredPatterns = [] } = req.body;
+      const { category = "mixed", excludeTopics = [], dislikedPatterns = [], preferredPatterns = [], provider = "claude" } = req.body;
 
       const validCategories = ["mixed", "history", "science", "crime", "nature", "mystery", "survival", "medical", "military", "space"];
       const safeCategory = validCategories.includes(category) ? category : "mixed";
@@ -965,44 +965,72 @@ structure_type: ТОЧНО одно из: "shock","hero","mystery","absurd","tri
 atmosphere: "dark","mysterious","tense","inspiring","absurd","funny","triumphant","epic","sacred"
 Ровно 3 темы каждого типа = 24 итого. Верни ТОЛЬКО JSON.`;
 
-      let response: any;
-      const modelsToTry = ["claude-haiku-4-5", "claude-sonnet-4-6"];
-      let modelUsed = modelsToTry[0];
-      outerLoop:
-      for (const model of modelsToTry) {
-        modelUsed = model;
+      let content = "";
+
+      if (provider === "openai") {
+        // ── OpenAI GPT-4o path ──────────────────────────────────────────────
+        const openaiClient = new OpenAI({ apiKey: process.env.OPENAI_API_KEY });
+        const gptModel = "gpt-4o";
+        let gptResponse: any;
         for (let attempt = 1; attempt <= 3; attempt++) {
           try {
-            response = await anthropic.messages.create({
-              model,
-              max_tokens: model.includes("haiku") ? 8000 : 16000,
+            gptResponse = await openaiClient.chat.completions.create({
+              model: gptModel,
+              max_tokens: 8000,
               temperature: 1.0,
               messages: [{ role: "user", content: TOPIC_GENERATION_PROMPT }],
             });
-            if (response.stop_reason === "max_tokens") {
-              console.warn(`[TopicGen] WARNING: response truncated by max_tokens! model=${model}`);
-            }
-            console.log(`[TopicGen] Success with model=${model} attempt=${attempt} stop_reason=${response.stop_reason} output_tokens=${response.usage?.output_tokens}`);
-            break outerLoop;
+            console.log(`[TopicGen/OpenAI] Success model=${gptModel} attempt=${attempt} tokens=${gptResponse.usage?.completion_tokens}`);
+            break;
           } catch (err: any) {
-            const isOverloaded = err?.status === 529 || err?.message?.includes("overloaded") || err?.message?.includes("Overloaded");
-            if (isOverloaded && attempt < 3) {
-              console.log(`[TopicGen] ${model} overloaded, retry ${attempt}/3 in ${attempt * 3}s...`);
+            if (attempt < 3) {
+              console.log(`[TopicGen/OpenAI] Error attempt ${attempt}/3, retry in ${attempt * 3}s: ${err.message}`);
               await new Promise(r => setTimeout(r, attempt * 3000));
-              continue;
+            } else {
+              throw err;
             }
-            if (isOverloaded) {
-              console.log(`[TopicGen] ${model} exhausted, trying next model...`);
-              break; // try next model
-            }
-            throw err;
           }
         }
+        content = gptResponse?.choices?.[0]?.message?.content?.trim() || "";
+      } else {
+        // ── Claude path (default) ──────────────────────────────────────────
+        let response: any;
+        const modelsToTry = ["claude-haiku-4-5", "claude-sonnet-4-6"];
+        let modelUsed = modelsToTry[0];
+        outerLoop:
+        for (const model of modelsToTry) {
+          modelUsed = model;
+          for (let attempt = 1; attempt <= 3; attempt++) {
+            try {
+              response = await anthropic.messages.create({
+                model,
+                max_tokens: model.includes("haiku") ? 8000 : 16000,
+                temperature: 1.0,
+                messages: [{ role: "user", content: TOPIC_GENERATION_PROMPT }],
+              });
+              if (response.stop_reason === "max_tokens") {
+                console.warn(`[TopicGen] WARNING: response truncated by max_tokens! model=${model}`);
+              }
+              console.log(`[TopicGen] Success with model=${model} attempt=${attempt} stop_reason=${response.stop_reason} output_tokens=${response.usage?.output_tokens}`);
+              break outerLoop;
+            } catch (err: any) {
+              const isOverloaded = err?.status === 529 || err?.message?.includes("overloaded") || err?.message?.includes("Overloaded");
+              if (isOverloaded && attempt < 3) {
+                console.log(`[TopicGen] ${model} overloaded, retry ${attempt}/3 in ${attempt * 3}s...`);
+                await new Promise(r => setTimeout(r, attempt * 3000));
+                continue;
+              }
+              if (isOverloaded) {
+                console.log(`[TopicGen] ${model} exhausted, trying next model...`);
+                break;
+              }
+              throw err;
+            }
+          }
+        }
+        if (!response) throw new Error("All Claude models overloaded");
+        content = response.content.filter((b: any) => b.type === "text").map((b: any) => b.text).join("");
       }
-      if (!response) throw new Error("All Claude models overloaded");
-
-      const content =
-        response.content.filter((b: any) => b.type === "text").map((b: any) => b.text).join("");
 
       // Extract JSON - handle markdown code blocks and both object/array formats
       const stripped = content.replace(/```json\s*/gi, "").replace(/```\s*/g, "").trim();

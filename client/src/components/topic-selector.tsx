@@ -1,6 +1,6 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { useMutation } from "@tanstack/react-query";
-import { Sparkles, RefreshCw, ArrowRight, Check, Star, Skull, Sword, Laugh, Trophy, Eye, Plus, Hammer, Landmark, ThumbsDown, ThumbsUp, Trash2 } from "lucide-react";
+import { Sparkles, RefreshCw, ArrowRight, Check, Star, Skull, Sword, Laugh, Trophy, Eye, Plus, Hammer, Landmark, ThumbsDown, ThumbsUp, Trash2, Bot } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Textarea } from "@/components/ui/textarea";
@@ -108,14 +108,18 @@ export function TopicSelector({ onSelect, onSelectBatch }: TopicSelectorProps) {
     setLiked(loadFromStorage(LIKED_KEY));
   }, []);
 
+  const pendingProviderRef = useRef<"claude" | "openai">("claude");
+
   const generateMutation = useMutation({
-    mutationFn: async () => {
+    mutationFn: async (provider: "claude" | "openai" = "claude") => {
+      pendingProviderRef.current = provider;
       const allExcluded = [...new Set([...rejectedTopics, ...topics.map(t => t.title)])];
       const res = await apiRequest("POST", "/api/topics/generate", {
         category: "mixed",
         excludeTopics: allExcluded.slice(-200),
         dislikedPatterns: disliked,
         preferredPatterns: liked,
+        provider,
       });
       return res.json();
     },
@@ -224,7 +228,7 @@ export function TopicSelector({ onSelect, onSelectBatch }: TopicSelectorProps) {
       setDisliked(trimmed);
       saveToStorage(DISLIKED_KEY, trimmed);
     }
-    generateMutation.mutate();
+    generateMutation.mutate(pendingProviderRef.current);
   };
 
   const handleTopicClick = (topic: TopicItem) => {
@@ -309,17 +313,45 @@ export function TopicSelector({ onSelect, onSelectBatch }: TopicSelectorProps) {
               );
             })}
           </div>
-          <Card className="cursor-pointer hover:border-primary/50 transition-all border-primary/30 bg-gradient-to-br from-primary/5 to-primary/10" onClick={() => generateMutation.mutate()} data-testid="card-generate-topics">
-            <CardContent className="p-8 flex flex-col items-center gap-4">
-              {generateMutation.isPending ? <RefreshCw className="w-10 h-10 text-primary animate-spin" /> : <Sparkles className="w-10 h-10 text-primary" />}
-              <div>
+          {generateMutation.isPending ? (
+            <Card className="border-primary/30 bg-gradient-to-br from-primary/5 to-primary/10">
+              <CardContent className="p-8 flex flex-col items-center gap-4">
+                <RefreshCw className="w-10 h-10 text-primary animate-spin" />
                 <p className="text-xl font-bold" data-testid="text-generate-label">
-                  {generateMutation.isPending ? "Генерирую 24 темы..." : "Сгенерировать 24 вирусные темы"}
+                  {pendingProviderRef.current === "openai" ? "ChatGPT генерирует 24 темы..." : "Claude генерирует 24 темы..."}
                 </p>
-                {!generateMutation.isPending && <p className="text-muted-foreground mt-1 text-sm">8 категорий × 3 темы: шок, герои, загадки, абсурд, триумф, Россия/СССР, Древний мир, Вера и табу</p>}
-              </div>
-            </CardContent>
-          </Card>
+              </CardContent>
+            </Card>
+          ) : (
+            <div className="grid grid-cols-2 gap-3" data-testid="card-generate-topics">
+              <Card
+                className="cursor-pointer hover:border-purple-400/60 transition-all border-purple-500/30 bg-gradient-to-br from-purple-950/20 to-purple-900/10 hover:bg-purple-950/30"
+                onClick={() => generateMutation.mutate("claude")}
+                data-testid="button-generate-claude"
+              >
+                <CardContent className="p-6 flex flex-col items-center gap-3 text-center">
+                  <Sparkles className="w-8 h-8 text-purple-400" />
+                  <div>
+                    <p className="font-bold text-purple-300">Claude</p>
+                    <p className="text-muted-foreground text-xs mt-0.5">Anthropic Haiku / Sonnet</p>
+                  </div>
+                </CardContent>
+              </Card>
+              <Card
+                className="cursor-pointer hover:border-emerald-400/60 transition-all border-emerald-500/30 bg-gradient-to-br from-emerald-950/20 to-emerald-900/10 hover:bg-emerald-950/30"
+                onClick={() => generateMutation.mutate("openai")}
+                data-testid="button-generate-openai"
+              >
+                <CardContent className="p-6 flex flex-col items-center gap-3 text-center">
+                  <Bot className="w-8 h-8 text-emerald-400" />
+                  <div>
+                    <p className="font-bold text-emerald-300">ChatGPT</p>
+                    <p className="text-muted-foreground text-xs mt-0.5">OpenAI GPT-4o</p>
+                  </div>
+                </CardContent>
+              </Card>
+            </div>
+          )}
           <div className="flex items-center justify-center flex-wrap gap-4">
             {!generateMutation.isPending && (
               <button onClick={() => setShowManualInput(true)} className="text-muted-foreground hover:text-foreground transition text-sm underline underline-offset-4" data-testid="button-manual-input">
