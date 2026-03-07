@@ -430,7 +430,8 @@ export async function registerRoutes(
 ВАЖНО:
 1. Верни ТОЛЬКО чистый JSON без markdown, без \`\`\`json, без комментариев. Начни сразу с { и закончи }.
 2. Каждый кадр МИНИМУМ 5 слов в voiceover_text! Не делай кадры из 1-2 слов типа "1839 год." — это плохо!
-3. Текст должен РАССКАЗЫВАТЬ историю, а не перечислять факты телеграфным стилем.`;
+3. Текст должен РАССКАЗЫВАТЬ историю, а не перечислять факты телеграфным стилем.
+4. ⚠️ ЖЁСТКИЙ ЛИМИТ СЛОВ: СУММА ВСЕХ voiceover_text = МАКСИМУМ 130 СЛОВ! Считай слова после каждого кадра. Превысил 120 — пиши только финальную фразу. 130 слов = ~1 минута видео.`;
 
       let content = "";
 
@@ -438,7 +439,7 @@ export async function registerRoutes(
         const openaiClient = new OpenAI({ apiKey: process.env.OPENAI_API_KEY });
         const gptResponse = await openaiClient.chat.completions.create({
           model: "gpt-4o",
-          max_tokens: 16384,
+          max_tokens: 8000,
           temperature: 0.7,
           messages: [
             { role: "system", content: CLAUDE_MASTER_SYSTEM_PROMPT },
@@ -450,7 +451,7 @@ export async function registerRoutes(
       } else {
         const response = await anthropic.messages.create({
           model: "claude-sonnet-4-6",
-          max_tokens: 16384,
+          max_tokens: 8000,
           temperature: 0.7,
           system: CLAUDE_MASTER_SYSTEM_PROMPT,
           messages: [{ role: "user", content: userMessage }],
