@@ -106,7 +106,18 @@ ${characterDesc ? `ПЕРСОНАЖ: ${characterDesc}` : ""}
    - Часть кадров: красный акцент (опасность, кровь)
    - Часть кадров: тёмный монохром (ночь, тайна)
 
-6. ТЕКСТ В ИЗОБРАЖЕНИИ:
+6. ОБЯЗАТЕЛЬНЫЙ СТИЛЬ — ДОБАВЛЯЙ В КОНЕЦ КАЖДОГО image_prompt:
+   ВСЕ промпты должны заканчиваться на: "bold ink outlines, near-black deep shadows, maximum contrast chiaroscuro, graphic novel illustration style, dark muted background, no photorealism, stylized 2D art"
+   
+   ПРИМЕР ПРАВИЛЬНОГО ФИНАЛА ПРОМПТА:
+   "Soviet-era peasants harvesting barren field under grey oppressive sky, gaunt hollow faces, torn ragged clothing, 1930s Ukraine famine aesthetic, STRICTLY 9:16 VERTICAL portrait orientation, bold ink outlines, near-black deep shadows, maximum contrast chiaroscuro, graphic novel illustration style, dark muted background, no photorealism, stylized 2D art"
+   
+   ЗАПРЕЩЕНО заканчивать промпт на:
+   - реалистичных описаниях ("photorealistic", "ultra-detailed photography", "4K")
+   - нейтральных фразах без стиля
+   - SSML или xml тегах
+
+7. ТЕКСТ В ИЗОБРАЖЕНИИ:
    ✅ Вывески, таблички, документы КАК ЧАСТЬ СЦЕНЫ
    ❌ НИКАКИХ "text overlay", "caption", "title card" поверх изображения
 

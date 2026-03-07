@@ -242,7 +242,8 @@ const IMAGE_NEGATIVE_PROMPT =
   "blurry, low quality, distorted, deformed, artifacts, watermark, signature, " +
   "caption text overlay, subtitle text overlay, movie title overlay, decorative text overlay, " +
   "centered large text, words overlaid on image, text banner, text at bottom of image as overlay, " +
-  "horizontal orientation, landscape format, extra limbs, disfigured, bad anatomy";
+  "horizontal orientation, landscape format, extra limbs, disfigured, bad anatomy, " +
+  "photorealistic, hyperrealistic, 3D render, CGI, digital photography, stock photo, bright background, white background, light background";
 
 export async function generateImage(
   prompt: string,

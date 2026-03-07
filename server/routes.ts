@@ -3096,6 +3096,11 @@ async function generateImagesProcess(projectId: number) {
         .replace(/\btop[-\s]?(view|angle|shot)\b/gi, "eye-level view")
         .replace(/\barial\s+(view|shot|perspective)\b/gi, "ground-level view")
         .replace(/\bfrom\s+above\b/gi, "from eye level");
+      // Remove photorealism keywords that fight against stylized look
+      prompt = prompt
+        .replace(/\bphotorealistic\b/gi, "stylized illustration")
+        .replace(/\bultra-detailed photography\b/gi, "graphic novel illustration")
+        .replace(/\bhyperrealistic\b/gi, "dramatic illustrated");
       if (!prompt.toLowerCase().includes("vertical")) {
         prompt += ", STRICTLY 9:16 VERTICAL portrait orientation, taller than wide";
       }
@@ -3104,6 +3109,10 @@ async function generateImagesProcess(projectId: number) {
       }
       if (!prompt.toLowerCase().includes("eye-level") && !prompt.toLowerCase().includes("eye level")) {
         prompt += ", eye-level or low-angle camera perspective, NEVER bird's-eye view, NEVER top-down composition";
+      }
+      // Enforce dark graphic novel style — always append unless already present
+      if (!prompt.toLowerCase().includes("ink outline") && !prompt.toLowerCase().includes("graphic novel")) {
+        prompt += ", bold ink outlines, near-black deep shadows, maximum contrast chiaroscuro, graphic novel illustration style, no photorealism";
       }
       return prompt;
     };
