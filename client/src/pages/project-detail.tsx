@@ -2068,8 +2068,9 @@ function ImagesGalleryCollapsible({ images, projectId }: { images: string[]; pro
 
   const mergedImages = images.map((url, i) => overrides.has(i) ? overrides.get(i)! : url);
   const validCount = mergedImages.filter((u) => u && !u.startsWith("error:")).length;
+  const failedCount = mergedImages.filter((u) => !u || u.startsWith("error:")).length;
 
-  if (validCount === 0) return null;
+  if (validCount === 0 && failedCount === 0) return null;
 
   const handleRegenerate = async (originalIndex: number) => {
     if (!projectId || regeneratingSet.has(originalIndex)) return;
@@ -2104,7 +2105,7 @@ function ImagesGalleryCollapsible({ images, projectId }: { images: string[]; pro
         data-testid="button-toggle-gallery"
       >
         {open ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-        {open ? "Скрыть галерею" : `Показать галерею (${validCount})`}
+        {open ? "Скрыть галерею" : `Показать галерею (${validCount}${failedCount > 0 ? ` + ${failedCount} ошибок` : ""})`}
       </button>
 
       {open && (
@@ -2116,8 +2117,38 @@ function ImagesGalleryCollapsible({ images, projectId }: { images: string[]; pro
           )}
           <div className="mt-3 grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 gap-2">
             {mergedImages.map((url, i) => {
-              if (!url || url.startsWith("error:")) return null;
+              const isFailed = !url || url.startsWith("error:");
               const isRegenerating = regeneratingSet.has(i);
+
+              if (isFailed) {
+                return (
+                  <div key={i} className="relative group">
+                    <div className="aspect-[9/16] rounded-md bg-muted/50 border border-dashed border-destructive/40 flex flex-col items-center justify-center gap-2 p-2">
+                      <XCircle className="h-5 w-5 text-destructive/60" />
+                      <span className="text-[10px] text-muted-foreground text-center">Не удалось</span>
+                      {projectId && (
+                        <button
+                          onClick={() => handleRegenerate(i)}
+                          disabled={isRegenerating}
+                          className="flex items-center gap-1 px-2 py-1 rounded bg-primary/20 hover:bg-primary/30 text-primary text-[10px] font-medium transition-colors disabled:opacity-50"
+                          data-testid={`button-regenerate-failed-image-${i}`}
+                        >
+                          {isRegenerating ? (
+                            <Loader2 className="h-3 w-3 animate-spin" />
+                          ) : (
+                            <RefreshCw className="h-3 w-3" />
+                          )}
+                          {isRegenerating ? "..." : "Сгенерировать"}
+                        </button>
+                      )}
+                    </div>
+                    <span className="absolute bottom-1 left-1 text-[10px] bg-black/60 text-white px-1 rounded">
+                      {i + 1}
+                    </span>
+                  </div>
+                );
+              }
+
               return (
                 <div key={i} className="relative group">
                   <a
