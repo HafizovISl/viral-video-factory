@@ -335,6 +335,45 @@ export async function registerRoutes(
   httpServer: Server,
   app: Express
 ): Promise<Server> {
+  // On server startup: reset projects stuck in generating states (server restart kills in-memory processes)
+  try {
+    const allProjects = await storage.getProjects();
+    for (const project of allProjects) {
+      if (project.status === "images_generating") {
+        await storage.updateProject(project.id, { status: "timings_ready" });
+        await storage.updateProductionStatus(project.id, {
+          status: "idle",
+          progress: 0,
+          currentStep: "Генерация прервана (перезапуск сервера). Нажмите «Сгенерировать изображения» ещё раз.",
+          imagesDone: false,
+        });
+        console.log(`[Startup] Reset stuck images_generating project ${project.id}`);
+      } else if (project.status === "videos_generating") {
+        // Keep already saved videos (saved incrementally), just reset status
+        const savedVideos = (project.videos || []).filter((v: string) => v && !v.startsWith("error:") && v !== "");
+        const newStatus = savedVideos.length > 0 ? "images_ready" : "images_ready";
+        await storage.updateProject(project.id, { status: newStatus });
+        await storage.updateProductionStatus(project.id, {
+          status: "idle",
+          progress: 0,
+          currentStep: `Анимация прервана (перезапуск сервера). Сохранено ${savedVideos.length} видео. Нажмите «Сгенерировать видео» ещё раз.`,
+          videosDone: false,
+        });
+        console.log(`[Startup] Reset stuck videos_generating project ${project.id} (${savedVideos.length} videos saved)`);
+      } else if (project.status === "assembling") {
+        await storage.updateProject(project.id, { status: "videos_ready" });
+        await storage.updateProductionStatus(project.id, {
+          status: "idle",
+          progress: 0,
+          currentStep: "Склейка прервана (перезапуск сервера). Нажмите «Склеить видео» ещё раз.",
+        });
+        console.log(`[Startup] Reset stuck assembling project ${project.id}`);
+      }
+    }
+  } catch (startupErr) {
+    console.error("[Startup] Failed to reset stuck projects:", startupErr);
+  }
+
   app.get("/api/projects", async (_req, res) => {
     try {
       const projects = await storage.getProjects();
@@ -3523,7 +3562,8 @@ async function generateVideosProcess(projectId: number) {
           const url = await pollVideoTask(taskId);
           videos[index] = url;
           videoTaskIds[index] = "";
-          await storage.updateProject(projectId, { videoTaskIds: [...videoTaskIds] });
+          // Save video immediately to DB — prevents losing progress if server restarts
+          await storage.updateProject(projectId, { videos: [...videos], videoTaskIds: [...videoTaskIds] });
           console.log(`[Video ${index + 1}/${totalVideos}] Done${attempt > 0 ? ` (retry ${attempt})` : ""} (Seedance 1.5)`);
           return;
         } catch (err: any) {
@@ -3536,6 +3576,8 @@ async function generateVideosProcess(projectId: number) {
             try {
               const kbUrl = await kenBurnsVideoFromImage(imageUrl, projectId, index);
               videos[index] = kbUrl;
+              // Save Ken Burns fallback video immediately to DB
+              await storage.updateProject(projectId, { videos: [...videos] });
               console.log(`[Video ${index + 1}/${totalVideos}] Ken Burns fallback success`);
               return;
             } catch (kbErr: any) {
