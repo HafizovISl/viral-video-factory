@@ -2169,6 +2169,124 @@ ${rawSentences.map((s, i) => `[${i + 1}] ${s.start.toFixed(1)}-${s.end.toFixed(1
     }
   });
 
+  // Analyze assembly: Claude reviews all frames and recommends startOffset per frame
+  app.post("/api/analyze-assembly", async (req, res) => {
+    try {
+      const { projectId } = req.body;
+      const id = parseInt(projectId);
+      if (isNaN(id)) return res.status(400).json({ message: "Invalid projectId" });
+
+      const project = await storage.getProject(id);
+      if (!project) return res.status(404).json({ message: "Project not found" });
+      if (!project.timings) return res.status(400).json({ message: "No timings" });
+      if (!project.videos || project.videos.length === 0) return res.status(400).json({ message: "No videos" });
+
+      const timings = project.timings as any;
+      const frames = timings.frames || [];
+      const SOURCE_DUR = 4.0;
+
+      // Calculate segment durations (same logic as assembleVideoProcess)
+      const frameData: any[] = [];
+      for (let i = 0; i < frames.length; i++) {
+        const videoUrl = (project.videos || [])[i];
+        if (!videoUrl || videoUrl.startsWith("error:") || videoUrl === "") continue;
+
+        const frame = frames[i];
+        const nextFrame = frames[i + 1] || null;
+        const segmentStart = frame.start;
+        const totalDuration = (timings.totalDuration || frames[frames.length - 1].end) + 1.5;
+        const segmentEnd = nextFrame ? nextFrame.start : Math.max(frame.end, totalDuration);
+        const segmentDuration = Math.max(0.5, segmentEnd - segmentStart);
+
+        const mode = segmentDuration <= SOURCE_DUR ? "trim" : "slow-motion";
+        const availableForOffset = SOURCE_DUR; // 4s source
+        const maxOffset = Math.max(0, availableForOffset - segmentDuration - 0.2); // leave buffer
+
+        frameData.push({
+          frameIndex: i,
+          frameNumber: frame.frameNumber,
+          text: frame.text || "",
+          segmentDuration: parseFloat(segmentDuration.toFixed(2)),
+          mode,
+          maxOffset: parseFloat(maxOffset.toFixed(2)),
+          imagePromptSnippet: (frame.image_prompt || "").slice(0, 80),
+          animationPromptSnippet: (frame.animation_prompt || "").slice(0, 60),
+        });
+      }
+
+      const claudePrompt = `Ты — опытный монтажёр вирусных вертикальных видео (Instagram Reels / TikTok).
+
+Тебе нужно проанализировать каждый кадр и порекомендовать: с какого момента начинать воспроизведение 4-секундного Seedance-видео.
+
+КОНТЕКСТ:
+- Каждый кадр = 4-секундное видео от AI-аниматора Seedance 1.5
+- Для кадров в режиме "trim": видео ОБРЕЗАЕТСЯ до нужной длительности → выбор startOffset определяет КАКУЮ часть видео мы показываем
+- Для кадров в режиме "slow-motion": видео ЗАМЕДЛЯЕТСЯ → startOffset всегда 0 (нужно всё видео)
+- startOffset = сколько секунд пропустить в начале 4s-видео (диапазон: 0.0 до maxOffset)
+
+ПРИНЦИПЫ ХОРОШЕГО МОНТАЖА:
+- Для trim-кадров: если animation_prompt начинается с "slow crane shot rising" или "slow pull back" — рекомендуй startOffset=0.3-0.5s, чтобы пропустить медленный старт движения и показать основную часть сцены
+- Для trim-кадров: если это портрет (close_up face) — startOffset=0 (показываем с самого начала)
+- Для trim-кадров: если это широкий план с атмосферой — startOffset=0.2-0.5s чтобы камера уже "вошла" в сцену
+- Для slow-motion — всегда 0
+
+КАДРЫ:
+${frameData.map(f => `Кадр #${f.frameNumber} (frameIndex=${f.frameIndex}):
+  Текст: "${f.text.slice(0, 100)}"
+  Режим: ${f.mode} | Длительность сегмента: ${f.segmentDuration}s | Max startOffset: ${f.maxOffset}s
+  Изображение: ${f.imagePromptSnippet || "(нет)"}
+  Анимация: ${f.animationPromptSnippet || "(нет)"}`).join("\n\n")}
+
+Верни JSON массив — ТОЛЬКО JSON, без пояснений:
+[
+  {
+    "frameIndex": 0,
+    "startOffset": 0.0,
+    "note": "краткое пояснение на русском (1 предложение)"
+  },
+  ...
+]
+
+Количество элементов = ${frameData.length} (по одному на каждый кадр выше).
+startOffset для slow-motion кадров ВСЕГДА = 0.
+startOffset НЕ должен превышать maxOffset кадра.`;
+
+      const response = await anthropic.messages.create({
+        model: "claude-haiku-4-5",
+        max_tokens: 2000,
+        messages: [{ role: "user", content: claudePrompt }],
+      });
+
+      const rawText = (response.content.find((b: any) => b.type === "text") as any)?.text || "[]";
+      const jsonMatch = rawText.match(/\[[\s\S]*\]/);
+      if (!jsonMatch) return res.status(500).json({ message: "Claude did not return valid JSON" });
+
+      const planRaw = JSON.parse(jsonMatch[0]) as Array<{ frameIndex: number; startOffset: number; note: string }>;
+
+      // Merge Claude plan with our calculated frame data
+      const result = frameData.map(f => {
+        const entry = planRaw.find(p => p.frameIndex === f.frameIndex);
+        const rawOffset = entry?.startOffset ?? 0;
+        const safeOffset = Math.min(Math.max(0, rawOffset), f.maxOffset);
+        return {
+          frameIndex: f.frameIndex,
+          frameNumber: f.frameNumber,
+          text: f.text,
+          segmentDuration: f.segmentDuration,
+          mode: f.mode,
+          startOffset: parseFloat(safeOffset.toFixed(2)),
+          note: entry?.note || (f.mode === "slow-motion" ? `Замедление до ${(f.segmentDuration / SOURCE_DUR).toFixed(2)}x` : "Обрезка"),
+          imagePromptSnippet: f.imagePromptSnippet,
+        };
+      });
+
+      res.json({ frames: result });
+    } catch (error: any) {
+      console.error("Error analyzing assembly:", error);
+      res.status(500).json({ message: error.message });
+    }
+  });
+
   app.post("/api/assemble-video", upload.single("audio"), async (req, res) => {
     try {
       const projectId = parseInt(req.body.projectId);
@@ -2210,7 +2328,18 @@ ${rawSentences.map((s, i) => `[${i + 1}] ${s.start.toFixed(1)}-${s.end.toFixed(1
         error: null,
       });
 
-      assembleVideoProcess(projectId, audioPath).catch((err) => {
+      // Parse optional assembly plan from Claude analysis
+      let assemblyPlan: Array<{ frameIndex: number; startOffset: number }> | undefined;
+      if (req.body.assemblyPlan) {
+        try {
+          assemblyPlan = JSON.parse(req.body.assemblyPlan);
+          console.log(`[Assembly] Using Claude assembly plan: ${assemblyPlan?.length} frames`);
+        } catch {
+          console.warn("[Assembly] Failed to parse assemblyPlan JSON, ignoring");
+        }
+      }
+
+      assembleVideoProcess(projectId, audioPath, assemblyPlan).catch((err) => {
         console.error("Assembly process error:", err);
       });
 
@@ -3902,7 +4031,11 @@ function buildAtempoFilter(slowFactor: number): string {
   return filters.length > 0 ? filters.join(",") : "atempo=1.0";
 }
 
-async function assembleVideoProcess(projectId: number, audioPath: string) {
+async function assembleVideoProcess(
+  projectId: number,
+  audioPath: string,
+  assemblyPlan?: Array<{ frameIndex: number; startOffset: number }>
+) {
   const tempDir = `/tmp/assembly_${projectId}`;
   try {
     if (!fs.existsSync(tempDir)) {
@@ -3991,6 +4124,15 @@ async function assembleVideoProcess(projectId: number, audioPath: string) {
       const fadeOutStart = Math.max(0, segmentDuration - FADE_DURATION);
       const fadeFilter = `fade=in:st=0:d=${FADE_DURATION},fade=out:st=${fadeOutStart}:d=${FADE_DURATION}`;
 
+      // Assembly plan: use Claude-recommended startOffset (only for trim frames)
+      const planEntry = assemblyPlan?.find(p => p.frameIndex === pair.index);
+      const startOffset = (segmentDuration <= SOURCE_VIDEO_DURATION && planEntry && planEntry.startOffset > 0)
+        ? Math.min(planEntry.startOffset, SOURCE_VIDEO_DURATION - segmentDuration - 0.1)
+        : 0;
+      if (startOffset > 0) {
+        console.log(`[Assembly] Frame ${pair.index + 1}: startOffset=${startOffset.toFixed(2)}s (Claude plan)`);
+      }
+
       // Helper: run FFmpeg with a hard timeout. Returns the ffmpeg instance so caller can kill it.
       const runFfmpegWithTimeout = (cmd: any, timeoutMs: number): Promise<void> => {
         return new Promise<void>((resolve, reject) => {
@@ -4034,9 +4176,11 @@ async function assembleVideoProcess(projectId: number, audioPath: string) {
       };
 
       if (segmentDuration <= SOURCE_VIDEO_DURATION) {
-        // Trim + fade
+        // Trim + fade (with optional startOffset seek from Claude plan)
         try {
-          const cmd = ffmpeg(downloadPath)
+          const srcInput = ffmpeg(downloadPath);
+          if (startOffset > 0) srcInput.inputOptions(["-ss", startOffset.toFixed(2)]);
+          const cmd = srcInput
             .input("anullsrc=r=44100:cl=stereo")
             .inputOptions(["-f", "lavfi", "-t", segmentDuration.toFixed(2)])
             .complexFilter([

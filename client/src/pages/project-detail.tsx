@@ -31,6 +31,9 @@ import {
   X,
   Check,
   Palette,
+  Brain,
+  Sliders,
+  ChevronRight,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -41,6 +44,17 @@ import { apiRequest, queryClient } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
 import type { Project, Scenario, SrefPreset, NbStylePreset } from "@shared/schema";
 import { Link } from "wouter";
+
+type AssemblyFramePlan = {
+  frameIndex: number;
+  frameNumber: number;
+  text: string;
+  segmentDuration: number;
+  mode: "trim" | "slow-motion";
+  startOffset: number;
+  note: string;
+  imagePromptSnippet?: string;
+};
 
 export default function ProjectDetail() {
   const [, params] = useRoute("/project/:id");
@@ -1446,36 +1460,53 @@ function AssemblySection({
   const { toast } = useToast();
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [assembling, setAssembling] = useState(false);
+  const [analyzing, setAnalyzing] = useState(false);
+  const [assemblyPlan, setAssemblyPlan] = useState<AssemblyFramePlan[] | null>(null);
   const timings = project.timings as any;
   const validImages = (project.images || []).filter((u: string) => u && !u.startsWith("error:"));
   const validVideos = (project.videos || []).filter((u: string) => u && !u.startsWith("error:"));
   const hasAudio = !!project.audio;
 
-  const handleAssemble = async (file?: File) => {
+  const handleAnalyze = async () => {
+    setAnalyzing(true);
+    try {
+      const res = await fetch("/api/analyze-assembly", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ projectId }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.message);
+      setAssemblyPlan(data.frames);
+      toast({ title: "Анализ готов!", description: `Claude проанализировал ${data.frames.length} кадров` });
+    } catch (err: any) {
+      toast({ title: "Ошибка анализа", description: err.message, variant: "destructive" });
+    } finally {
+      setAnalyzing(false);
+    }
+  };
+
+  const handleAssemble = async (file?: File, withPlan = false) => {
     setAssembling(true);
     try {
       const formData = new FormData();
       formData.append("projectId", String(projectId));
-      if (file) {
-        formData.append("audio", file);
+      if (file) formData.append("audio", file);
+      if (withPlan && assemblyPlan) {
+        formData.append("assemblyPlan", JSON.stringify(
+          assemblyPlan.map(f => ({ frameIndex: f.frameIndex, startOffset: f.startOffset }))
+        ));
       }
 
-      const res = await fetch("/api/assemble-video", {
-        method: "POST",
-        body: formData,
-      });
+      const res = await fetch("/api/assemble-video", { method: "POST", body: formData });
       const data = await res.json();
       if (!res.ok) throw new Error(data.message);
 
       queryClient.invalidateQueries({ queryKey: ["/api/projects", projectId] });
       queryClient.invalidateQueries({ queryKey: ["/api/production-status", projectId] });
-      toast({ title: "Склейка запущена!" });
+      toast({ title: withPlan ? "Адаптивная склейка запущена!" : "Склейка запущена!" });
     } catch (err: any) {
-      toast({
-        title: "Ошибка",
-        description: err.message,
-        variant: "destructive",
-      });
+      toast({ title: "Ошибка", description: err.message, variant: "destructive" });
     } finally {
       setAssembling(false);
     }
@@ -1483,9 +1514,7 @@ function AssemblySection({
 
   const handleFileSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    if (file) {
-      handleAssemble(file);
-    }
+    if (file) handleAssemble(file);
   };
 
   return (
@@ -1503,25 +1532,18 @@ function AssemblySection({
               <h2 className="text-lg font-bold" data-testid="text-assembly-step">
                 Финальная склейка
               </h2>
+              <p className="text-xs text-muted-foreground">FFmpeg обрежет видео под тайминги, добавит переходы и наложит аудио</p>
             </div>
           </div>
 
           <div className="flex flex-col gap-2 text-sm">
             <div className="flex items-center gap-2">
               <CheckCircle2 className="h-4 w-4 text-green-500 shrink-0" />
-              <span>Сценарий: {timings?.sentenceCount || "—"} строк</span>
-            </div>
-            <div className="flex items-center gap-2">
-              <CheckCircle2 className="h-4 w-4 text-green-500 shrink-0" />
               <span>Тайминги: {timings?.frameCount || "—"} кадров по ~{timings?.avgFrameDuration || "—"} сек</span>
             </div>
             <div className="flex items-center gap-2">
               <CheckCircle2 className="h-4 w-4 text-green-500 shrink-0" />
-              <span>Изображения: {validImages.length} готовы</span>
-            </div>
-            <div className="flex items-center gap-2">
-              <CheckCircle2 className="h-4 w-4 text-green-500 shrink-0" />
-              <span>Видео: {validVideos.length} готовы (по 4 сек)</span>
+              <span>Изображения: {validImages.length} · Видео: {validVideos.length} готовы</span>
             </div>
             <div className="flex items-center gap-2">
               {hasAudio ? (
@@ -1533,6 +1555,110 @@ function AssemblySection({
             </div>
           </div>
 
+          {/* AI Assembly Analysis */}
+          <div className="border border-dashed border-primary/30 rounded-lg p-4 flex flex-col gap-3 bg-primary/5">
+            <div className="flex items-center gap-2">
+              <Brain className="h-4 w-4 text-primary" />
+              <span className="text-sm font-medium">Адаптивный AI-монтаж</span>
+              <Badge variant="outline" className="text-xs">Claude Haiku</Badge>
+            </div>
+            <p className="text-xs text-muted-foreground">
+              Claude проанализирует каждый кадр и порекомендует точку входа в видео — какую часть 4-секундного клипа использовать для каждого сегмента.
+            </p>
+            <Button
+              variant="outline"
+              onClick={handleAnalyze}
+              disabled={analyzing || assembling}
+              className="w-full"
+              data-testid="button-analyze-assembly"
+            >
+              {analyzing ? (
+                <Loader2 className="h-4 w-4 mr-2 animate-spin" />
+              ) : (
+                <Brain className="h-4 w-4 mr-2" />
+              )}
+              {analyzing ? "Анализирую кадры..." : assemblyPlan ? "Перeanализировать" : "Анализировать монтаж"}
+            </Button>
+          </div>
+
+          {/* Assembly Plan Results */}
+          {assemblyPlan && (
+            <div className="flex flex-col gap-3">
+              <div className="flex items-center gap-2">
+                <Sliders className="h-4 w-4 text-primary" />
+                <span className="text-sm font-semibold">План монтажа — {assemblyPlan.length} кадров</span>
+              </div>
+              <div className="flex gap-3 text-xs text-muted-foreground">
+                <span className="flex items-center gap-1">
+                  <span className="inline-block w-2 h-2 rounded-full bg-blue-500"></span>
+                  slow-motion: {assemblyPlan.filter(f => f.mode === "slow-motion").length}
+                </span>
+                <span className="flex items-center gap-1">
+                  <span className="inline-block w-2 h-2 rounded-full bg-green-500"></span>
+                  trim: {assemblyPlan.filter(f => f.mode === "trim").length}
+                </span>
+                <span className="flex items-center gap-1">
+                  <span className="inline-block w-2 h-2 rounded-full bg-orange-500"></span>
+                  со смещением: {assemblyPlan.filter(f => f.startOffset > 0).length}
+                </span>
+              </div>
+              <div className="max-h-64 overflow-y-auto rounded-lg border border-border">
+                <table className="w-full text-xs">
+                  <thead className="sticky top-0 bg-muted/80 backdrop-blur">
+                    <tr>
+                      <th className="text-left p-2 font-medium text-muted-foreground">#</th>
+                      <th className="text-left p-2 font-medium text-muted-foreground">Длит.</th>
+                      <th className="text-left p-2 font-medium text-muted-foreground">Режим</th>
+                      <th className="text-left p-2 font-medium text-muted-foreground">Смещ.</th>
+                      <th className="text-left p-2 font-medium text-muted-foreground">Пояснение</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {assemblyPlan.map((f, i) => (
+                      <tr key={f.frameIndex} className={i % 2 === 0 ? "bg-background" : "bg-muted/20"}>
+                        <td className="p-2 font-mono text-primary">{f.frameNumber}</td>
+                        <td className="p-2 font-mono">{f.segmentDuration}s</td>
+                        <td className="p-2">
+                          <span className={`px-1.5 py-0.5 rounded text-[10px] font-medium ${
+                            f.mode === "slow-motion"
+                              ? "bg-blue-500/20 text-blue-400"
+                              : "bg-green-500/20 text-green-400"
+                          }`}>
+                            {f.mode === "slow-motion" ? "замедл." : "обрезка"}
+                          </span>
+                        </td>
+                        <td className="p-2 font-mono">
+                          {f.startOffset > 0 ? (
+                            <span className="text-orange-400">+{f.startOffset}s</span>
+                          ) : (
+                            <span className="text-muted-foreground">0s</span>
+                          )}
+                        </td>
+                        <td className="p-2 text-muted-foreground max-w-[180px] truncate" title={f.note}>{f.note}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+
+              {hasAudio && (
+                <Button
+                  onClick={() => handleAssemble(undefined, true)}
+                  disabled={assembling}
+                  className="w-full"
+                  data-testid="button-assemble-with-plan"
+                >
+                  {assembling ? (
+                    <Loader2 className="h-4 w-4 mr-2 animate-spin" />
+                  ) : (
+                    <ChevronRight className="h-4 w-4 mr-2" />
+                  )}
+                  Собрать с планом Claude
+                </Button>
+              )}
+            </div>
+          )}
+
           <input
             ref={fileInputRef}
             type="file"
@@ -1542,40 +1668,39 @@ function AssemblySection({
             data-testid="input-assembly-audio"
           />
 
-          {hasAudio && (
+          <div className="flex flex-col gap-2">
+            {hasAudio && (
+              <Button
+                onClick={() => handleAssemble()}
+                disabled={assembling}
+                variant={assemblyPlan ? "outline" : "default"}
+                className="w-full"
+                data-testid="button-assemble-existing-audio"
+              >
+                {assembling ? (
+                  <Loader2 className="h-4 w-4 mr-2 animate-spin" />
+                ) : (
+                  <Film className="h-4 w-4 mr-2" />
+                )}
+                {assemblyPlan ? "Собрать без плана (обычный режим)" : "Собрать с загруженным аудио"}
+              </Button>
+            )}
+
             <Button
-              onClick={() => handleAssemble()}
+              onClick={() => fileInputRef.current?.click()}
               disabled={assembling}
+              variant="outline"
               className="w-full"
-              data-testid="button-assemble-existing-audio"
+              data-testid="button-upload-assembly-audio"
             >
               {assembling ? (
                 <Loader2 className="h-4 w-4 mr-2 animate-spin" />
               ) : (
-                <Film className="h-4 w-4 mr-2" />
+                <Upload className="h-4 w-4 mr-2" />
               )}
-              Собрать с загруженным аудио
+              {hasAudio ? "Загрузить другой MP3" : "Загрузить MP3 и собрать"}
             </Button>
-          )}
-
-          <Button
-            onClick={() => fileInputRef.current?.click()}
-            disabled={assembling}
-            variant={hasAudio ? "outline" : "default"}
-            className="w-full"
-            data-testid="button-upload-assembly-audio"
-          >
-            {assembling ? (
-              <Loader2 className="h-4 w-4 mr-2 animate-spin" />
-            ) : (
-              <Upload className="h-4 w-4 mr-2" />
-            )}
-            {hasAudio ? "Загрузить другой MP3" : "Загрузить MP3 и собрать финальный ролик"}
-          </Button>
-
-          <p className="text-xs text-muted-foreground text-center">
-            FFmpeg обрежет видео под тайминги, добавит переходы и наложит аудио.
-          </p>
+          </div>
         </CardContent>
       </Card>
     </div>
