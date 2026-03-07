@@ -322,7 +322,7 @@ export default function ProjectDetail() {
 
       {status === "videos_generating" && productionStatus && (
         <>
-          <ImagesGalleryCollapsible images={project.images || []} projectId={projectId!} />
+          <ImagesGalleryCollapsible images={project.images || []} projectId={projectId!} timings={project.timings} scenario={project.scenario} />
           <GeneratingSection
             title="Анимация видео"
             icon={<PlayCircle className="h-5 w-5 text-primary" />}
@@ -345,7 +345,7 @@ export default function ProjectDetail() {
 
       {status === "assembling" && productionStatus && (
         <>
-          <ImagesGalleryCollapsible images={project.images || []} projectId={projectId!} />
+          <ImagesGalleryCollapsible images={project.images || []} projectId={projectId!} timings={project.timings} scenario={project.scenario} />
           <VideosGalleryCollapsible videos={project.videos || []} projectId={projectId!} timings={project.timings} scenario={project.scenario} images={project.images as string[] || []} />
           <GeneratingSection
             title="Финальная склейка"
@@ -1519,7 +1519,7 @@ function AssemblySection({
 
   return (
     <div className="flex flex-col gap-4">
-      <ImagesGalleryCollapsible images={project.images || []} projectId={projectId} />
+      <ImagesGalleryCollapsible images={project.images || []} projectId={projectId} timings={project.timings} scenario={project.scenario} />
       <VideosGalleryCollapsible videos={project.videos || []} projectId={projectId!} timings={project.timings} scenario={project.scenario} images={project.images as string[] || []} />
 
       <Card>
@@ -1888,7 +1888,7 @@ function CompletedSection({
         </CardContent>
       </Card>
 
-      <ImagesGalleryCollapsible images={project.images || []} projectId={projectId} />
+      <ImagesGalleryCollapsible images={project.images || []} projectId={projectId} timings={project.timings} scenario={project.scenario} />
       <VideosGalleryCollapsible videos={project.videos || []} projectId={projectId!} timings={project.timings} scenario={project.scenario} images={project.images as string[] || []} />
 
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
@@ -2030,7 +2030,7 @@ function SubtitlesReadySection({ project, projectId, onDownloadJSON }: { project
         </Card>
       )}
 
-      <ImagesGalleryCollapsible images={project.images || []} projectId={projectId} />
+      <ImagesGalleryCollapsible images={project.images || []} projectId={projectId} timings={project.timings} scenario={project.scenario} />
       <VideosGalleryCollapsible videos={project.videos || []} projectId={projectId!} timings={project.timings} scenario={project.scenario} images={project.images as string[] || []} />
 
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
@@ -2046,11 +2046,22 @@ function SubtitlesReadySection({ project, projectId, onDownloadJSON }: { project
   );
 }
 
-function ImagesGalleryCollapsible({ images, projectId }: { images: string[]; projectId?: number }) {
+function ImagesGalleryCollapsible({ images, projectId, timings, scenario }: { images: string[]; projectId?: number; timings?: any; scenario?: any }) {
   const [open, setOpen] = useState(false);
   const [regeneratingSet, setRegeneratingSet] = useState<Set<number>>(new Set());
+  const [softeningSet, setSofteningSet] = useState<Set<number>>(new Set());
   const [overrides, setOverrides] = useState<Map<number, string>>(new Map());
+  const [imagePromptEdits, setImagePromptEdits] = useState<Record<number, string>>({});
   const { toast } = useToast();
+
+  const getDefaultImagePrompt = (i: number) => {
+    const timingFrames = timings?.frames || [];
+    const allScenes = scenario?.scenes || [];
+    const hasFramePrompts = timings?.promptsGenerated && timingFrames[i]?.image_prompt;
+    return hasFramePrompts
+      ? timingFrames[i].image_prompt
+      : (allScenes[i]?.image_prompt || "Cinematic scene, dark dramatic lighting, 9:16 VERTICAL portrait");
+  };
 
   useEffect(() => {
     if (overrides.size > 0) {
@@ -2072,13 +2083,14 @@ function ImagesGalleryCollapsible({ images, projectId }: { images: string[]; pro
 
   if (validCount === 0 && failedCount === 0) return null;
 
-  const handleRegenerate = async (originalIndex: number) => {
+  const handleRegenerate = async (originalIndex: number, customPrompt?: string) => {
     if (!projectId || regeneratingSet.has(originalIndex)) return;
     setRegeneratingSet(prev => new Set(prev).add(originalIndex));
     try {
       const response = await apiRequest("POST", "/api/regenerate-image", {
         projectId,
         frameIndex: originalIndex,
+        ...(customPrompt ? { imagePrompt: customPrompt } : {}),
       });
       const data = await response.json();
       if (data.success && data.url) {
@@ -2094,6 +2106,26 @@ function ImagesGalleryCollapsible({ images, projectId }: { images: string[]; pro
         next.delete(originalIndex);
         return next;
       });
+    }
+  };
+
+  const handleSoftenAndRegenerate = async (originalIndex: number) => {
+    if (!projectId || softeningSet.has(originalIndex) || regeneratingSet.has(originalIndex)) return;
+    setSofteningSet(prev => new Set(prev).add(originalIndex));
+    try {
+      const currentPrompt = imagePromptEdits[originalIndex] ?? getDefaultImagePrompt(originalIndex);
+      const timingFrames = timings?.frames || [];
+      const frameText = timingFrames[originalIndex]?.text || timingFrames[originalIndex]?.sentences?.join(" ");
+      const res = await apiRequest("POST", "/api/soften-image-prompt", { prompt: currentPrompt, frameText });
+      const data = await res.json();
+      const softened = data.prompt;
+      setImagePromptEdits(prev => ({ ...prev, [originalIndex]: softened }));
+      toast({ title: "Промпт переписан Claude", description: "Запускаю генерацию..." });
+      setSofteningSet(prev => { const n = new Set(prev); n.delete(originalIndex); return n; });
+      await handleRegenerate(originalIndex, softened);
+    } catch (err: any) {
+      toast({ title: "Ошибка смягчения промпта", description: err.message, variant: "destructive" });
+      setSofteningSet(prev => { const n = new Set(prev); n.delete(originalIndex); return n; });
     }
   };
 
@@ -2121,25 +2153,37 @@ function ImagesGalleryCollapsible({ images, projectId }: { images: string[]; pro
               const isRegenerating = regeneratingSet.has(i);
 
               if (isFailed) {
+                const isSoftening = softeningSet.has(i);
+                const isBusy = isRegenerating || isSoftening;
                 return (
                   <div key={i} className="relative group">
-                    <div className="aspect-[9/16] rounded-md bg-muted/50 border border-dashed border-destructive/40 flex flex-col items-center justify-center gap-2 p-2">
-                      <XCircle className="h-5 w-5 text-destructive/60" />
-                      <span className="text-[10px] text-muted-foreground text-center">Не удалось</span>
+                    <div className="aspect-[9/16] rounded-md bg-muted/50 border border-dashed border-destructive/40 flex flex-col items-center justify-center gap-1.5 p-2">
+                      <XCircle className="h-4 w-4 text-destructive/60" />
+                      <span className="text-[9px] text-muted-foreground text-center leading-tight">Не удалось</span>
                       {projectId && (
-                        <button
-                          onClick={() => handleRegenerate(i)}
-                          disabled={isRegenerating}
-                          className="flex items-center gap-1 px-2 py-1 rounded bg-primary/20 hover:bg-primary/30 text-primary text-[10px] font-medium transition-colors disabled:opacity-50"
-                          data-testid={`button-regenerate-failed-image-${i}`}
-                        >
-                          {isRegenerating ? (
-                            <Loader2 className="h-3 w-3 animate-spin" />
-                          ) : (
-                            <RefreshCw className="h-3 w-3" />
+                        <>
+                          <button
+                            onClick={() => handleRegenerate(i)}
+                            disabled={isBusy}
+                            className="flex items-center gap-1 px-2 py-1 rounded bg-primary/20 hover:bg-primary/30 text-primary text-[9px] font-medium transition-colors disabled:opacity-50 w-full justify-center"
+                            data-testid={`button-regenerate-failed-image-${i}`}
+                          >
+                            {isRegenerating ? <Loader2 className="h-3 w-3 animate-spin" /> : <RefreshCw className="h-3 w-3" />}
+                            {isRegenerating ? "..." : "Повторить"}
+                          </button>
+                          {(timings || scenario) && (
+                            <button
+                              onClick={() => handleSoftenAndRegenerate(i)}
+                              disabled={isBusy}
+                              className="flex items-center gap-1 px-2 py-1 rounded bg-amber-500/20 hover:bg-amber-500/30 text-amber-400 text-[9px] font-medium transition-colors disabled:opacity-50 w-full justify-center"
+                              data-testid={`button-soften-failed-image-${i}`}
+                              title="Claude перепишет промпт, убрав контент-фильтр, и запустит генерацию"
+                            >
+                              {isSoftening ? <Loader2 className="h-3 w-3 animate-spin" /> : <Sparkles className="h-3 w-3" />}
+                              {isSoftening ? "Пишу..." : "Смягчить"}
+                            </button>
                           )}
-                          {isRegenerating ? "..." : "Сгенерировать"}
-                        </button>
+                        </>
                       )}
                     </div>
                     <span className="absolute bottom-1 left-1 text-[10px] bg-black/60 text-white px-1 rounded">

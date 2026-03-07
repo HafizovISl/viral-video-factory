@@ -83,7 +83,7 @@ async function resolveNbStyleRefUrl(imageUrl: string, label = "ref"): Promise<st
 // Strips problematic content (death imagery, occult symbols, extreme violence, gore)
 // while preserving the visual composition, lighting, characters and cinematic quality.
 async function rewritePromptForMjSafety(originalPrompt: string): Promise<string> {
-  const anthropic = new Anthropic();
+  const anthropic = new Anthropic({ apiKey: process.env.CLAUDE_API_KEY });
   const resp = await anthropic.messages.create({
     model: "claude-haiku-4-5",
     max_tokens: 400,
