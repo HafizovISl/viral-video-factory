@@ -1584,9 +1584,9 @@ atmosphere: "dark","mysterious","tense","inspiring","absurd","funny","triumphant
       try {
         url = await generateVideo([resolvedImageUrl], animationPrompt, 4);
       } catch (seedanceErr: any) {
-        const isContentFlagged = seedanceErr.message?.includes("CONTENT_FLAGGED") || seedanceErr.message?.includes("E005");
+        const isContentFlagged = seedanceErr.message?.includes("CONTENT_FLAGGED") || seedanceErr.message?.includes("E005") || seedanceErr.message?.toLowerCase().includes("nsfw");
         if (isContentFlagged) {
-          console.warn(`[RegenVideo] E005 on frame ${frameIndex + 1} — using Ken Burns fallback`);
+          console.warn(`[RegenVideo] Content flagged (${seedanceErr.message.slice(0, 60)}) on frame ${frameIndex + 1} — using Ken Burns fallback`);
           url = await kenBurnsVideoFromImage(imageUrl, projectId, frameIndex);
         } else {
           // Try simplified prompt once
@@ -4066,10 +4066,10 @@ async function generateVideosProcess(projectId: number) {
           console.log(`[Video ${index + 1}/${totalVideos}] Done${attempt > 0 ? ` (retry ${attempt})` : ""} (Seedance 1.5)`);
           return;
         } catch (err: any) {
-          const isContentFlagged = err.message?.includes("CONTENT_FLAGGED") || err.message?.includes("E005");
+          const isContentFlagged = err.message?.includes("CONTENT_FLAGGED") || err.message?.includes("E005") || err.message?.toLowerCase().includes("nsfw");
 
           if (isContentFlagged) {
-            console.warn(`[Video ${index + 1}/${totalVideos}] E005 content flag — falling back to Ken Burns zoom effect`);
+            console.warn(`[Video ${index + 1}/${totalVideos}] Content flagged (${err.message.slice(0, 60)}) — falling back to Ken Burns zoom effect`);
             videoTaskIds[index] = "";
             await storage.updateProject(projectId, { videoTaskIds: [...videoTaskIds] });
             try {
