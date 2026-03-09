@@ -12,7 +12,7 @@ export interface TopicItem {
   description: string;
   key_facts: string[];
   viral_potential: number;
-  structure_type: "shock" | "hero" | "absurd" | "triumph" | "mystery" | "russia" | "ancient" | "sacred";
+  structure_type: "shock" | "hero" | "absurd" | "triumph" | "mystery" | "russia" | "ancient" | "sacred" | "wonder";
   atmosphere: string;
   why_viral?: string;
 }
@@ -86,9 +86,10 @@ const COLUMN_CONFIG: Record<string, {
   russia:  { label: "Россия / СССР",  emoji: "🐻", color: "text-orange-400",  headerBg: "bg-orange-950/60 border-orange-500/40", border: "border-orange-900/40",  selectedBorder: "border-orange-400 ring-1 ring-orange-400/30 bg-orange-950/30", cardBg: "hover:bg-orange-950/20" },
   ancient: { label: "Древний мир",    emoji: "🏛",  color: "text-yellow-400",  headerBg: "bg-yellow-950/60 border-yellow-500/40", border: "border-yellow-900/40",  selectedBorder: "border-yellow-400 ring-1 ring-yellow-400/30 bg-yellow-950/30", cardBg: "hover:bg-yellow-950/20" },
   sacred:  { label: "Вера и табу",    emoji: "🔥", color: "text-rose-300",    headerBg: "bg-rose-950/60 border-rose-500/40",     border: "border-rose-900/40",    selectedBorder: "border-rose-400 ring-1 ring-rose-400/30 bg-rose-950/30",   cardBg: "hover:bg-rose-950/20" },
+  wonder:  { label: "Чудо",           emoji: "🌅", color: "text-sky-300",     headerBg: "bg-sky-950/60 border-sky-400/40",       border: "border-sky-900/40",     selectedBorder: "border-sky-400 ring-1 ring-sky-400/30 bg-sky-950/30",      cardBg: "hover:bg-sky-950/20" },
 };
 
-const COLUMN_ORDER = ["shock", "hero", "mystery", "absurd", "triumph", "russia", "ancient", "sacred"] as const;
+const COLUMN_ORDER = ["shock", "hero", "mystery", "absurd", "triumph", "russia", "ancient", "sacred", "wonder"] as const;
 
 export function TopicSelector({ onSelect, onSelectBatch }: TopicSelectorProps) {
   const { toast } = useToast();

@@ -188,6 +188,10 @@ async function getPerplexityInsights(): Promise<string> {
       `Today is ${today}. Search YouTube Shorts trending, Reddit r/HumansBeingBros r/Unexpected r/history, and TikTok #forgottenhero #historicalfacts right now. Find TOP 3 most viral stories about forgotten heroes (people who saved thousands but died unknown, or were punished for heroism) OR stories of extreme historical irony (someone who caused the opposite of what they intended). For each: name of person/event, views/upvotes, platforms, core ironic twist.`,
       "ГЕРОИ/ИРОНИЯ СУДЬБЫ"
     ],
+    [
+      `Today is ${today}. Search YouTube Shorts trending, Reddit r/HumansBeingBros r/aww r/MadeMeSmile r/todayilearned, and TikTok #animallove #heartwarming #faithinhumanity right now. Find TOP 3 most viral heartwarming stories — unexpected kindness from enemies or strangers, animals loyal beyond all logic, reunions after years apart, ordinary people who secretly did enormous good. For each: exact story name, views/upvotes, platforms, and the paradox that makes it extraordinary (enemy saved, stranger risked life, loyal beyond death).`,
+      "ЧУДО/ЧЕЛОВЕЧНОСТЬ"
+    ],
   ];
 
   const results = await Promise.all(
@@ -407,13 +411,16 @@ function getFallbackTopics(excludeTopics: string[] = []) {
     { title: "Карфаген — Рим стёр город и посыпал солью", description: "146 год до н.э.: после 3-летней осады Рим разрушил Карфаген до основания. По легенде, поля засыпали солью чтобы ничего не росло. 50 000 выживших продали в рабство.", key_facts: ["146 год до н.э.", "700 000 жителей до войны", "50 000 проданы в рабство", "Город сровняли с землёй"], viral_potential: 5, structure_type: "ancient", atmosphere: "dark", why_viral: "Геноцид целой цивилизации" },
     { title: "Калигула — лошадь сенатор Рима", description: "Римский император Калигула провозгласил своего коня Инцитата сенатором и готовил его к назначению консулом. Лошадь жила во дворце с мраморной конюшней и 18 слугами.", key_facts: ["Рим 37-41 н.э.", "Конь-сенатор Инцитат", "Мраморная конюшня во дворце", "Убит через 4 года правления"], viral_potential: 5, structure_type: "ancient", atmosphere: "absurd", why_viral: "Безумие власти на максимуме" },
     { title: "Спартак — раб поставивший Рим на колени", description: "73-71 год до н.э.: беглый гладиатор Спартак собрал 120 000 рабов и 2 года громил римские легионы. Рим был в панике пока не послали Красса с 6 легионами.", key_facts: ["Капуя, 73 год до н.э.", "120 000 повстанцев", "2 года победной войны", "6 000 рабов распяты вдоль Via Appia"], viral_potential: 5, structure_type: "ancient", atmosphere: "epic", why_viral: "Раб vs Рим — и почти победил" },
+    { title: "Николас Уинтон — 669 детей и 50 лет тишины", description: "Биржевой маклер спас 669 еврейских детей из Праги в 1938. Молчал 50 лет. Жена нашла папки на чердаке. На BBC он сидел в зале — зрители оказались теми самыми детьми, которым уже по 60.", key_facts: ["669 детей", "Прага 1938", "Молчал 50 лет", "BBC-шоу 1988 — зрители это те самые дети"], viral_potential: 5, structure_type: "wonder", atmosphere: "warm", why_viral: "Добро которое ждало признания 50 лет" },
+    { title: "Пингвин Динхо — 8000 км за тем кто спас его жизнь", description: "Рыбак спас пингвина от нефтяного пятна у берегов Бразилии в 2011. Выходил, отпустил в океан. Каждый год птица проплывает 8000 км из Патагонии — чтобы провести 8 месяцев рядом с ним.", key_facts: ["2011, побережье Бразилии", "8000 км ежегодно", "Возвращается 11 лет подряд", "Учёные подтвердили навигацию"], viral_potential: 5, structure_type: "wonder", atmosphere: "warm", why_viral: "Верность которая убивает любой цинизм" },
+    { title: "Хатико — пёс который ждал хозяина 10 лет после смерти", description: "Профессор Уэно умер в 1925. Его акита каждый день приходил на станцию Сибуя ровно в 3 часа дня ждать поезда — 9 лет 9 месяцев. Весь Токио его кормил. При жизни поставили памятник.", key_facts: ["Токио 1925-1935", "9 лет 9 месяцев ожидания", "Памятник при жизни — 1934", "Первый памятник животному от горожан"], viral_potential: 5, structure_type: "wonder", atmosphere: "warm", why_viral: "Преданность которую невозможно объяснить логически" },
   ];
 
   // Filter out excluded topics, shuffle within each category, take 3 per category
   const excludeSet = new Set(excludeTopics.map(t => t.toLowerCase()));
   const filtered = all.filter(t => !excludeSet.has(t.title.toLowerCase()));
 
-  const types = ["shock", "hero", "mystery", "absurd", "triumph", "russia", "ancient", "sacred"];
+  const types = ["shock", "hero", "mystery", "absurd", "triumph", "russia", "ancient", "sacred", "wonder"];
   const result: typeof all = [];
   for (const type of types) {
     const byType = filtered.filter(t => t.structure_type === type);
@@ -872,6 +879,14 @@ export async function registerRoutes(
           "Чингисхан: родился брошенным ребёнком в степи, племя изгнало семью, схвачен и закован в деревянный ошейник. Сбежал. За одну жизнь создал самую большую сухопутную империю в истории",
           "Нерон и пожар Рима: не только не поджигал — организовал крупнейшую гуманитарную помощь в истории Рима. Построил временные рынки, открыл дворцы для беженцев. Христиане стали удобным виновником",
         ],
+        wonder: [
+          "Николас Уинтон 1988: спас 669 еврейских детей из Праги в 1938. Молчал 50 лет. Жена нашла папки на чердаке. На BBC-шоу он сидел в зале не зная что все зрители вокруг — те самые дети. Им было уже по 60",
+          "Пауль Рус — враг который стал ангелом: в 1941 немецкий офицер тайно кормил 50 евреев в варшавском гетто три года, рискуя расстрелом. После войны сбежал — боялся суда. Найден в 1960 Израилем. Признан Праведником народов мира",
+          "Хатико ждал 10 лет: хозяин умер в 1925. Собака каждый день приходила на станцию Сибуя ждать его 9 лет 9 месяцев. Японцы кормили её всем городом. В 1934 при жизни поставили памятник — первый в мире памятник животному от горожан",
+          "Девочка и письма — 1969: американская школьница Линда написала солдату во Вьетнам просто чтобы поднять дух. Он выжил. Они переписывались 40 лет. Поженились в 2009. Ей было 10 когда написала первое письмо",
+          "Пингвин Динхо: каждый год плывёт 8000 км из Патагонии на пляж в Бразилии — к рыбаку который спас его от нефтяного пятна в 2011. Прожил у него 8 месяцев, потом ушёл в океан. Возвращается каждое лето",
+          "Пианино на улице Лондона 2009: художник поставил пианино на Трафальгарской площади с запиской 'Играй меня'. За два дня сыграли 1400 незнакомцев. Мать с ребёнком, бездомный, японский турист. Это стало движением — сейчас пианино стоят в 65 городах мира",
+        ],
       };
 
       const shuffled = <T>(arr: T[]): T[] => {
@@ -898,7 +913,7 @@ export async function registerRoutes(
 
       const TOPIC_GENERATION_PROMPT = `Ты — элитный стратег вирусного контента для Reels/Shorts/TikTok. Твоя задача — находить исторические истории которые ОСТАНАВЛИВАЮТ скролл.
 ${excludedBlock}${dislikedBlock}${preferredBlock}
-ЗАДАЧА: Сгенерируй РОВНО 24 темы — по 3 в каждой из 8 категорий. ОБЯЗАТЕЛЬНО.
+ЗАДАЧА: Сгенерируй РОВНО 27 тем — по 3 в каждой из 9 категорий. ОБЯЗАТЕЛЬНО.
 
 Seed: ${randomSeed}
 ${perplexityBlock}
@@ -1019,7 +1034,7 @@ ${vaultSamples}
 Первое предложение должно создавать когнитивный диссонанс — зритель не может НЕ досмотреть.
 
 ════════════════════════════════════════════════════
-8 КАТЕГОРИЙ (ПО 3 ТЕМЫ КАЖДОЙ):
+9 КАТЕГОРИЙ (ПО 3 ТЕМЫ КАЖДОЙ):
 ════════════════════════════════════════════════════
 
 1. "sacred" — ★ САМАЯ ВИРУСНАЯ: ВЕРА, ЗАПРЕТ И ВЛАСТЬ [реальный рекорд: 3.4М просмотров!]
@@ -1065,8 +1080,17 @@ ${vaultSamples}
    Лучшее: нелепые войны, животные изменившие историю, абсурдные решения с огромными последствиями
    → 3 темы, structure_type: "absurd"
 
+9. "wonder" — ЧУДО И ЧЕЛОВЕЧНОСТЬ: истории которые заставляют поверить в людей [аудитория: все возрасты]
+   Для: неожиданная доброта, преданность животных, воссоединение, случайная встреча изменившая жизнь,
+   маленький человек сделавший большое добро, красота там где её не ждали
+   КЛЮЧЕВОЕ: не просто "добрая история" — нужен ПАРАДОКС ДОБРА: враг спас, чужой рискнул, брошенный вернулся
+   Хук-формула: "[Ожидание жестокости] — но произошло [невозможная доброта/преданность]"
+   Примеры хуков: "Немецкий офицер три года кормил евреев в гетто", "Собака 10 лет ждала хозяина на станции"
+   Тон: тёплый, удивительный, завершается ощущением что мир прекраснее чем кажется
+   → 3 темы, structure_type: "wonder"
+
 ════════════════════════════════════════════════════
-ФОРМАТ ОТВЕТА — JSON (РОВНО 24 элемента):
+ФОРМАТ ОТВЕТА — JSON (РОВНО 27 элементов):
 ════════════════════════════════════════════════════
 {
   "topics": [
@@ -1082,9 +1106,9 @@ ${vaultSamples}
   ]
 }
 
-structure_type: ТОЧНО одно из: "shock","hero","mystery","absurd","triumph","russia","ancient","sacred"
-atmosphere: "dark","mysterious","tense","inspiring","absurd","funny","triumphant","epic","sacred"
-Ровно 3 темы каждого типа = 24 итого. Верни ТОЛЬКО JSON.`;
+structure_type: ТОЧНО одно из: "shock","hero","mystery","absurd","triumph","russia","ancient","sacred","wonder"
+atmosphere: "dark","mysterious","tense","inspiring","absurd","funny","triumphant","epic","sacred","warm","hopeful"
+Ровно 3 темы каждого типа = 27 итого. Верни ТОЛЬКО JSON.`;
 
       let content = "";
 
@@ -1251,7 +1275,7 @@ atmosphere: "dark","mysterious","tense","inspiring","absurd","funny","triumphant
       }
 
       // Validate and sanitize each topic
-      const validTypes = ["shock", "hero", "mystery", "absurd", "triumph", "russia", "ancient", "sacred"];
+      const validTypes = ["shock", "hero", "mystery", "absurd", "triumph", "russia", "ancient", "sacred", "wonder"];
       const sanitized = topicsArr
         .filter((t: any) => t && typeof t === "object" && t.title && t.structure_type)
         .map((t: any) => ({
@@ -1271,7 +1295,7 @@ atmosphere: "dark","mysterious","tense","inspiring","absurd","funny","triumphant
       }
 
       // Balance categories: ensure exactly 3 per type, backfill from fallback if missing
-      const ALL_TYPES = ["shock", "hero", "mystery", "absurd", "triumph", "russia", "ancient", "sacred"];
+      const ALL_TYPES = ["shock", "hero", "mystery", "absurd", "triumph", "russia", "ancient", "sacred", "wonder"];
       const byType: Record<string, any[]> = {};
       for (const type of ALL_TYPES) byType[type] = [];
       for (const t of sanitized) {

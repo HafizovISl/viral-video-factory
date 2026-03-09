@@ -17,7 +17,7 @@ import { TopicSelector, type TopicItem } from "@/components/topic-selector";
 type Step = "topic" | "generating" | "batch";
 
 interface TopicMetadata {
-  structure_type?: "shock" | "hero" | "absurd" | "triumph" | "mystery" | "russia" | "ancient";
+  structure_type?: "shock" | "hero" | "absurd" | "triumph" | "mystery" | "russia" | "ancient" | "wonder";
   atmosphere?: string;
   viral_potential?: number;
 }
@@ -239,6 +239,7 @@ export default function NewProject() {
                   topicMetadata.structure_type === "mystery" ? "ЗАГАДКА" :
                   topicMetadata.structure_type === "russia" ? "РОССИЯ / СССР" :
                   topicMetadata.structure_type === "ancient" ? "ДРЕВНИЙ МИР" :
+                  topicMetadata.structure_type === "wonder" ? "ЧУДО" :
                   "ШОКОВЫЙ ФАКТ"
                 })`}
               />
