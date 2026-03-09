@@ -4404,26 +4404,39 @@ async function assembleVideoProcess(
 
     console.log(`[Assembly] Project ${projectId}: ${frames.length} timing frames, ${videoUrls.length} videos`);
 
-    const validPairs: { videoUrl: string; duration: number; index: number; frameNumber: number }[] = [];
+    const validPairs: { videoUrl: string; duration: number; index: number; frameNumber: number; looped?: boolean }[] = [];
     const skippedFrames: number[] = [];
+    let lastValidVideoUrl = "";
 
     for (let i = 0; i < frames.length; i++) {
       const videoUrl = videoUrls[i];
-      if (videoUrl && !videoUrl.startsWith("error:") && videoUrl !== "") {
+      const isValid = videoUrl && !videoUrl.startsWith("error:") && videoUrl !== "";
+      if (isValid) {
+        lastValidVideoUrl = videoUrl;
         validPairs.push({
           videoUrl,
           duration: frames[i].duration,
           index: i,
           frameNumber: frames[i].frameNumber,
         });
+      } else if (lastValidVideoUrl) {
+        // Loop previous frame's video — never leave a gap in the timeline
+        console.warn(`[Assembly] Frame ${frames[i].frameNumber} missing — looping previous frame's video`);
+        validPairs.push({
+          videoUrl: lastValidVideoUrl,
+          duration: frames[i].duration,
+          index: i,
+          frameNumber: frames[i].frameNumber,
+          looped: true,
+        });
       } else {
         skippedFrames.push(frames[i].frameNumber);
-        console.warn(`[Assembly] Skipping frame ${frames[i].frameNumber} — no valid video at index ${i}`);
+        console.warn(`[Assembly] Frame ${frames[i].frameNumber} — no video and no previous to loop, skipping`);
       }
     }
 
     if (skippedFrames.length > 0) {
-      console.warn(`[Assembly] ${skippedFrames.length} frames skipped: [${skippedFrames.join(", ")}]`);
+      console.warn(`[Assembly] ${skippedFrames.length} frames had no video at all: [${skippedFrames.join(", ")}]`);
     }
 
     if (validPairs.length === 0) {
@@ -4446,36 +4459,86 @@ async function assembleVideoProcess(
 
     const FADE_DURATION = 0.3;
     const SOURCE_VIDEO_DURATION = 4.0;
+    // Anticipatory cut: show each frame 0.35s BEFORE its audio line — standard pro editing technique
+    const ANTICIPATORY = 0.35;
+    const MIN_SEGMENT = 1.0;
+    const MERGE_THRESHOLD = 1.5;
     // Add 1.5s buffer so the last word is never cut — Whisper timestamps end slightly
     // before the actual audio tail, causing the last syllable to be clipped otherwise
     const totalDuration = (timings.totalDuration || frames[frames.length - 1].end) + 1.5;
 
-    // Download all videos in parallel first
-    console.log(`[Assembly] Downloading ${validPairs.length} videos in parallel...`);
-    await Promise.all(validPairs.map(async (pair) => {
-      const downloadPath = path.join(tempDir, `source_${pair.index}.mp4`);
-      // Resolve relative paths to full URL — fetch() requires absolute URLs
+    // Download all videos in parallel first (deduplicate looped URLs)
+    const uniqueUrlsToDownload = new Map<string, string>(); // url → downloadPath
+    for (const pair of validPairs) {
       const fullVideoUrl = pair.videoUrl.startsWith("http")
         ? pair.videoUrl
         : `${getServerBaseUrl()}${pair.videoUrl}`;
-      console.log(`[Assembly] Downloading video ${pair.index + 1}: ${fullVideoUrl.slice(0, 80)}`);
+      if (!uniqueUrlsToDownload.has(fullVideoUrl)) {
+        uniqueUrlsToDownload.set(fullVideoUrl, path.join(tempDir, `source_${pair.index}.mp4`));
+      }
+    }
+    console.log(`[Assembly] Downloading ${uniqueUrlsToDownload.size} unique videos in parallel...`);
+    await Promise.all(Array.from(uniqueUrlsToDownload.entries()).map(async ([fullVideoUrl, downloadPath]) => {
+      console.log(`[Assembly] Downloading: ${fullVideoUrl.slice(0, 80)}`);
       const response = await fetch(fullVideoUrl);
-      if (!response.ok) throw new Error(`Failed to download video ${pair.index + 1} (HTTP ${response.status})`);
+      if (!response.ok) throw new Error(`Failed to download video (HTTP ${response.status})`);
       const buffer = Buffer.from(await response.arrayBuffer());
       fs.writeFileSync(downloadPath, buffer);
     }));
+    // For looped frames, copy the source file to the expected path
+    for (const pair of validPairs) {
+      const expectedPath = path.join(tempDir, `source_${pair.index}.mp4`);
+      if (!fs.existsSync(expectedPath)) {
+        const fullVideoUrl = pair.videoUrl.startsWith("http")
+          ? pair.videoUrl
+          : `${getServerBaseUrl()}${pair.videoUrl}`;
+        // Find the downloaded file for this URL
+        const sourcePath = Array.from(uniqueUrlsToDownload.entries())
+          .find(([url]) => url === fullVideoUrl)?.[1];
+        if (sourcePath && fs.existsSync(sourcePath)) {
+          fs.copyFileSync(sourcePath, expectedPath);
+        }
+      }
+    }
     console.log(`[Assembly] All videos downloaded`);
 
-    for (let i = 0; i < validPairs.length; i++) {
-      const pair = validPairs[i];
-      const frame = frames[pair.index];
-      const nextFrame = (i + 1 < validPairs.length) ? frames[validPairs[i + 1].index] : null;
+    // Pre-processing: apply anticipatory cut and merge segments shorter than MERGE_THRESHOLD
+    type ProcessedPair = typeof validPairs[0] & { segStart: number; segEnd: number; segDur: number };
+    const processingPairs: ProcessedPair[] = [];
+    {
+      let j = 0;
+      while (j < validPairs.length) {
+        const pair = validPairs[j];
+        const frame = frames[pair.index];
+        const nextPair = j + 1 < validPairs.length ? validPairs[j + 1] : null;
+        const nextFrame = nextPair ? frames[nextPair.index] : null;
 
-      const segmentStart = frame.start;
-      const segmentEnd = nextFrame ? nextFrame.start : Math.max(frame.end, totalDuration);
-      const segmentDuration = Math.max(2.0, segmentEnd - segmentStart);
+        const segStart = Math.max(0, frame.start - ANTICIPATORY);
+        const segEnd = nextFrame ? nextFrame.start : Math.max(frame.end, totalDuration);
+        const rawDur = segEnd - segStart;
 
-      console.log(`[Assembly] Frame ${pair.index + 1}: ${segmentStart.toFixed(1)}s-${segmentEnd.toFixed(1)}s = ${segmentDuration.toFixed(1)}s (original frame: ${pair.duration.toFixed(1)}s)`);
+        if (rawDur < MERGE_THRESHOLD && nextPair) {
+          // Merge: extend this segment to cover next frame's timeline too
+          const nextNextPair = j + 2 < validPairs.length ? validPairs[j + 2] : null;
+          const nextNextFrame = nextNextPair ? frames[nextNextPair.index] : null;
+          const mergedEnd = nextNextFrame ? nextNextFrame.start : Math.max(frames[nextPair.index].end, totalDuration);
+          const mergedDur = Math.max(MIN_SEGMENT, mergedEnd - segStart);
+          console.log(`[Assembly] Merging frame ${pair.frameNumber} (${rawDur.toFixed(1)}s < ${MERGE_THRESHOLD}s) with frame ${nextPair.frameNumber} → ${mergedDur.toFixed(1)}s`);
+          processingPairs.push({ ...pair, segStart, segEnd: mergedEnd, segDur: mergedDur });
+          j += 2;
+        } else {
+          processingPairs.push({ ...pair, segStart, segEnd, segDur: Math.max(MIN_SEGMENT, rawDur) });
+          j++;
+        }
+      }
+    }
+    console.log(`[Assembly] ${processingPairs.length} segments after merge (was ${validPairs.length})`);
+
+    for (let i = 0; i < processingPairs.length; i++) {
+      const pair = processingPairs[i];
+      const { segStart, segEnd, segDur: segmentDuration } = pair;
+
+      console.log(`[Assembly] Frame ${pair.index + 1}: ${segStart.toFixed(2)}s→${segEnd.toFixed(2)}s = ${segmentDuration.toFixed(2)}s${pair.looped ? " [looped]" : ""}`);
 
       const downloadPath = path.join(tempDir, `source_${pair.index}.mp4`);
       const trimmedPath = path.join(tempDir, `trimmed_${pair.index}.mp4`);
@@ -4587,21 +4650,27 @@ async function assembleVideoProcess(
         }
       }
 
-      await updateProgress(`Обрезка и переходы ${i + 1}/${validPairs.length}...`);
+      await updateProgress(`Обрезка и переходы ${i + 1}/${processingPairs.length}...`);
     }
 
-    const fileListContent = validPairs
+    const fileListContent = processingPairs
       .map(({ index }) => `file '${path.join(tempDir, `trimmed_${index}.mp4`)}'`)
       .join("\n");
     const fileListPath = path.join(tempDir, "filelist.txt");
     fs.writeFileSync(fileListPath, fileListContent);
 
     const combinedPath = path.join(tempDir, "combined.mp4");
+    // Re-encode at concat stage to prevent PTS drift (timestamps misalignment across segments)
     await new Promise<void>((resolve, reject) => {
       ffmpeg()
         .input(fileListPath)
-        .inputOptions(["-f", "concat", "-safe", "0"])
-        .outputOptions(["-c:v", "copy", "-c:a", "aac", "-b:a", "192k"])
+        .inputOptions(["-f", "concat", "-safe", "0", "-fflags", "+genpts"])
+        .outputOptions([
+          "-c:v", "libx264", "-preset", "fast", "-crf", "23",
+          "-c:a", "aac", "-b:a", "192k",
+          "-vsync", "cfr", "-async", "1",
+          "-pix_fmt", "yuv420p", "-r", "30",
+        ])
         .output(combinedPath)
         .on("end", () => resolve())
         .on("error", (err: any) => reject(err))
@@ -4649,7 +4718,7 @@ async function assembleVideoProcess(
           .input(combinedPath)
           .input(audioPath)
           .outputOptions([
-            "-filter_complex", `[0:v]${videoPostFilter}[outv];[0:a]volume=1.5[amb];[1:a]volume=1.0[vo];[amb][vo]amix=inputs=2:duration=longest:dropout_transition=1[outa]`,
+            "-filter_complex", `[0:v]${videoPostFilter}[outv];[0:a]volume=0.5[amb];[1:a]volume=1.0[vo];[amb][vo]amix=inputs=2:duration=longest:dropout_transition=1[outa]`,
             "-map", "[outv]",
             "-map", "[outa]",
             "-c:v", "libx264",
