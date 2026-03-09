@@ -795,7 +795,7 @@ export async function registerRoutes(
     let allExcluded: string[] = [];
     (async () => {
     try {
-      const { category = "mixed", excludeTopics = [], dislikedPatterns = [], preferredPatterns = [], provider = "claude" } = req.body;
+      const { category = "mixed", excludeTopics = [], excludeKeyFacts = [], dislikedPatterns = [], preferredPatterns = [], provider = "claude" } = req.body;
 
       const validCategories = ["mixed", "history", "science", "crime", "nature", "mystery", "survival", "medical", "military", "space"];
       const safeCategory = validCategories.includes(category) ? category : "mixed";
@@ -806,9 +806,18 @@ export async function registerRoutes(
         .filter(Boolean);
 
       allExcluded = [...new Set([...usedTopics, ...(Array.isArray(excludeTopics) ? excludeTopics : [])])];
-      const excludedBlock = allExcluded.length > 0
-        ? `\n\nЗАПРЕЩЁННЫЕ ТЕМЫ (уже показаны или использованы — НЕ предлагай их и ПОХОЖИЕ на них):\n${allExcluded.map((t) => `- "${t}"`).join("\n")}\n\nВАЖНО: Не предлагай темы даже БЛИЗКИЕ по смыслу к запрещённым! Если показана тема про Эйхмана — не предлагай другие темы про охоту на нацистов. Если показана Кольская скважина — не предлагай другие темы про глубокие раскопки. Ищи ПРИНЦИПИАЛЬНО ДРУГИЕ события.`
+
+      // Build semantic key-facts exclusion block (prevents regenerating same story with different title)
+      const safeKeyFacts = Array.isArray(excludeKeyFacts)
+        ? excludeKeyFacts.filter((f: any) => typeof f === "string" && f.length > 2).slice(0, 500)
+        : [];
+      const keyFactsBlock = safeKeyFacts.length > 0
+        ? `\n\nЗАПРЕЩЁННЫЕ ФАКТЫ/СОБЫТИЯ (пользователь уже видел истории про эти конкретные факты — НЕ генерируй темы связанные с ними):\n${safeKeyFacts.join(" | ").slice(0, 3000)}\nПРАВИЛО: Если в запрещённых фактах есть "ртуть" — не делай темы про ртутные отравления. Если есть "Minamata" — не делай тему про Minamata под другим названием. Это СЕМАНТИЧЕСКИЙ запрет.`
         : "";
+
+      const excludedBlock = allExcluded.length > 0
+        ? `\n\nЗАПРЕЩЁННЫЕ ТЕМЫ (уже показаны или использованы — НЕ предлагай их и ПОХОЖИЕ на них):\n${allExcluded.map((t) => `- "${t}"`).join("\n")}\n\nВАЖНО: Не предлагай темы даже БЛИЗКИЕ по смыслу к запрещённым! Если показана тема про Эйхмана — не предлагай другие темы про охоту на нацистов. Если показана Кольская скважина — не предлагай другие темы про глубокие раскопки. Ищи ПРИНЦИПИАЛЬНО ДРУГИЕ события.${keyFactsBlock}`
+        : keyFactsBlock;
 
       const validDisliked = Array.isArray(dislikedPatterns) ? dislikedPatterns.filter((d: any) => d && d.title) : [];
       const dislikedBlock = validDisliked.length > 0
@@ -949,10 +958,14 @@ Seed: ${randomSeed}
 ${perplexityBlock}
 
 ═══════════════════════════════════════════════════
-VIRAL GOLD VAULT — ЭТАЛОНЫ УРОВНЯ КАЧЕСТВА
+VIRAL GOLD VAULT — ТОЛЬКО УРОВЕНЬ КАЧЕСТВА (НЕ темы для копирования!)
 ═══════════════════════════════════════════════════
-Изучи эти примеры — они показывают УРОВЕНЬ конкретики и неожиданности который нужен.
-Твоя задача: найти истории ТАКОГО ЖЕ уровня, но ДРУГИЕ и малоизвестные.
+⚠️ КРИТИЧЕСКИ ВАЖНО: ЭТИ ПРИМЕРЫ ЗАПРЕЩЕНО ИСПОЛЬЗОВАТЬ КАК ТЕМЫ.
+Они показывают ФОРМАТ и УРОВЕНЬ конкретики — НЕ являются вдохновением для тем.
+НЕ генерируй темы про: Minamata/ртуть, Radium Girls/свинец, K-19/Хирошима, Хатико/собака/верность,
+Пингвин Динхо/рыбак, кольцо в моркови, Черепаха Диего, Зубры 1927, Кольская скважина,
+Содом и Гоморра, Николас Уинтон/дети из Праги — они уже использованы как ПРИМЕРЫ КАЧЕСТВА.
+Изучи ТОЛЬКО структуру: как подан факт, какие цифры, какой поворот — и найди ДРУГИЕ малоизвестные истории.
 
 ${vaultSamples}
 

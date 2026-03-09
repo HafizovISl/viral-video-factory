@@ -35,8 +35,10 @@ interface TopicSelectorProps {
 const DISLIKED_KEY = "vvf_disliked_topics";
 const LIKED_KEY = "vvf_liked_topics";
 const REJECTED_KEY = "vvf_rejected_topics";
+const REJECTED_KEYFACTS_KEY = "vvf_rejected_keyfacts_v1";
 const MAX_STORED = 50;
 const MAX_REJECTED = 200;
+const MAX_KEYFACTS = 600;
 
 function loadFromStorage(key: string): FeedbackPattern[] {
   try {
@@ -100,6 +102,9 @@ export function TopicSelector({ onSelect, onSelectBatch }: TopicSelectorProps) {
   const [showManualInput, setShowManualInput] = useState(false);
   const [manualInput, setManualInput] = useState("");
   const [rejectedTopics, setRejectedTopics] = useState<string[]>(() => loadRejectedFromStorage());
+  const [rejectedKeyFacts, setRejectedKeyFacts] = useState<string[]>(() => {
+    try { return JSON.parse(localStorage.getItem(REJECTED_KEYFACTS_KEY) || "[]"); } catch { return []; }
+  });
   const [disliked, setDisliked] = useState<FeedbackPattern[]>([]);
   const [liked, setLiked] = useState<FeedbackPattern[]>([]);
   const [panel, setPanel] = useState<"disliked" | "liked" | null>(null);
@@ -118,6 +123,7 @@ export function TopicSelector({ onSelect, onSelectBatch }: TopicSelectorProps) {
       const startRes = await apiRequest("POST", "/api/topics/generate", {
         category: "mixed",
         excludeTopics: allExcluded.slice(-200),
+        excludeKeyFacts: rejectedKeyFacts.slice(-500),
         dislikedPatterns: disliked,
         preferredPatterns: liked,
         provider,
@@ -153,6 +159,16 @@ export function TopicSelector({ onSelect, onSelectBatch }: TopicSelectorProps) {
         ])];
         setRejectedTopics(newRejected);
         saveRejectedToStorage(newRejected);
+
+        // Accumulate key_facts from all seen topics for semantic exclusion
+        const allTopicsToRecord = [...topics, ...data.topics];
+        const newKeyFacts = allTopicsToRecord.flatMap(t =>
+          (t.key_facts || []).concat(t.description ? [t.description.slice(0, 60)] : [])
+        );
+        const updatedKeyFacts = [...new Set([...rejectedKeyFacts, ...newKeyFacts])].slice(-MAX_KEYFACTS);
+        setRejectedKeyFacts(updatedKeyFacts);
+        try { localStorage.setItem(REJECTED_KEYFACTS_KEY, JSON.stringify(updatedKeyFacts)); } catch {}
+
         setTopics(data.topics);
         setHiddenTitles(new Set());
         setShowTopics(true);
