@@ -72,7 +72,7 @@ AI-powered pipeline for creating viral video scripts for Instagram Reels / YouTu
 - **Models used**:
   - Images (NB): `nano-banana-2` (text-to-image, 9:16, 1K resolution)
   - Images (MJ): `taskType: mj_txt2img`, version 7, speed: relaxed/fast/turbo, sref via `--sref` in prompt
-  - Videos: `bytedance/seedance-1.5-pro` (input_urls, 4s duration, 720p, 9:16)
+  - Videos: `bytedance/seedance-1.5-pro` (input_urls, 4s duration, 1080p, 9:16)
 - **MJ returns 4 images** — all 4 persisted to GCS as variants; user can pick from 2×2 grid in gallery
 - **Concurrency**: NB images=3 parallel (30s delay), MJ images=1 serial (15s delay), Videos=2 parallel
 
@@ -109,9 +109,10 @@ AI-powered pipeline for creating viral video scripts for Instagram Reels / YouTu
 - **Whisper integration**: Word-level timestamps, sentence-based grouping into frames
 - **Step-by-step production**: scenario → timings → (frame prompts) → images → videos → assembly → subtitles → done
 - **Crossfade transitions**: 0.3s fade-in/fade-out between clips for smooth transitions
-- **Seedance 1.5 only**: 4-second videos at 720p, 9:16 aspect ratio
+- **Seedance 1.5 only**: 4-second videos at 1080p, 9:16 aspect ratio
 - **FFmpeg assembly**: Download videos, adapt each to exact timing (trim if ≤4s, slow-motion if >4s), crossfade, concatenate with gap-fill, overlay audio, produce final MP4
-- **Smart timing sync**: Each video segment covers from its frame start to next frame start (no gaps), slow-motion fills frames >4s
+- **Smart timing sync**: Each video segment covers from its frame start to next frame start (no gaps), minimum 2.0s, slow-motion fills frames >4s
+- **Audio mixing**: Ambient audio from Seedance clips preserved (150% volume) + voiceover (100%)
 - **Image regeneration**: Per-frame regenerate button with parallel support, overrides persist in DB
 - **Subtitles**: 10 subtitle styles (classic, bold yellow, box black, box red, neon cyan, etc.), burned via FFmpeg
 - **Real-time progress**: Polling-based progress updates during each step

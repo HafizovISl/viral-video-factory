@@ -4421,7 +4421,7 @@ async function assembleVideoProcess(
 
       const segmentStart = frame.start;
       const segmentEnd = nextFrame ? nextFrame.start : Math.max(frame.end, totalDuration);
-      const segmentDuration = Math.max(0.5, segmentEnd - segmentStart);
+      const segmentDuration = Math.max(2.0, segmentEnd - segmentStart);
 
       console.log(`[Assembly] Frame ${pair.index + 1}: ${segmentStart.toFixed(1)}s-${segmentEnd.toFixed(1)}s = ${segmentDuration.toFixed(1)}s (original frame: ${pair.duration.toFixed(1)}s)`);
 
@@ -4487,11 +4487,9 @@ async function assembleVideoProcess(
           const srcInput = ffmpeg(downloadPath);
           if (startOffset > 0) srcInput.inputOptions(["-ss", startOffset.toFixed(2)]);
           const cmd = srcInput
-            .input("anullsrc=r=44100:cl=stereo")
-            .inputOptions(["-f", "lavfi", "-t", segmentDuration.toFixed(2)])
             .complexFilter([
               `[0:v]setpts=PTS-STARTPTS,${fadeFilter}[outv]`,
-              `[1:a]aresample=44100[outa]`,
+              `[0:a]aresample=44100,atrim=duration=${segmentDuration.toFixed(2)},asetpts=PTS-STARTPTS[outa]`,
             ])
             .outputOptions([
               "-map", "[outv]", "-map", "[outa]",
@@ -4511,14 +4509,16 @@ async function assembleVideoProcess(
         const slowFactor = (segmentDuration / SOURCE_VIDEO_DURATION).toFixed(6);
         console.log(`[Assembly] Frame ${pair.index + 1}: slow-motion x${(segmentDuration / SOURCE_VIDEO_DURATION).toFixed(2)} (${SOURCE_VIDEO_DURATION}s → ${segmentDuration.toFixed(1)}s)`);
         try {
+          const atempoVal = SOURCE_VIDEO_DURATION / segmentDuration;
+          const audioSlowFilter = atempoVal >= 0.5
+            ? `[0:a]aresample=44100,atempo=${atempoVal.toFixed(4)},asetpts=PTS-STARTPTS[outa]`
+            : `[0:a]aresample=44100,atempo=0.5,atempo=${(atempoVal / 0.5).toFixed(4)},asetpts=PTS-STARTPTS[outa]`;
           const cmd = ffmpeg(downloadPath)
-            .input("anullsrc=r=44100:cl=stereo")
-            .inputOptions(["-f", "lavfi", "-t", segmentDuration.toFixed(2)])
             .complexFilter([
               // Split into separate filter chain elements — avoids issues with semicolons in complex chains
               `[0:v]setpts=${slowFactor}*PTS[slowed]`,
               `[slowed]${fadeFilter}[outv]`,
-              `[1:a]aresample=44100[outa]`,
+              audioSlowFilter,
             ])
             .outputOptions([
               "-map", "[outv]", "-map", "[outa]",
@@ -4597,7 +4597,7 @@ async function assembleVideoProcess(
           .input(combinedPath)
           .input(audioPath)
           .outputOptions([
-            "-filter_complex", `[0:v]${videoPostFilter}[outv];[0:a]volume=1.0[amb];[1:a]volume=1.0[vo];[amb][vo]amix=inputs=2:duration=longest:dropout_transition=1[outa]`,
+            "-filter_complex", `[0:v]${videoPostFilter}[outv];[0:a]volume=1.5[amb];[1:a]volume=1.0[vo];[amb][vo]amix=inputs=2:duration=longest:dropout_transition=1[outa]`,
             "-map", "[outv]",
             "-map", "[outa]",
             "-c:v", "libx264",
@@ -4613,7 +4613,7 @@ async function assembleVideoProcess(
           .on("error", (err: any) => reject(err))
           .run();
       });
-      console.log(`[Assembly] Audio mixed: ambient 100% + voiceover 100%, fade-in/out + vignette applied`);
+      console.log(`[Assembly] Audio mixed: ambient 150% + voiceover 100%, fade-in/out + vignette applied`);
     } catch {
       console.warn(`[Assembly] Ambient audio mix failed (clips may have no audio), falling back to voiceover only`);
       await new Promise<void>((resolve, reject) => {
