@@ -115,14 +115,32 @@ export function TopicSelector({ onSelect, onSelectBatch }: TopicSelectorProps) {
     mutationFn: async (provider: "claude" | "openai" = "claude") => {
       pendingProviderRef.current = provider;
       const allExcluded = [...new Set([...rejectedTopics, ...topics.map(t => t.title)])];
-      const res = await apiRequest("POST", "/api/topics/generate", {
+      const startRes = await apiRequest("POST", "/api/topics/generate", {
         category: "mixed",
         excludeTopics: allExcluded.slice(-200),
         dislikedPatterns: disliked,
         preferredPatterns: liked,
         provider,
       });
-      return res.json();
+      const startData = await startRes.json();
+
+      // Server returns jobId immediately — poll until done
+      if (startData.jobId) {
+        const jobId: string = startData.jobId;
+        const MAX_POLLS = 120; // 120 × 2.5s = 5 min max
+        for (let i = 0; i < MAX_POLLS; i++) {
+          await new Promise(r => setTimeout(r, 2500));
+          const pollRes = await fetch(`/api/topics/poll/${jobId}`);
+          const pollData = await pollRes.json();
+          if (pollData.status === "done" || pollData.status === "error") {
+            if (pollData.status === "error") throw new Error(pollData.error || "Generation failed");
+            return pollData;
+          }
+        }
+        throw new Error("Topic generation timed out");
+      }
+      // Fallback: old-style direct response
+      return startData;
     },
     onSuccess: (data: { success: boolean; topics: TopicItem[]; message?: string }) => {
       if (data.topics && Array.isArray(data.topics) && data.topics.length > 0) {
@@ -304,7 +322,7 @@ export function TopicSelector({ onSelect, onSelectBatch }: TopicSelectorProps) {
         <div className="max-w-2xl w-full text-center space-y-8">
           <div>
             <h1 className="text-3xl font-bold mb-3" data-testid="text-topic-title">Создать вирусный ролик</h1>
-            <p className="text-muted-foreground text-lg" data-testid="text-topic-subtitle">AI генерирует 24 темы — по 3 в каждой категории</p>
+            <p className="text-muted-foreground text-lg" data-testid="text-topic-subtitle">AI генерирует 27 тем — по 3 в каждой из 9 категорий</p>
           </div>
           <div className="grid grid-cols-4 gap-2 max-w-lg mx-auto">
             {COLUMN_ORDER.map(type => {
@@ -322,7 +340,7 @@ export function TopicSelector({ onSelect, onSelectBatch }: TopicSelectorProps) {
               <CardContent className="p-8 flex flex-col items-center gap-4">
                 <RefreshCw className="w-10 h-10 text-primary animate-spin" />
                 <p className="text-xl font-bold" data-testid="text-generate-label">
-                  {pendingProviderRef.current === "openai" ? "ChatGPT генерирует 24 темы..." : "Claude генерирует 24 темы..."}
+                  {pendingProviderRef.current === "openai" ? "ChatGPT генерирует 27 тем..." : "Claude генерирует 27 тем..."}
                 </p>
               </CardContent>
             </Card>

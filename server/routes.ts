@@ -29,6 +29,22 @@ import os from "os";
 
 const cancelledProjects = new Set<number>();
 
+// In-memory job store for async topic generation (avoids proxy timeout)
+interface TopicJob {
+  status: "pending" | "done" | "error";
+  result?: { success: boolean; topics: any[]; message?: string };
+  error?: string;
+  createdAt: number;
+}
+const topicJobs = new Map<string, TopicJob>();
+// Clean up old jobs every 10 minutes
+setInterval(() => {
+  const cutoff = Date.now() - 10 * 60 * 1000;
+  for (const [id, job] of topicJobs.entries()) {
+    if (job.createdAt < cutoff) topicJobs.delete(id);
+  }
+}, 5 * 60 * 1000);
+
 function getServerBaseUrl(): string {
   // In production, ALWAYS use REPLIT_DOMAINS (the deployed .repl.app URL) — it's publicly accessible.
   // REPLIT_DEV_DOMAIN is the dev-preview URL (picard.replit.dev) which may be inaccessible from external services.
@@ -762,8 +778,22 @@ export async function registerRoutes(
     }
   });
 
+  app.get("/api/topics/poll/:jobId", (req, res) => {
+    const job = topicJobs.get(req.params.jobId);
+    if (!job) return res.status(404).json({ status: "not_found" });
+    if (job.status === "pending") return res.json({ status: "pending" });
+    if (job.status === "error") return res.json({ status: "error", error: job.error });
+    return res.json({ status: "done", ...job.result });
+  });
+
   app.post("/api/topics/generate", async (req, res) => {
+    // Create job immediately and return — actual work runs async to avoid proxy timeout
+    const jobId = `tj_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+    topicJobs.set(jobId, { status: "pending", createdAt: Date.now() });
+    res.json({ jobId });
+
     let allExcluded: string[] = [];
+    (async () => {
     try {
       const { category = "mixed", excludeTopics = [], dislikedPatterns = [], preferredPatterns = [], provider = "claude" } = req.body;
 
@@ -1302,13 +1332,17 @@ atmosphere: "dark","mysterious","tense","inspiring","absurd","funny","triumphant
         if (ALL_TYPES.includes(t.structure_type)) byType[t.structure_type].push(t);
       }
 
-      // Identify which categories are missing topics
-      const missingTypes = ALL_TYPES.filter(type => byType[type].length === 0);
-      if (missingTypes.length > 0) {
-        console.log(`[TopicGen] Missing categories: ${missingTypes.join(",")} — backfilling from fallback`);
+      // Identify which categories need backfilling (have fewer than 3 topics)
+      const incompleteTypes = ALL_TYPES.filter(type => byType[type].length < 3);
+      if (incompleteTypes.length > 0) {
+        console.log(`[TopicGen] Incomplete categories: ${incompleteTypes.map(t => `${t}(${byType[t].length})`).join(",")} — backfilling`);
         const fallbackAll = getFallbackTopics([...allExcluded, ...sanitized.map((t: any) => t.title)]);
-        for (const type of missingTypes) {
-          const fallbackForType = fallbackAll.filter((t: any) => t.structure_type === type).slice(0, 3);
+        for (const type of incompleteTypes) {
+          const needed = 3 - byType[type].length;
+          const existingTitles = new Set(byType[type].map((t: any) => t.title));
+          const fallbackForType = fallbackAll
+            .filter((t: any) => t.structure_type === type && !existingTitles.has(t.title))
+            .slice(0, needed);
           byType[type].push(...fallbackForType);
         }
       }
@@ -1319,11 +1353,13 @@ atmosphere: "dark","mysterious","tense","inspiring","absurd","funny","triumphant
         balanced.push(...byType[type].slice(0, 3));
       }
 
-      res.json({ success: true, topics: balanced });
+      topicJobs.set(jobId, { status: "done", result: { success: true, topics: balanced }, createdAt: Date.now() });
     } catch (error: any) {
       console.error("Error generating topics:", error);
-      res.json({ success: false, message: error.message || "Failed to generate topics", topics: getFallbackTopics(allExcluded) });
+      const fallback = getFallbackTopics(allExcluded);
+      topicJobs.set(jobId, { status: "done", result: { success: false, message: error.message || "Failed to generate topics", topics: fallback }, createdAt: Date.now() });
     }
+    })();
   });
 
   app.get("/api/settings/status", async (_req, res) => {
