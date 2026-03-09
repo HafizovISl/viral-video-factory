@@ -4158,7 +4158,7 @@ ${presetsText}
       await storage.updateSoupProject(project.id, { status: "assembling" });
       let ps = await storage.getSoupProductionStatus(project.id);
       if (!ps) ps = await storage.createSoupProductionStatus({ projectId: project.id, status: "assembling" });
-      await storage.updateSoupProductionStatus(project.id, { status: "assembling", progress: 0, currentStep: "Сборка видео..." });
+      await storage.updateSoupProductionStatus(project.id, { status: "assembling", progress: 0, currentStep: "Сборка видео...", error: null });
       res.json({ success: true, message: "Сборка запущена" });
       soupAssembleProcess(project.id).catch(e => console.error("[SoupAssemble] Error:", e));
     } catch (e: any) { res.status(500).json({ message: e.message }); }
@@ -5491,7 +5491,6 @@ async function soupAssembleProcess(projectId: number) {
   try {
     fs.mkdirSync(tempDir, { recursive: true });
     const ffmpeg = (await import("fluent-ffmpeg")).default;
-    const axios = (await import("axios")).default;
 
     const project = await storage.getSoupProject(projectId);
     if (!project || !project.audio) throw new Error("Нет аудио");
@@ -5504,13 +5503,15 @@ async function soupAssembleProcess(projectId: number) {
     const FADE = 0.3;
     const SOURCE_DURATION = 4.0;
 
-    // Download all videos
+    // Download all videos using native fetch
     const segmentPaths: string[] = [];
     for (let i = 0; i < readyOptions.length; i++) {
       const opt = readyOptions[i];
       const destPath = path.join(tempDir, `seg_${i}.mp4`);
-      const response = await axios.get(opt.video_url, { responseType: "arraybuffer", timeout: 60000 });
-      fs.writeFileSync(destPath, Buffer.from(response.data));
+      const response = await fetch(opt.video_url);
+      if (!response.ok) throw new Error(`Failed to download video ${i + 1}: ${response.status}`);
+      const buffer = Buffer.from(await response.arrayBuffer());
+      fs.writeFileSync(destPath, buffer);
       segmentPaths.push(destPath);
       await storage.updateSoupProductionStatus(projectId, {
         progress: 5 + Math.round((i + 1) / readyOptions.length * 25),
