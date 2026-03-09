@@ -4402,8 +4402,13 @@ async function assembleVideoProcess(
     console.log(`[Assembly] Downloading ${validPairs.length} videos in parallel...`);
     await Promise.all(validPairs.map(async (pair) => {
       const downloadPath = path.join(tempDir, `source_${pair.index}.mp4`);
-      const response = await fetch(pair.videoUrl);
-      if (!response.ok) throw new Error(`Failed to download video ${pair.index + 1}`);
+      // Resolve relative paths to full URL — fetch() requires absolute URLs
+      const fullVideoUrl = pair.videoUrl.startsWith("http")
+        ? pair.videoUrl
+        : `${getServerBaseUrl()}${pair.videoUrl}`;
+      console.log(`[Assembly] Downloading video ${pair.index + 1}: ${fullVideoUrl.slice(0, 80)}`);
+      const response = await fetch(fullVideoUrl);
+      if (!response.ok) throw new Error(`Failed to download video ${pair.index + 1} (HTTP ${response.status})`);
       const buffer = Buffer.from(await response.arrayBuffer());
       fs.writeFileSync(downloadPath, buffer);
     }));
