@@ -306,6 +306,32 @@ export async function generateImageMidjourney(
   return urls[0];
 }
 
+export async function generateImageMidjourneyAll(
+  prompt: string,
+  speed: "relaxed" | "fast" | "turbo" = "relaxed",
+  srefCode?: string
+): Promise<string[]> {
+  const fullPrompt = srefCode ? `${prompt} --sref ${srefCode}` : prompt;
+  console.log(`[MJ] Generating all variants: speed=${speed}, sref=${srefCode || "none"}`);
+
+  const taskId = await createMjTask({
+    taskType: "mj_txt2img",
+    prompt: fullPrompt,
+    speed,
+    aspectRatio: "9:16",
+    version: "7",
+  });
+
+  const urls = await pollMjUntilDone(taskId, 480000);
+
+  if (urls.length === 0) {
+    throw new Error("MJ: No image URLs returned");
+  }
+
+  console.log(`[MJ] Got ${urls.length} image variants`);
+  return urls;
+}
+
 export async function createVideoTask(
   imageUrls: string[],
   prompt: string,

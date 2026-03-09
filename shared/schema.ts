@@ -21,6 +21,7 @@ export const projects = pgTable("projects", {
   selectedSrefCode: text("selected_sref_code"),
   selectedNbStyleId: integer("selected_nb_style_id"),
   videoTaskIds: text("video_task_ids").array(),
+  mjVariants: jsonb("mj_variants"),
   createdAt: timestamp("created_at").default(sql`CURRENT_TIMESTAMP`).notNull(),
   updatedAt: timestamp("updated_at").default(sql`CURRENT_TIMESTAMP`).notNull(),
 });

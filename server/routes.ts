@@ -10,6 +10,7 @@ import { z } from "zod";
 import {
   generateImage,
   generateImageMidjourney,
+  generateImageMidjourneyAll,
   generateVideo,
   createVideoTask,
   pollVideoTask,
@@ -125,6 +126,28 @@ Rules:
 }
 
 // Downloads a MJ CDN URL (ephemeral) and persists it to GCS as a permanent project image URL.
+// Persist all MJ variant URLs to GCS (MJ Discord CDN expires within hours)
+async function persistAllMjVariantsToGcs(mjUrls: string[], projectId: number, frameIndex: number): Promise<string[]> {
+  return Promise.all(
+    mjUrls.map(async (url, variantIdx) => {
+      try {
+        const response = await fetch(url, { signal: AbortSignal.timeout(30000) });
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        const buffer = Buffer.from(await response.arrayBuffer());
+        const tmpPath = `/tmp/mj_image_${projectId}_${frameIndex}_v${variantIdx}_${Date.now()}.jpg`;
+        fs.writeFileSync(tmpPath, buffer);
+        const filename = `project_${projectId}_frame_${frameIndex + 1}_v${variantIdx + 1}_${Date.now()}.jpg`;
+        const gcsUrl = await uploadProjectImage(tmpPath, filename, "image/jpeg");
+        try { fs.unlinkSync(tmpPath); } catch {}
+        return gcsUrl;
+      } catch (err: any) {
+        console.warn(`[MJ] Failed to persist variant ${variantIdx + 1} of frame ${frameIndex + 1}: ${err.message}`);
+        return url; // fallback to original
+      }
+    })
+  );
+}
+
 // MJ Discord CDN URLs expire within hours — this prevents broken image links.
 async function persistMjImageToGcs(mjUrl: string, projectId: number, frameIndex: number): Promise<string> {
   try {
@@ -1550,6 +1573,7 @@ atmosphere: "dark","mysterious","tense","inspiring","absurd","funny","triumphant
       const selectedSrefCode = project.selectedSrefCode || undefined;
 
       let url: string;
+      let regenVariants: string[] | null = null;
       if (useMidjourney) {
         // MJ retry strategy: 1) full prompt+sref, 2) no sref, 3) simplified prompt
         let mjError: Error | null = null;
@@ -1567,10 +1591,11 @@ atmosphere: "dark","mysterious","tense","inspiring","absurd","funny","triumphant
           try {
             const usePrompt = strategy.promptOverride || prompt;
             console.log(`[Regenerate MJ] Frame ${frameIndex + 1} attempt "${strategy.label}"...`);
-            const mjUrl = await generateImageMidjourney(usePrompt, mjSpeed, strategy.sref);
-            // Persist to GCS — MJ CDN URLs expire within hours
-            url = await persistMjImageToGcs(mjUrl, projectId, frameIndex);
-            console.log(`[Regenerate MJ] Frame ${frameIndex + 1} done (${strategy.label})`);
+            const mjUrls = await generateImageMidjourneyAll(usePrompt, mjSpeed, strategy.sref);
+            const persistedUrls = await persistAllMjVariantsToGcs(mjUrls, projectId, frameIndex);
+            url = persistedUrls[0];
+            regenVariants = persistedUrls;
+            console.log(`[Regenerate MJ] Frame ${frameIndex + 1} done (${strategy.label}) — ${persistedUrls.length} variants`);
             mjError = null;
             break;
           } catch (stratErr: any) {
@@ -1585,8 +1610,10 @@ atmosphere: "dark","mysterious","tense","inspiring","absurd","funny","triumphant
           try {
             const safePrompt = await rewritePromptForMjSafety(prompt);
             console.log(`[Regenerate MJ] Claude safe prompt: ${safePrompt.slice(0, 200)}`);
-            const mjUrl = await generateImageMidjourney(safePrompt, mjSpeed, undefined);
-            url = await persistMjImageToGcs(mjUrl, projectId, frameIndex);
+            const mjUrls = await generateImageMidjourneyAll(safePrompt, mjSpeed, undefined);
+            const persistedUrls = await persistAllMjVariantsToGcs(mjUrls, projectId, frameIndex);
+            url = persistedUrls[0];
+            regenVariants = persistedUrls;
             console.log(`[Regenerate MJ] Frame ${frameIndex + 1} done (Claude-rewritten prompt)`);
           } catch (rewriteErr: any) {
             console.error(`[Regenerate MJ] Claude-rewritten prompt also failed: ${rewriteErr.message}`);
@@ -1611,13 +1638,48 @@ atmosphere: "dark","mysterious","tense","inspiring","absurd","funny","triumphant
       }
       images[frameIndex] = url;
 
-      await storage.updateProject(projectId, { images });
+      const regenUpdate: any = { images };
+      if (regenVariants) {
+        const existingVariants = (project.mjVariants as Record<string, string[]>) || {};
+        existingVariants[String(frameIndex)] = regenVariants;
+        regenUpdate.mjVariants = existingVariants;
+      }
+      await storage.updateProject(projectId, regenUpdate);
 
       console.log(`[Regenerate] Frame ${frameIndex + 1} done: ${url.substring(0, 60)}...`);
 
-      res.json({ success: true, url, frameIndex });
+      res.json({ success: true, url, frameIndex, variants: regenVariants || undefined });
     } catch (error: any) {
       console.error("Error regenerating image:", error);
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  // Select one of the 4 MJ variants as the active image for a frame
+  app.post("/api/select-mj-variant", async (req, res) => {
+    try {
+      const { projectId, frameIndex, variantIndex } = req.body;
+      if (!projectId || frameIndex === undefined || variantIndex === undefined) {
+        return res.status(400).json({ message: "projectId, frameIndex, and variantIndex are required" });
+      }
+      const project = await storage.getProject(projectId);
+      if (!project) return res.status(404).json({ message: "Project not found" });
+
+      const mjVariants = (project.mjVariants as Record<string, string[]>) || {};
+      const frameVariants = mjVariants[String(frameIndex)];
+      if (!frameVariants || !frameVariants[variantIndex]) {
+        return res.status(404).json({ message: "Variant not found" });
+      }
+
+      const images = [...((project.images as string[]) || [])];
+      while (images.length <= frameIndex) images.push("");
+      images[frameIndex] = frameVariants[variantIndex];
+
+      await storage.updateProject(projectId, { images });
+
+      res.json({ success: true, url: frameVariants[variantIndex], frameIndex });
+    } catch (error: any) {
+      console.error("Error selecting MJ variant:", error);
       res.status(500).json({ message: error.message });
     }
   });
@@ -3807,6 +3869,7 @@ async function generateImagesProcess(projectId: number) {
     });
 
     const images: string[] = new Array(totalScenes).fill("");
+    const mjVariantsArr: (string[] | null)[] = new Array(totalScenes).fill(null);
     let completedCount = 0;
 
     const isCancelled = () => cancelledProjects.has(projectId);
@@ -3883,11 +3946,14 @@ async function generateImagesProcess(projectId: number) {
           const usePrompt = strategy.promptOverride || prompt;
           const useSref = "sref" in strategy ? strategy.sref : selectedSrefCode;
           try {
-            const mjUrl = await generateImageMidjourney(usePrompt, mjSpeed, useSref);
-            // Persist MJ CDN URL to GCS (MJ URLs expire within hours)
-            const url = await persistMjImageToGcs(mjUrl, projectId, i);
-            images[i] = url;
-            console.log(`[MJ Image ${i + 1}/${totalScenes}] ✓ Done (${strategy.label})`);
+            // Get all 4 MJ variants
+            const mjUrls = await generateImageMidjourneyAll(usePrompt, mjSpeed, useSref);
+            // Persist all variants to GCS in parallel
+            const persistedUrls = await persistAllMjVariantsToGcs(mjUrls, projectId, i);
+            // First variant is the default selected image
+            images[i] = persistedUrls[0];
+            mjVariantsArr[i] = persistedUrls;
+            console.log(`[MJ Image ${i + 1}/${totalScenes}] ✓ Done (${strategy.label}) — ${persistedUrls.length} variants saved`);
             done = true;
             break;
           } catch (err: any) {
@@ -3902,10 +3968,11 @@ async function generateImagesProcess(projectId: number) {
           try {
             const safePrompt = await rewritePromptForMjSafety(prompt);
             console.log(`[MJ Image ${i + 1}/${totalScenes}] Claude safe prompt: ${safePrompt.slice(0, 200)}`);
-            const mjUrl = await generateImageMidjourney(safePrompt, mjSpeed, undefined);
-            const url = await persistMjImageToGcs(mjUrl, projectId, i);
-            images[i] = url;
-            console.log(`[MJ Image ${i + 1}/${totalScenes}] ✓ Done (Claude-rewritten prompt)`);
+            const mjUrls = await generateImageMidjourneyAll(safePrompt, mjSpeed, undefined);
+            const persistedUrls = await persistAllMjVariantsToGcs(mjUrls, projectId, i);
+            images[i] = persistedUrls[0];
+            mjVariantsArr[i] = persistedUrls;
+            console.log(`[MJ Image ${i + 1}/${totalScenes}] ✓ Done (Claude-rewritten prompt) — ${persistedUrls.length} variants saved`);
           } catch (rewriteErr: any) {
             console.error(`[MJ Image ${i + 1}/${totalScenes}] Claude-rewrite also failed: ${rewriteErr.message}`);
             images[i] = `error:all strategies failed`;
@@ -3980,11 +4047,19 @@ async function generateImagesProcess(projectId: number) {
     const delay = useMidjourney ? 15000 : 30000;
     await runConcurrent(tasks, concurrency, delay, isCancelled);
 
+    // Build mjVariants object: { frameIndex: [url1, url2, url3, url4] }
+    const mjVariantsObj: Record<string, string[]> = {};
+    mjVariantsArr.forEach((variants, idx) => {
+      if (variants && variants.length > 0) mjVariantsObj[String(idx)] = variants;
+    });
+
     if (isCancelled()) {
       console.log(`[Images] Project ${projectId} was cancelled, saving partial results`);
       const partialImages = images.filter((url) => url && !url.startsWith("error:"));
       if (partialImages.length > 0) {
-        await storage.updateProject(projectId, { images });
+        const updateData: any = { images };
+        if (Object.keys(mjVariantsObj).length > 0) updateData.mjVariants = mjVariantsObj;
+        await storage.updateProject(projectId, updateData);
       }
       cancelledProjects.delete(projectId);
       return;
@@ -3997,10 +4072,10 @@ async function generateImagesProcess(projectId: number) {
       throw new Error("All image generation tasks failed");
     }
 
-    await storage.updateProject(projectId, {
-      images,
-      status: "images_ready",
-    });
+    const finalUpdateData: any = { images, status: "images_ready" };
+    if (Object.keys(mjVariantsObj).length > 0) finalUpdateData.mjVariants = mjVariantsObj;
+
+    await storage.updateProject(projectId, finalUpdateData);
 
     await storage.updateProductionStatus(projectId, {
       imagesDone: true,

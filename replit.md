@@ -37,7 +37,8 @@ AI-powered pipeline for creating viral video scripts for Instagram Reels / YouTu
 - `POST /api/generate-animation-prompts-from-images` — Claude Vision analyzes each generated image and rewrites animation prompts based on actual visual content (detects lamps, open mouths, hands near objects, crowds)
 - `PATCH /api/projects/:id/generator-settings` — Update image generator settings (imageGenerator, mjSpeed, selectedSrefCode)
 - `POST /api/generate-images` — Start async image generation (Nano Banana or Midjourney based on project settings)
-- `POST /api/regenerate-image` — Regenerate single image by frameIndex (replaces in-place)
+- `POST /api/regenerate-image` — Regenerate single image by frameIndex; for MJ saves all 4 variants
+- `POST /api/select-mj-variant` — Switch active image for a frame to one of its 4 MJ variants
 - `GET /api/sref-presets` — List all sref (Midjourney style reference) presets
 - `POST /api/sref-presets` — Create new sref preset
 - `PATCH /api/sref-presets/:id` — Update sref preset
@@ -72,11 +73,11 @@ AI-powered pipeline for creating viral video scripts for Instagram Reels / YouTu
   - Images (NB): `nano-banana-2` (text-to-image, 9:16, 1K resolution)
   - Images (MJ): `taskType: mj_txt2img`, version 7, speed: relaxed/fast/turbo, sref via `--sref` in prompt
   - Videos: `bytedance/seedance-1.5-pro` (input_urls, 4s duration, 720p, 9:16)
-- **MJ returns 4 images** — takes the first one
+- **MJ returns 4 images** — all 4 persisted to GCS as variants; user can pick from 2×2 grid in gallery
 - **Concurrency**: NB images=3 parallel (30s delay), MJ images=1 serial (15s delay), Videos=2 parallel
 
 ## Database Schema
-- `projects` table: id, topic, status, scenario (JSONB), timings (JSONB), images, videos, audio, finalVideo, subtitledVideo, totalScenes, totalDuration, **imageGenerator** (nano_banana|midjourney), **mjSpeed** (relaxed|fast|turbo), **selectedSrefCode**, **selectedNbStyleId** (FK→nb_style_presets), timestamps
+- `projects` table: id, topic, status, scenario (JSONB), timings (JSONB), images, videos, audio, finalVideo, subtitledVideo, totalScenes, totalDuration, **imageGenerator** (nano_banana|midjourney), **mjSpeed** (relaxed|fast|turbo), **selectedSrefCode**, **selectedNbStyleId** (FK→nb_style_presets), **mjVariants** (JSONB: `{ [frameIndex]: string[] }` — all 4 MJ variant URLs per frame), timestamps
 - `production_status` table: id, projectId, status, progress, currentStep, imagesGenerated, imagesDone, videosGenerated, videosDone, voiceDone, estimatedTime, error, timestamps
 - `sref_presets` table: id, code, description, tags[], previewUrl, createdAt
 - `nb_style_presets` table: id, name, description, tags[], imageUrl (primary ref), colorPalette, atmosphere, **viewsCount**, **likesCount**, **sourceUrl**, createdAt

@@ -322,7 +322,7 @@ export default function ProjectDetail() {
 
       {status === "videos_generating" && productionStatus && (
         <>
-          <ImagesGalleryCollapsible images={project.images || []} projectId={projectId!} timings={project.timings} scenario={project.scenario} />
+          <ImagesGalleryCollapsible images={project.images || []} projectId={projectId!} timings={project.timings} scenario={project.scenario} mjVariants={(project.mjVariants as Record<string, string[]>) || undefined} />
           <GeneratingSection
             title="Анимация видео"
             icon={<PlayCircle className="h-5 w-5 text-primary" />}
@@ -345,7 +345,7 @@ export default function ProjectDetail() {
 
       {status === "assembling" && productionStatus && (
         <>
-          <ImagesGalleryCollapsible images={project.images || []} projectId={projectId!} timings={project.timings} scenario={project.scenario} />
+          <ImagesGalleryCollapsible images={project.images || []} projectId={projectId!} timings={project.timings} scenario={project.scenario} mjVariants={(project.mjVariants as Record<string, string[]>) || undefined} />
           <VideosGalleryCollapsible videos={project.videos || []} projectId={projectId!} timings={project.timings} scenario={project.scenario} images={project.images as string[] || []} />
           <GeneratingSection
             title="Финальная склейка"
@@ -1519,7 +1519,7 @@ function AssemblySection({
 
   return (
     <div className="flex flex-col gap-4">
-      <ImagesGalleryCollapsible images={project.images || []} projectId={projectId} timings={project.timings} scenario={project.scenario} />
+      <ImagesGalleryCollapsible images={project.images || []} projectId={projectId} timings={project.timings} scenario={project.scenario} mjVariants={(project.mjVariants as Record<string, string[]>) || undefined} />
       <VideosGalleryCollapsible videos={project.videos || []} projectId={projectId!} timings={project.timings} scenario={project.scenario} images={project.images as string[] || []} />
 
       <Card>
@@ -1888,7 +1888,7 @@ function CompletedSection({
         </CardContent>
       </Card>
 
-      <ImagesGalleryCollapsible images={project.images || []} projectId={projectId} timings={project.timings} scenario={project.scenario} />
+      <ImagesGalleryCollapsible images={project.images || []} projectId={projectId} timings={project.timings} scenario={project.scenario} mjVariants={(project.mjVariants as Record<string, string[]>) || undefined} />
       <VideosGalleryCollapsible videos={project.videos || []} projectId={projectId!} timings={project.timings} scenario={project.scenario} images={project.images as string[] || []} />
 
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
@@ -2030,7 +2030,7 @@ function SubtitlesReadySection({ project, projectId, onDownloadJSON }: { project
         </Card>
       )}
 
-      <ImagesGalleryCollapsible images={project.images || []} projectId={projectId} timings={project.timings} scenario={project.scenario} />
+      <ImagesGalleryCollapsible images={project.images || []} projectId={projectId} timings={project.timings} scenario={project.scenario} mjVariants={(project.mjVariants as Record<string, string[]>) || undefined} />
       <VideosGalleryCollapsible videos={project.videos || []} projectId={projectId!} timings={project.timings} scenario={project.scenario} images={project.images as string[] || []} />
 
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
@@ -2046,12 +2046,14 @@ function SubtitlesReadySection({ project, projectId, onDownloadJSON }: { project
   );
 }
 
-function ImagesGalleryCollapsible({ images, projectId, timings, scenario }: { images: string[]; projectId?: number; timings?: any; scenario?: any }) {
+function ImagesGalleryCollapsible({ images, projectId, timings, scenario, mjVariants }: { images: string[]; projectId?: number; timings?: any; scenario?: any; mjVariants?: Record<string, string[]> }) {
   const [open, setOpen] = useState(false);
   const [regeneratingSet, setRegeneratingSet] = useState<Set<number>>(new Set());
   const [softeningSet, setSofteningSet] = useState<Set<number>>(new Set());
   const [overrides, setOverrides] = useState<Map<number, string>>(new Map());
   const [imagePromptEdits, setImagePromptEdits] = useState<Record<number, string>>({});
+  const [variantPickerOpenSet, setVariantPickerOpenSet] = useState<Set<number>>(new Set());
+  const [variantSelectingSet, setVariantSelectingSet] = useState<Set<number>>(new Set());
   const { toast } = useToast();
 
   const getDefaultImagePrompt = (i: number) => {
@@ -2106,6 +2108,24 @@ function ImagesGalleryCollapsible({ images, projectId, timings, scenario }: { im
         next.delete(originalIndex);
         return next;
       });
+    }
+  };
+
+  const handleSelectVariant = async (frameIndex: number, variantIndex: number) => {
+    if (!projectId || variantSelectingSet.has(frameIndex)) return;
+    setVariantSelectingSet(prev => new Set(prev).add(frameIndex));
+    try {
+      const res = await apiRequest("POST", "/api/select-mj-variant", { projectId, frameIndex, variantIndex });
+      const data = await res.json();
+      if (data.success && data.url) {
+        setOverrides(prev => new Map(prev).set(frameIndex, data.url));
+        await queryClient.invalidateQueries({ queryKey: ["/api/projects", projectId] });
+        toast({ title: `Вариант ${variantIndex + 1} выбран для кадра ${frameIndex + 1}` });
+      }
+    } catch (err: any) {
+      toast({ title: "Ошибка выбора варианта", description: err.message, variant: "destructive" });
+    } finally {
+      setVariantSelectingSet(prev => { const n = new Set(prev); n.delete(frameIndex); return n; });
     }
   };
 
@@ -2193,6 +2213,12 @@ function ImagesGalleryCollapsible({ images, projectId, timings, scenario }: { im
                 );
               }
 
+              const frameVariants = mjVariants?.[String(i)];
+              const hasVariants = frameVariants && frameVariants.length > 1;
+              const isVariantPickerOpen = variantPickerOpenSet.has(i);
+              const isSelectingVariant = variantSelectingSet.has(i);
+              const activeVariantIndex = hasVariants ? frameVariants.indexOf(mergedImages[i]) : -1;
+
               return (
                 <div key={i} className="relative group">
                   <a
@@ -2229,9 +2255,61 @@ function ImagesGalleryCollapsible({ images, projectId, timings, scenario }: { im
                       <RefreshCw className={`h-3.5 w-3.5 ${isRegenerating ? "animate-spin" : ""}`} />
                     </button>
                   )}
+                  {hasVariants && projectId && (
+                    <button
+                      onClick={(e) => {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        setVariantPickerOpenSet(prev => {
+                          const n = new Set(prev);
+                          if (n.has(i)) n.delete(i); else n.add(i);
+                          return n;
+                        });
+                      }}
+                      className="absolute top-1 left-1 px-1.5 py-0.5 rounded bg-purple-600/80 text-white text-[9px] font-bold opacity-0 group-hover:opacity-100 transition-opacity hover:bg-purple-600"
+                      title="Выбрать из 4 вариантов"
+                      data-testid={`button-variant-picker-${i}`}
+                    >
+                      {activeVariantIndex >= 0 ? `${activeVariantIndex + 1}/4` : "4 вар."}
+                    </button>
+                  )}
                   <span className="absolute bottom-1 left-1 text-[10px] bg-black/60 text-white px-1 rounded">
                     {i + 1}
                   </span>
+
+                  {isVariantPickerOpen && hasVariants && (
+                    <div className="absolute inset-0 bg-black/90 rounded-md p-1.5 flex flex-col gap-1 z-10">
+                      <div className="text-[9px] text-white/70 text-center font-medium">Выбери вариант</div>
+                      <div className="grid grid-cols-2 gap-1 flex-1">
+                        {frameVariants!.map((variantUrl, vi) => {
+                          const isActive = vi === activeVariantIndex || (activeVariantIndex === -1 && vi === 0);
+                          return (
+                            <button
+                              key={vi}
+                              onClick={() => { handleSelectVariant(i, vi); setVariantPickerOpenSet(prev => { const n = new Set(prev); n.delete(i); return n; }); }}
+                              disabled={isSelectingVariant}
+                              className={`relative rounded overflow-hidden border-2 transition-all ${isActive ? "border-purple-400" : "border-transparent hover:border-white/50"}`}
+                              data-testid={`button-variant-${i}-${vi}`}
+                            >
+                              <img src={variantUrl} alt={`Вариант ${vi + 1}`} className="w-full h-full object-cover aspect-[9/16]" loading="lazy" />
+                              {isActive && (
+                                <div className="absolute top-0.5 right-0.5 bg-purple-500 rounded-full p-0.5">
+                                  <CheckCircle2 className="h-2.5 w-2.5 text-white" />
+                                </div>
+                              )}
+                              <span className="absolute bottom-0.5 left-0.5 text-[8px] bg-black/60 text-white px-0.5 rounded">{vi + 1}</span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                      <button
+                        onClick={() => setVariantPickerOpenSet(prev => { const n = new Set(prev); n.delete(i); return n; })}
+                        className="text-[9px] text-white/50 hover:text-white/80 text-center"
+                      >
+                        Закрыть
+                      </button>
+                    </div>
+                  )}
                 </div>
               );
             })}
