@@ -9,10 +9,12 @@ import { useToast } from "@/hooks/use-toast";
 
 export interface TopicItem {
   title: string;
+  hook?: string;
   description: string;
+  moral?: string;
   key_facts: string[];
   viral_potential: number;
-  structure_type: "shock" | "hero" | "absurd" | "triumph" | "mystery" | "russia" | "ancient" | "sacred" | "wonder";
+  structure_type: "shock" | "hero" | "absurd" | "triumph" | "mystery" | "dark_power" | "ancient" | "sacred" | "wonder";
   atmosphere: string;
   why_viral?: string;
 }
@@ -85,13 +87,13 @@ const COLUMN_CONFIG: Record<string, {
   mystery: { label: "Загадка",        emoji: "👁",  color: "text-purple-400",  headerBg: "bg-purple-950/60 border-purple-500/40", border: "border-purple-900/40",  selectedBorder: "border-purple-400 ring-1 ring-purple-400/30 bg-purple-950/30", cardBg: "hover:bg-purple-950/20" },
   absurd:  { label: "Абсурд",         emoji: "😂", color: "text-amber-400",   headerBg: "bg-amber-950/60 border-amber-500/40",   border: "border-amber-900/40",   selectedBorder: "border-amber-400 ring-1 ring-amber-400/30 bg-amber-950/30",  cardBg: "hover:bg-amber-950/20" },
   triumph: { label: "Триумф",         emoji: "🏆", color: "text-emerald-400", headerBg: "bg-emerald-950/60 border-emerald-500/40", border: "border-emerald-900/40", selectedBorder: "border-emerald-400 ring-1 ring-emerald-400/30 bg-emerald-950/30", cardBg: "hover:bg-emerald-950/20" },
-  russia:  { label: "Россия / СССР",  emoji: "🐻", color: "text-orange-400",  headerBg: "bg-orange-950/60 border-orange-500/40", border: "border-orange-900/40",  selectedBorder: "border-orange-400 ring-1 ring-orange-400/30 bg-orange-950/30", cardBg: "hover:bg-orange-950/20" },
+  dark_power: { label: "Тёмная власть", emoji: "👁️", color: "text-orange-400", headerBg: "bg-orange-950/60 border-orange-500/40", border: "border-orange-900/40", selectedBorder: "border-orange-400 ring-1 ring-orange-400/30 bg-orange-950/30", cardBg: "hover:bg-orange-950/20" },
   ancient: { label: "Древний мир",    emoji: "🏛",  color: "text-yellow-400",  headerBg: "bg-yellow-950/60 border-yellow-500/40", border: "border-yellow-900/40",  selectedBorder: "border-yellow-400 ring-1 ring-yellow-400/30 bg-yellow-950/30", cardBg: "hover:bg-yellow-950/20" },
   sacred:  { label: "Вера и табу",    emoji: "🔥", color: "text-rose-300",    headerBg: "bg-rose-950/60 border-rose-500/40",     border: "border-rose-900/40",    selectedBorder: "border-rose-400 ring-1 ring-rose-400/30 bg-rose-950/30",   cardBg: "hover:bg-rose-950/20" },
   wonder:  { label: "Чудо",           emoji: "🌅", color: "text-sky-300",     headerBg: "bg-sky-950/60 border-sky-400/40",       border: "border-sky-900/40",     selectedBorder: "border-sky-400 ring-1 ring-sky-400/30 bg-sky-950/30",      cardBg: "hover:bg-sky-950/20" },
 };
 
-const COLUMN_ORDER = ["shock", "hero", "mystery", "absurd", "triumph", "russia", "ancient", "sacred", "wonder"] as const;
+const COLUMN_ORDER = ["shock", "hero", "mystery", "absurd", "triumph", "dark_power", "ancient", "sacred", "wonder"] as const;
 
 export function TopicSelector({ onSelect, onSelectBatch }: TopicSelectorProps) {
   const { toast } = useToast();
@@ -507,12 +509,22 @@ export function TopicSelector({ onSelect, onSelectBatch }: TopicSelectorProps) {
                                 </button>
                               </div>
                             </div>
-                            <p className="text-[11px] text-muted-foreground mb-2 leading-relaxed line-clamp-3" data-testid={`text-topic-desc-${globalIdx}`}>{topic.description}</p>
+                            {topic.hook && (
+                              <div className={`rounded px-2 py-1.5 mb-2 border-l-2 ${cfg.border} bg-muted/20`} data-testid={`text-topic-hook-${globalIdx}`}>
+                                <p className="text-[10px] text-foreground/80 leading-snug italic">🎣 {topic.hook.length > 120 ? topic.hook.slice(0, 120) + "…" : topic.hook}</p>
+                              </div>
+                            )}
+                            <p className="text-[11px] text-muted-foreground mb-2 leading-relaxed line-clamp-2" data-testid={`text-topic-desc-${globalIdx}`}>{topic.description}</p>
                             <div className="flex flex-wrap gap-1 mb-2">
                               {topic.key_facts.slice(0, 2).map((fact, idx) => (
                                 <span key={idx} className="text-[10px] text-muted-foreground bg-muted/40 rounded px-1.5 py-0.5 leading-tight" data-testid={`badge-fact-${globalIdx}-${idx}`}>{fact}</span>
                               ))}
                             </div>
+                            {topic.moral && (
+                              <p className="text-[10px] text-muted-foreground/60 italic leading-snug mb-2 border-t border-border/30 pt-1.5" data-testid={`text-topic-moral-${globalIdx}`}>
+                                «{topic.moral.length > 100 ? topic.moral.slice(0, 100) + "…" : topic.moral}»
+                              </p>
+                            )}
                             <div className="flex items-center justify-between">
                               <div className="flex gap-0.5">
                                 {Array.from({ length: 5 }).map((_, idx) => (

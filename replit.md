@@ -83,6 +83,14 @@ AI-powered pipeline for creating viral video scripts for Instagram Reels / YouTu
 - `nb_style_presets` table: id, name, description, tags[], imageUrl (primary ref), colorPalette, atmosphere, **viewsCount**, **likesCount**, **sourceUrl**, createdAt
 - `nb_style_images` table: id, presetId (FK→nb_style_presets), imageUrl, order, createdAt — multiple images per style collection
 
+## Topic Generation (Anti-Repetition System)
+- **9 categories**: shock, hero, mystery, absurd, triumph, **dark_power** (replaced russia/USSR — now all global history), ancient, sacred, wonder
+- **hook field**: Required "first 3 seconds" phrasing — conflict/paradox, no name/year opener, ends on open tension
+- **moral field**: Required "last phrase" — universal aphorism people share/save
+- **Region rotation**: 8 regions rotate per batch (Asia, Middle East, Americas, etc.) — forces different events each call
+- **Category emphasis rotation**: 5 accent combinations — biases which categories get the most creative attention
+- **Key-facts exclusion**: Frontend accumulates rejected topics' key_facts and sends as `excludeKeyFacts` to prevent semantic duplicates
+
 ## Project Statuses (Step-by-Step Workflow)
 - `draft` — Initial state
 - `scenario_ready` — Scenario generated, next: upload MP3 for Whisper
