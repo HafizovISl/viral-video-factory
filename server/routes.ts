@@ -2373,11 +2373,18 @@ ${rawSentences.map((s, i) => `[${i + 1}] ${s.start.toFixed(1)}-${s.end.toFixed(1
         words: words.map((w: any) => ({ word: (w.word || "").trim(), start: w.start, end: w.end })),
       };
 
+      // Only advance to timings_ready if the project hasn't progressed further.
+      // Never downgrade an already-advanced status (e.g. videos_ready → timings_ready).
+      const STATUS_ORDER = ["draft", "scenario_ready", "timings_ready", "images_generating", "images_ready", "videos_generating", "videos_ready", "assembling", "completed", "subtitles_adding", "subtitles_ready"];
+      const currentStatusIdx = STATUS_ORDER.indexOf(project.status || "draft");
+      const timingsReadyIdx = STATUS_ORDER.indexOf("timings_ready");
+      const newStatus = currentStatusIdx > timingsReadyIdx ? project.status! : "timings_ready";
+
       await storage.updateProject(id, {
         timings: timingsData,
         totalScenes: validFrames.length,
         totalDuration: Math.round(totalDuration),
-        status: "timings_ready",
+        status: newStatus,
       });
 
       console.log(`[Whisper] Timings processed: ${validFrames.length} frames, avg ${timingsData.avgFrameDuration}s`);
