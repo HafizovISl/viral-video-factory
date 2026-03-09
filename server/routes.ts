@@ -962,11 +962,13 @@ export async function registerRoutes(
 
       const randomSeed = Math.floor(Math.random() * 1000000);
 
-      // Выбираем 2 случайных эталона из каждой категории Vault для вдохновения
-      const vaultSamples = Object.entries(VIRAL_VAULT).map(([cat, items]) => {
-        const picked = shuffled(items).slice(0, 2);
-        return `[${cat.toUpperCase()}]\n${picked.map(s => `  • ${s}`).join("\n")}`;
-      }).join("\n\n");
+      // Берём 4 случайных эталона из ВСЕГО банка — каждый раз разные категории
+      const allVaultItems = Object.entries(VIRAL_VAULT).flatMap(([cat, items]) =>
+        items.map(item => ({ cat, item }))
+      );
+      const vaultSamples = shuffled(allVaultItems).slice(0, 4)
+        .map(({ cat, item }) => `[${cat.toUpperCase()}]\n  • ${item}`)
+        .join("\n\n");
 
       // Запускаем Perplexity параллельно с подготовкой промпта
       const perplexityPromise = getPerplexityInsights();
