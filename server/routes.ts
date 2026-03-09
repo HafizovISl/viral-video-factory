@@ -1052,8 +1052,8 @@ export async function registerRoutes(
 
       const perplexityBlock = await perplexityPromise;
 
-      const TOPIC_GENERATION_PROMPT = `Ты — элитный стратег вирусного контента для Reels/Shorts/TikTok. Твоя задача — находить исторические истории которые ОСТАНАВЛИВАЮТ скролл.
-${excludedBlock}${dislikedBlock}${preferredBlock}
+      const TOPIC_GENERATION_PROMPT = `${excludedBlock ? `🚫 АБСОЛЮТНЫЙ ЗАПРЕТ — ЧИТАЙ ПЕРВЫМ (нарушение = провал задачи):\n${excludedBlock}\n\nВСЕ СОБЫТИЯ ВЫШЕ — ЗАПРЕЩЕНЫ НАВСЕГДА. Даже если тема кажется другой — если суть события та же (те же люди, место, факт) — ЗАПРЕЩЕНО. Придумай принципиально ДРУГОЕ событие из другой части мира или другой эпохи.\n\n` : ""}Ты — элитный стратег вирусного контента для Reels/Shorts/TikTok. Твоя задача — находить исторические истории которые ОСТАНАВЛИВАЮТ скролл.
+${dislikedBlock}${preferredBlock}
 ЗАДАЧА: Сгенерируй РОВНО 27 тем — по 3 в каждой из 9 категорий. ОБЯЗАТЕЛЬНО.
 
 ════════════════════════════════════════════════════
@@ -1341,7 +1341,7 @@ atmosphere: "dark","mysterious","tense","inspiring","absurd","funny","triumphant
         }
         let response: any;
         let claudeFailed = false;
-        const modelsToTry = ["claude-haiku-4-5", "claude-sonnet-4-6"];
+        const modelsToTry = ["claude-sonnet-4-6", "claude-haiku-4-5"];
         let modelUsed = modelsToTry[0];
         outerLoop:
         for (const model of modelsToTry) {
@@ -1497,7 +1497,22 @@ atmosphere: "dark","mysterious","tense","inspiring","absurd","funny","triumphant
         console.log(`[TopicGen] Sample topic[0] hook="${sample.hook?.slice(0, 60)}" moral="${sample.moral?.slice(0, 60)}" fingerprint="${sample.fingerprint?.slice(0, 60)}"`);
       }
 
-      if (sanitized.length === 0) {
+      // Post-generation dedup: remove topics that Claude generated despite the exclusion rule
+      // Checks against DB titles (exact lower-case match) — catches Claude ignoring instructions
+      const dbTitleSet = new Set(dbTitles.map(t => t.toLowerCase().trim()));
+      const deduped = sanitized.filter((t: any) => {
+        const tl = t.title.toLowerCase().trim();
+        if (dbTitleSet.has(tl)) {
+          console.log(`[TopicGen] DEDUP: removed "${t.title.slice(0, 60)}" (already in history)`);
+          return false;
+        }
+        return true;
+      });
+      const dedupedCount = sanitized.length - deduped.length;
+      if (dedupedCount > 0) console.log(`[TopicGen] Dedup removed ${dedupedCount} topics Claude generated despite exclusion`);
+      const sanitizedFinal = deduped;
+
+      if (sanitizedFinal.length === 0) {
         return res.json({ success: false, message: "No valid topics after sanitization", topics: getFallbackTopics(allExcluded) });
       }
 
@@ -1505,7 +1520,7 @@ atmosphere: "dark","mysterious","tense","inspiring","absurd","funny","triumphant
       const ALL_TYPES = ["shock", "hero", "mystery", "absurd", "triumph", "dark_power", "ancient", "sacred", "wonder"];
       const byType: Record<string, any[]> = {};
       for (const type of ALL_TYPES) byType[type] = [];
-      for (const t of sanitized) {
+      for (const t of sanitizedFinal) {
         if (ALL_TYPES.includes(t.structure_type)) byType[t.structure_type].push(t);
       }
 
@@ -1513,7 +1528,7 @@ atmosphere: "dark","mysterious","tense","inspiring","absurd","funny","triumphant
       const incompleteTypes = ALL_TYPES.filter(type => byType[type].length < 3);
       if (incompleteTypes.length > 0) {
         console.log(`[TopicGen] Incomplete categories: ${incompleteTypes.map(t => `${t}(${byType[t].length})`).join(",")} — backfilling`);
-        const fallbackAll = getFallbackTopics([...allExcluded, ...sanitized.map((t: any) => t.title)]);
+        const fallbackAll = getFallbackTopics([...allExcluded, ...sanitizedFinal.map((t: any) => t.title)]);
         for (const type of incompleteTypes) {
           const needed = 3 - byType[type].length;
           const existingTitles = new Set(byType[type].map((t: any) => t.title));
@@ -1530,18 +1545,21 @@ atmosphere: "dark","mysterious","tense","inspiring","absurd","funny","triumphant
         balanced.push(...byType[type].slice(0, 3));
       }
 
-      // Auto-save ALL shown topics to DB (fallbacks now have fingerprints too)
+      // BLOCKING save — must await so data is written before job completes
+      // (non-blocking was causing data loss on server restarts)
       const historyItems = balanced
         .map((t: any) => ({
           title: String(t.title).slice(0, 300),
-          fingerprint: String(t.fingerprint || t.title).slice(0, 400), // fallback: use title if no fingerprint
+          fingerprint: String(t.fingerprint || t.title).slice(0, 400),
           structureType: String(t.structure_type || "shock").slice(0, 50),
         }));
       if (historyItems.length > 0) {
-        storage.saveTopicHistory(historyItems).catch(e =>
-          console.warn("[TopicGen] Failed to save topic history:", e.message)
-        );
-        console.log(`[TopicGen] Saved ${historyItems.length} topics to history DB (${balanced.filter((t:any) => t.fingerprint && t.fingerprint !== t.title).length} with fingerprint, rest fallback)`);
+        try {
+          await storage.saveTopicHistory(historyItems);
+          console.log(`[TopicGen] ✓ Saved ${historyItems.length} topics to DB (${balanced.filter((t:any)=>t.fingerprint && t.fingerprint!==t.title).length} with AI fingerprint)`);
+        } catch(saveErr: any) {
+          console.warn("[TopicGen] Failed to save topic history:", saveErr.message);
+        }
       }
 
       topicJobs.set(jobId, { status: "done", result: { success: true, topics: balanced }, createdAt: Date.now() });
