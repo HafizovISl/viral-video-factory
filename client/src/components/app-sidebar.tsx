@@ -1,4 +1,4 @@
-import { Film, FolderOpen, Plus, Settings, Zap, Palette } from "lucide-react";
+import { Film, FolderOpen, Plus, Settings, Zap, Palette, BookOpen, Soup } from "lucide-react";
 import { useLocation, Link } from "wouter";
 import {
   Sidebar,
@@ -11,18 +11,33 @@ import {
   SidebarMenuItem,
   SidebarHeader,
   SidebarFooter,
+  SidebarSeparator,
 } from "@/components/ui/sidebar";
 import { Badge } from "@/components/ui/badge";
 
-const menuItems = [
-  { title: "Новый проект", url: "/new", icon: Plus },
-  { title: "Проекты", url: "/", icon: FolderOpen },
-  { title: "Стили MJ", url: "/styles", icon: Palette },
-  { title: "Настройки", url: "/settings", icon: Settings },
+const storiesItems = [
+  { title: "Новый проект", url: "/new", icon: Plus, testId: "nav-new-project" },
+  { title: "Проекты", url: "/", icon: FolderOpen, testId: "nav-projects" },
+  { title: "Стили MJ", url: "/styles", icon: Palette, testId: "nav-styles" },
+];
+
+const settingsItems = [
+  { title: "Настройки", url: "/settings", icon: Settings, testId: "nav-settings" },
+];
+
+const soupItems = [
+  { title: "Новый проект", url: "/soup/new", icon: Plus, testId: "nav-soup-new-project" },
+  { title: "Проекты", url: "/soup", icon: FolderOpen, testId: "nav-soup-projects" },
+  { title: "Стили MJ", url: "/soup/styles", icon: Palette, testId: "nav-soup-styles" },
 ];
 
 export function AppSidebar() {
   const [location] = useLocation();
+
+  const isActive = (url: string) => {
+    if (url === "/") return location === "/";
+    return location === url || location.startsWith(url + "/");
+  };
 
   return (
     <Sidebar>
@@ -41,17 +56,21 @@ export function AppSidebar() {
           </div>
         </Link>
       </SidebarHeader>
+
       <SidebarContent>
         <SidebarGroup>
-          <SidebarGroupLabel>Конвейер</SidebarGroupLabel>
+          <SidebarGroupLabel className="flex items-center gap-1.5">
+            <BookOpen className="h-3 w-3" />
+            Истории
+          </SidebarGroupLabel>
           <SidebarGroupContent>
             <SidebarMenu>
-              {menuItems.map((item) => (
-                <SidebarMenuItem key={item.title}>
+              {storiesItems.map((item) => (
+                <SidebarMenuItem key={item.title + "-stories"}>
                   <SidebarMenuButton
                     asChild
-                    data-active={location === item.url}
-                    data-testid={`nav-${item.url === "/new" ? "new-project" : item.url === "/settings" ? "settings" : item.url === "/styles" ? "styles" : "projects"}`}
+                    data-active={isActive(item.url)}
+                    data-testid={item.testId}
                   >
                     <Link href={item.url}>
                       <item.icon className="h-4 w-4" />
@@ -63,18 +82,56 @@ export function AppSidebar() {
             </SidebarMenu>
           </SidebarGroupContent>
         </SidebarGroup>
+
         <SidebarGroup>
-          <SidebarGroupLabel>Этапы конвейера</SidebarGroupLabel>
           <SidebarGroupContent>
-            <div className="flex flex-col gap-2 px-2">
-              <PipelineStep number={1} label="Сценарий" icon={Film} />
-              <PipelineStep number={2} label="Промпты для изображений" icon={Film} />
-              <PipelineStep number={3} label="Промпты для анимации" icon={Film} />
-              <PipelineStep number={4} label="Озвучка / SSML" icon={Film} />
-            </div>
+            <SidebarMenu>
+              {settingsItems.map((item) => (
+                <SidebarMenuItem key={item.title}>
+                  <SidebarMenuButton
+                    asChild
+                    data-active={isActive(item.url)}
+                    data-testid={item.testId}
+                  >
+                    <Link href={item.url}>
+                      <item.icon className="h-4 w-4" />
+                      <span>{item.title}</span>
+                    </Link>
+                  </SidebarMenuButton>
+                </SidebarMenuItem>
+              ))}
+            </SidebarMenu>
+          </SidebarGroupContent>
+        </SidebarGroup>
+
+        <SidebarSeparator />
+
+        <SidebarGroup>
+          <SidebarGroupLabel className="flex items-center gap-1.5">
+            <Soup className="h-3 w-3" />
+            Суп
+          </SidebarGroupLabel>
+          <SidebarGroupContent>
+            <SidebarMenu>
+              {soupItems.map((item) => (
+                <SidebarMenuItem key={item.title + "-soup"}>
+                  <SidebarMenuButton
+                    asChild
+                    data-active={isActive(item.url)}
+                    data-testid={item.testId}
+                  >
+                    <Link href={item.url}>
+                      <item.icon className="h-4 w-4" />
+                      <span>{item.title}</span>
+                    </Link>
+                  </SidebarMenuButton>
+                </SidebarMenuItem>
+              ))}
+            </SidebarMenu>
           </SidebarGroupContent>
         </SidebarGroup>
       </SidebarContent>
+
       <SidebarFooter className="p-4">
         <div className="flex items-center gap-2">
           <Badge variant="secondary" className="text-xs">v2.0</Badge>
@@ -82,16 +139,5 @@ export function AppSidebar() {
         </div>
       </SidebarFooter>
     </Sidebar>
-  );
-}
-
-function PipelineStep({ number, label, icon: Icon }: { number: number; label: string; icon: any }) {
-  return (
-    <div className="flex items-center gap-2 text-xs text-muted-foreground">
-      <div className="flex h-5 w-5 items-center justify-center rounded-full bg-muted text-[10px] font-bold">
-        {number}
-      </div>
-      <span>{label}</span>
-    </div>
   );
 }
