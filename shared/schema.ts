@@ -153,6 +153,58 @@ export const insertSrefPresetSchema = createInsertSchema(srefPresets).omit({
 export type InsertSrefPreset = z.infer<typeof insertSrefPresetSchema>;
 export type SrefPreset = typeof srefPresets.$inferSelect;
 
+// Soup factory — "Что выберешь?" format
+export const soupProjects = pgTable("soup_projects", {
+  id: serial("id").primaryKey(),
+  hook: text("hook").notNull(),
+  theme: text("theme").notNull().default("food_russian"),
+  cta: text("cta").notNull().default("Пиши в комментариях свой выбор!"),
+  status: text("status").notNull().default("draft"),
+  options: jsonb("options"),
+  voiceoverScript: text("voiceover_script"),
+  audio: text("audio"),
+  finalVideo: text("final_video"),
+  subtitledVideo: text("subtitled_video"),
+  imageGenerator: text("image_generator").default("nano_banana"),
+  mjSpeed: text("mj_speed").default("relaxed"),
+  selectedSrefCode: text("selected_sref_code"),
+  createdAt: timestamp("created_at").default(sql`CURRENT_TIMESTAMP`).notNull(),
+  updatedAt: timestamp("updated_at").default(sql`CURRENT_TIMESTAMP`).notNull(),
+});
+
+export const insertSoupProjectSchema = createInsertSchema(soupProjects).omit({
+  id: true,
+  createdAt: true,
+  updatedAt: true,
+});
+
+export type InsertSoupProject = z.infer<typeof insertSoupProjectSchema>;
+export type SoupProject = typeof soupProjects.$inferSelect;
+
+export const soupProductionStatus = pgTable("soup_production_status", {
+  id: serial("id").primaryKey(),
+  projectId: integer("project_id").notNull(),
+  status: text("status").notNull().default("pending"),
+  progress: integer("progress").default(0),
+  currentStep: text("current_step"),
+  imagesGenerated: integer("images_generated").default(0),
+  imagesDone: boolean("images_done").default(false),
+  videosGenerated: integer("videos_generated").default(0),
+  videosDone: boolean("videos_done").default(false),
+  error: text("error"),
+  createdAt: timestamp("created_at").default(sql`CURRENT_TIMESTAMP`).notNull(),
+  updatedAt: timestamp("updated_at").default(sql`CURRENT_TIMESTAMP`).notNull(),
+});
+
+export const insertSoupProductionStatusSchema = createInsertSchema(soupProductionStatus).omit({
+  id: true,
+  createdAt: true,
+  updatedAt: true,
+});
+
+export type InsertSoupProductionStatus = z.infer<typeof insertSoupProductionStatusSchema>;
+export type SoupProductionStatus = typeof soupProductionStatus.$inferSelect;
+
 // Topic history — server-side storage of all shown topics (replaces localStorage)
 export const topicHistory = pgTable("topic_history", {
   id: serial("id").primaryKey(),

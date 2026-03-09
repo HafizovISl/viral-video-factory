@@ -13,7 +13,9 @@ import NewProject from "@/pages/new-project";
 import ProjectDetail from "@/pages/project-detail";
 import Settings from "@/pages/settings";
 import StylesPage from "@/pages/styles-page";
-import SoupPlaceholder from "@/pages/soup-placeholder";
+import SoupDashboard from "@/pages/soup-dashboard";
+import SoupNewProject from "@/pages/soup-new-project";
+import SoupProjectDetail from "@/pages/soup-project-detail";
 
 function Router() {
   return (
@@ -23,9 +25,10 @@ function Router() {
       <Route path="/project/:id" component={ProjectDetail} />
       <Route path="/settings" component={Settings} />
       <Route path="/styles" component={StylesPage} />
-      <Route path="/soup">{() => <SoupPlaceholder section="projects" />}</Route>
-      <Route path="/soup/new">{() => <SoupPlaceholder section="new" />}</Route>
-      <Route path="/soup/styles">{() => <SoupPlaceholder section="styles" />}</Route>
+      <Route path="/soup" component={SoupDashboard} />
+      <Route path="/soup/new" component={SoupNewProject} />
+      <Route path="/soup/project/:id" component={SoupProjectDetail} />
+      <Route path="/soup/styles" component={StylesPage} />
       <Route component={NotFound} />
     </Switch>
   );

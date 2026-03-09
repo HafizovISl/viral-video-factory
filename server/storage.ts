@@ -1,5 +1,5 @@
 import { db } from "./db";
-import { projects, productionStatus, srefPresets, nbStylePresets, nbStyleImages, topicHistory, type Project, type ProductionStatus, type SrefPreset, type InsertSrefPreset, type NbStylePreset, type InsertNbStylePreset, type NbStyleImage, type InsertNbStyleImage, type TopicHistory, type InsertTopicHistory } from "@shared/schema";
+import { projects, productionStatus, srefPresets, nbStylePresets, nbStyleImages, topicHistory, soupProjects, soupProductionStatus, type Project, type ProductionStatus, type SrefPreset, type InsertSrefPreset, type NbStylePreset, type InsertNbStylePreset, type NbStyleImage, type InsertNbStyleImage, type TopicHistory, type InsertTopicHistory, type SoupProject, type SoupProductionStatus } from "@shared/schema";
 import { eq, desc, asc } from "drizzle-orm";
 
 export interface IStorage {
@@ -27,6 +27,14 @@ export interface IStorage {
   getTopicFingerprints(): Promise<{ title: string; fingerprint: string }[]>;
   saveTopicHistory(items: InsertTopicHistory[]): Promise<void>;
   clearTopicHistory(): Promise<void>;
+  getSoupProjects(): Promise<SoupProject[]>;
+  getSoupProject(id: number): Promise<SoupProject | undefined>;
+  createSoupProject(data: { hook: string; theme: string; cta?: string; options?: any }): Promise<SoupProject>;
+  updateSoupProject(id: number, data: Record<string, any>): Promise<SoupProject | undefined>;
+  deleteSoupProject(id: number): Promise<void>;
+  getSoupProductionStatus(projectId: number): Promise<SoupProductionStatus | undefined>;
+  createSoupProductionStatus(data: { projectId: number; status: string }): Promise<SoupProductionStatus>;
+  updateSoupProductionStatus(projectId: number, data: Record<string, any>): Promise<SoupProductionStatus | undefined>;
 }
 
 export class DatabaseStorage implements IStorage {
@@ -172,6 +180,66 @@ export class DatabaseStorage implements IStorage {
 
   async clearTopicHistory(): Promise<void> {
     await db.delete(topicHistory);
+  }
+
+  async getSoupProjects(): Promise<SoupProject[]> {
+    return db.select().from(soupProjects).orderBy(desc(soupProjects.createdAt));
+  }
+
+  async getSoupProject(id: number): Promise<SoupProject | undefined> {
+    const [project] = await db.select().from(soupProjects).where(eq(soupProjects.id, id));
+    return project;
+  }
+
+  async createSoupProject(data: { hook: string; theme: string; cta?: string; options?: any }): Promise<SoupProject> {
+    const [created] = await db.insert(soupProjects).values({
+      hook: data.hook,
+      theme: data.theme,
+      cta: data.cta || "Пиши в комментариях свой выбор!",
+      options: data.options || [],
+      status: "draft",
+    }).returning();
+    return created;
+  }
+
+  async updateSoupProject(id: number, data: Record<string, any>): Promise<SoupProject | undefined> {
+    const [updated] = await db
+      .update(soupProjects)
+      .set({ ...data, updatedAt: new Date() })
+      .where(eq(soupProjects.id, id))
+      .returning();
+    return updated;
+  }
+
+  async deleteSoupProject(id: number): Promise<void> {
+    await db.delete(soupProjects).where(eq(soupProjects.id, id));
+  }
+
+  async getSoupProductionStatus(projectId: number): Promise<SoupProductionStatus | undefined> {
+    const [status] = await db.select().from(soupProductionStatus).where(eq(soupProductionStatus.projectId, projectId));
+    return status;
+  }
+
+  async createSoupProductionStatus(data: { projectId: number; status: string }): Promise<SoupProductionStatus> {
+    const [created] = await db.insert(soupProductionStatus).values({
+      projectId: data.projectId,
+      status: data.status,
+      progress: 0,
+      imagesGenerated: 0,
+      imagesDone: false,
+      videosGenerated: 0,
+      videosDone: false,
+    }).returning();
+    return created;
+  }
+
+  async updateSoupProductionStatus(projectId: number, data: Record<string, any>): Promise<SoupProductionStatus | undefined> {
+    const [updated] = await db
+      .update(soupProductionStatus)
+      .set({ ...data, updatedAt: new Date() })
+      .where(eq(soupProductionStatus.projectId, projectId))
+      .returning();
+    return updated;
   }
 }
 

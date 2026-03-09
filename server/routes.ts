@@ -19,6 +19,7 @@ import {
   runConcurrent,
 } from "./kieai";
 import { insertSrefPresetSchema, insertNbStylePresetSchema } from "@shared/schema";
+import { generateSoupIdeas, generateSoupVoiceoverScript, SOUP_THEMES } from "./soup-claude-prompt";
 import multer from "multer";
 import OpenAI from "openai";
 import fs from "fs";
@@ -4006,6 +4007,185 @@ ${presetsText}
     }
   });
 
+  // ═══════════════════════════════════════════════════════════════
+  // SOUP FACTORY — "Что выберешь?" format
+  // ═══════════════════════════════════════════════════════════════
+
+  app.get("/api/soup/projects", async (_req, res) => {
+    try {
+      const projects = await storage.getSoupProjects();
+      res.json(projects);
+    } catch (e: any) { res.status(500).json({ message: e.message }); }
+  });
+
+  app.get("/api/soup/projects/:id", async (req, res) => {
+    try {
+      const project = await storage.getSoupProject(Number(req.params.id));
+      if (!project) return res.status(404).json({ message: "Проект не найден" });
+      res.json(project);
+    } catch (e: any) { res.status(500).json({ message: e.message }); }
+  });
+
+  app.delete("/api/soup/projects/:id", async (req, res) => {
+    try {
+      await storage.deleteSoupProject(Number(req.params.id));
+      res.json({ success: true });
+    } catch (e: any) { res.status(500).json({ message: e.message }); }
+  });
+
+  app.post("/api/soup/generate-ideas", async (req, res) => {
+    try {
+      const { theme, customPrompt, optionsCount } = req.body;
+      if (!theme) return res.status(400).json({ message: "theme required" });
+      const ideas = await generateSoupIdeas(theme, customPrompt, optionsCount || 7);
+      res.json({ success: true, ...ideas });
+    } catch (e: any) { res.status(500).json({ message: e.message }); }
+  });
+
+  app.post("/api/soup/projects", async (req, res) => {
+    try {
+      const { hook, theme, cta, options } = req.body;
+      if (!hook || !theme) return res.status(400).json({ message: "hook and theme required" });
+      const project = await storage.createSoupProject({ hook, theme, cta, options });
+      res.json(project);
+    } catch (e: any) { res.status(500).json({ message: e.message }); }
+  });
+
+  app.patch("/api/soup/projects/:id", async (req, res) => {
+    try {
+      const id = Number(req.params.id);
+      const project = await storage.updateSoupProject(id, req.body);
+      if (!project) return res.status(404).json({ message: "Проект не найден" });
+      res.json(project);
+    } catch (e: any) { res.status(500).json({ message: e.message }); }
+  });
+
+  app.post("/api/soup/generate-script", async (req, res) => {
+    try {
+      const { projectId } = req.body;
+      const project = await storage.getSoupProject(Number(projectId));
+      if (!project) return res.status(404).json({ message: "Проект не найден" });
+      const options = (project.options as any[]) || [];
+      const script = await generateSoupVoiceoverScript(project.hook, project.cta, options);
+      await storage.updateSoupProject(project.id, { voiceoverScript: script });
+      res.json({ success: true, script });
+    } catch (e: any) { res.status(500).json({ message: e.message }); }
+  });
+
+  app.post("/api/soup/generate-images", async (req, res) => {
+    try {
+      const { projectId } = req.body;
+      const project = await storage.getSoupProject(Number(projectId));
+      if (!project) return res.status(404).json({ message: "Проект не найден" });
+      const options: any[] = (project.options as any[]) || [];
+      if (options.length === 0) return res.status(400).json({ message: "Нет вариантов для генерации" });
+      await storage.updateSoupProject(project.id, { status: "images_generating" });
+      let ps = await storage.getSoupProductionStatus(project.id);
+      if (!ps) ps = await storage.createSoupProductionStatus({ projectId: project.id, status: "generating" });
+      await storage.updateSoupProductionStatus(project.id, { status: "generating", progress: 0, currentStep: "Генерация изображений...", imagesGenerated: 0, imagesDone: false, error: null });
+      res.json({ success: true, message: "Генерация запущена" });
+      soupGenerateImagesProcess(project.id).catch(e => console.error("[SoupImages] Error:", e));
+    } catch (e: any) { res.status(500).json({ message: e.message }); }
+  });
+
+  app.post("/api/soup/regenerate-image", async (req, res) => {
+    try {
+      const { projectId, optionId } = req.body;
+      const project = await storage.getSoupProject(Number(projectId));
+      if (!project) return res.status(404).json({ message: "Проект не найден" });
+      const options: any[] = (project.options as any[]) || [];
+      const option = options.find(o => o.id === optionId);
+      if (!option) return res.status(404).json({ message: "Вариант не найден" });
+      const imageGenerator = project.imageGenerator || "nano_banana";
+      let imageUrl: string;
+      if (imageGenerator === "midjourney") {
+        const speed = project.mjSpeed || "relaxed";
+        const sref = project.selectedSrefCode ? ` --sref ${project.selectedSrefCode}` : "";
+        const mjPrompt = `${option.image_prompt}${sref} --ar 9:16`;
+        const mjResult = await generateImageMidjourneyAll(mjPrompt, speed);
+        imageUrl = mjResult.images[0];
+      } else {
+        imageUrl = await generateImage(option.image_prompt);
+      }
+      const updatedOptions = options.map(o => o.id === optionId ? { ...o, image_url: imageUrl } : o);
+      const updated = await storage.updateSoupProject(project.id, { options: updatedOptions });
+      res.json({ success: true, imageUrl, project: updated });
+    } catch (e: any) { res.status(500).json({ message: e.message }); }
+  });
+
+  const soupAudioUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 50 * 1024 * 1024 } });
+  app.post("/api/soup/upload-audio", soupAudioUpload.single("audio"), async (req, res) => {
+    try {
+      const projectId = Number(req.body.projectId);
+      const project = await storage.getSoupProject(projectId);
+      if (!project) return res.status(404).json({ message: "Проект не найден" });
+      if (!req.file) return res.status(400).json({ message: "Файл не получен" });
+      const uploadDir = path.join(process.cwd(), "uploads", "soup");
+      fs.mkdirSync(uploadDir, { recursive: true });
+      const audioPath = path.join(uploadDir, `soup_audio_${projectId}_${Date.now()}.mp3`);
+      fs.writeFileSync(audioPath, req.file.buffer);
+      await storage.updateSoupProject(projectId, { audio: audioPath });
+      res.json({ success: true, audioPath });
+    } catch (e: any) { res.status(500).json({ message: e.message }); }
+  });
+
+  app.post("/api/soup/generate-videos", async (req, res) => {
+    try {
+      const { projectId } = req.body;
+      const project = await storage.getSoupProject(Number(projectId));
+      if (!project) return res.status(404).json({ message: "Проект не найден" });
+      const options: any[] = (project.options as any[]) || [];
+      const readyOptions = options.filter(o => o.image_url);
+      if (readyOptions.length === 0) return res.status(400).json({ message: "Нет изображений для анимации" });
+      await storage.updateSoupProject(project.id, { status: "videos_generating" });
+      let ps = await storage.getSoupProductionStatus(project.id);
+      if (!ps) ps = await storage.createSoupProductionStatus({ projectId: project.id, status: "generating" });
+      await storage.updateSoupProductionStatus(project.id, { status: "generating", progress: 0, currentStep: "Анимирование...", videosGenerated: 0, videosDone: false, error: null });
+      res.json({ success: true, message: "Анимирование запущено" });
+      soupGenerateVideosProcess(project.id).catch(e => console.error("[SoupVideos] Error:", e));
+    } catch (e: any) { res.status(500).json({ message: e.message }); }
+  });
+
+  app.post("/api/soup/assemble-video", async (req, res) => {
+    try {
+      const { projectId } = req.body;
+      const project = await storage.getSoupProject(Number(projectId));
+      if (!project) return res.status(404).json({ message: "Проект не найден" });
+      if (!project.audio) return res.status(400).json({ message: "Сначала загрузите аудио" });
+      const options: any[] = (project.options as any[]) || [];
+      const videosReady = options.filter(o => o.video_url);
+      if (videosReady.length === 0) return res.status(400).json({ message: "Нет видео для сборки" });
+      await storage.updateSoupProject(project.id, { status: "assembling" });
+      let ps = await storage.getSoupProductionStatus(project.id);
+      if (!ps) ps = await storage.createSoupProductionStatus({ projectId: project.id, status: "assembling" });
+      await storage.updateSoupProductionStatus(project.id, { status: "assembling", progress: 0, currentStep: "Сборка видео..." });
+      res.json({ success: true, message: "Сборка запущена" });
+      soupAssembleProcess(project.id).catch(e => console.error("[SoupAssemble] Error:", e));
+    } catch (e: any) { res.status(500).json({ message: e.message }); }
+  });
+
+  app.get("/api/soup/production-status/:id", async (req, res) => {
+    try {
+      const status = await storage.getSoupProductionStatus(Number(req.params.id));
+      if (!status) return res.json({ status: "idle", progress: 0 });
+      res.json(status);
+    } catch (e: any) { res.status(500).json({ message: e.message }); }
+  });
+
+  app.get("/api/soup/download/:id/final", async (req, res) => {
+    try {
+      const project = await storage.getSoupProject(Number(req.params.id));
+      if (!project || !project.finalVideo) return res.status(404).json({ message: "Видео не найдено" });
+      if (!fs.existsSync(project.finalVideo)) return res.status(404).json({ message: "Файл не найден" });
+      res.download(project.finalVideo, `soup_${project.id}_final.mp4`);
+    } catch (e: any) { res.status(500).json({ message: e.message }); }
+  });
+
+  app.get("/api/soup/themes", (_req, res) => {
+    const themes = Object.entries(SOUP_THEMES).map(([id, label]) => ({ id, label }));
+    res.json(themes);
+  });
+
   return httpServer;
 }
 
@@ -5185,4 +5365,248 @@ function ffmpegColor(color: string): string {
   };
   if (colorMap[color]) return colorMap[color];
   return "&H00FFFFFF";
+}
+
+// ═══════════════════════════════════════════════════════════════
+// SOUP ASYNC PROCESSES
+// ═══════════════════════════════════════════════════════════════
+
+async function soupGenerateImagesProcess(projectId: number) {
+  try {
+    const project = await storage.getSoupProject(projectId);
+    if (!project) return;
+    const options: any[] = (project.options as any[]) || [];
+    const total = options.length;
+    let done = 0;
+
+    const imageGenerator = project.imageGenerator || "nano_banana";
+
+    const generateOne = async (option: any) => {
+      try {
+        let imageUrl: string;
+        if (imageGenerator === "midjourney") {
+          const speed = project.mjSpeed || "relaxed";
+          const sref = project.selectedSrefCode ? ` --sref ${project.selectedSrefCode}` : "";
+          const mjPrompt = `${option.image_prompt}${sref} --ar 9:16`;
+          const mjResult = await generateImageMidjourneyAll(mjPrompt, speed);
+          imageUrl = mjResult.images[0];
+        } else {
+          imageUrl = await generateImage(option.image_prompt);
+        }
+        // Patch the option in-place (re-read from DB each time to avoid race)
+        const current = await storage.getSoupProject(projectId);
+        if (!current) return;
+        const currentOptions: any[] = (current.options as any[]) || [];
+        const patched = currentOptions.map(o => o.id === option.id ? { ...o, image_url: imageUrl } : o);
+        await storage.updateSoupProject(projectId, { options: patched });
+        done++;
+        const pct = Math.round((done / total) * 100);
+        await storage.updateSoupProductionStatus(projectId, {
+          progress: pct,
+          imagesGenerated: done,
+          currentStep: `Изображение ${done}/${total} готово`,
+        });
+      } catch (e: any) {
+        console.error(`[SoupImages] Option ${option.id} failed:`, e.message);
+        done++;
+      }
+    };
+
+    await runConcurrent(options, generateOne, imageGenerator === "midjourney" ? 1 : 3);
+
+    const finalProject = await storage.getSoupProject(projectId);
+    const finalOptions: any[] = (finalProject?.options as any[]) || [];
+    const allHaveImages = finalOptions.every(o => o.image_url);
+    await storage.updateSoupProject(projectId, { status: allHaveImages ? "images_ready" : "images_ready" });
+    await storage.updateSoupProductionStatus(projectId, {
+      status: "done",
+      progress: 100,
+      imagesDone: true,
+      currentStep: `Готово! ${finalOptions.filter(o => o.image_url).length}/${total} изображений`,
+    });
+  } catch (e: any) {
+    console.error("[SoupImages] Process error:", e);
+    await storage.updateSoupProject(projectId, { status: "error" });
+    await storage.updateSoupProductionStatus(projectId, { status: "failed", error: e.message, currentStep: "Ошибка генерации изображений" });
+  }
+}
+
+async function soupGenerateVideosProcess(projectId: number) {
+  try {
+    const project = await storage.getSoupProject(projectId);
+    if (!project) return;
+    const options: any[] = (project.options as any[]) || [];
+    const withImages = options.filter(o => o.image_url);
+    const total = withImages.length;
+    let done = 0;
+
+    const animateOne = async (option: any) => {
+      try {
+        const taskId = await createVideoTask(
+          [option.image_url],
+          `Subtle atmospheric animation, gentle camera drift, cinematic quality, ${option.name}`,
+          4
+        );
+        const videoUrl = await pollVideoTask(taskId);
+        const current = await storage.getSoupProject(projectId);
+        if (!current) return;
+        const currentOptions: any[] = (current.options as any[]) || [];
+        const patched = currentOptions.map(o => o.id === option.id ? { ...o, video_url: videoUrl, video_task_id: taskId } : o);
+        await storage.updateSoupProject(projectId, { options: patched });
+        done++;
+        await storage.updateSoupProductionStatus(projectId, {
+          progress: Math.round((done / total) * 100),
+          videosGenerated: done,
+          currentStep: `Видео ${done}/${total} готово`,
+        });
+      } catch (e: any) {
+        console.error(`[SoupVideos] Option ${option.id} failed:`, e.message);
+        done++;
+      }
+    };
+
+    await runConcurrent(withImages, animateOne, 2);
+
+    const finalProject = await storage.getSoupProject(projectId);
+    const finalOptions: any[] = (finalProject?.options as any[]) || [];
+    await storage.updateSoupProject(projectId, { status: "videos_ready" });
+    await storage.updateSoupProductionStatus(projectId, {
+      status: "done",
+      progress: 100,
+      videosDone: true,
+      currentStep: `Анимировано ${finalOptions.filter(o => o.video_url).length}/${total}`,
+    });
+  } catch (e: any) {
+    console.error("[SoupVideos] Process error:", e);
+    await storage.updateSoupProject(projectId, { status: "error" });
+    await storage.updateSoupProductionStatus(projectId, { status: "failed", error: e.message, currentStep: "Ошибка анимации" });
+  }
+}
+
+async function soupAssembleProcess(projectId: number) {
+  const tempDir = path.join(process.cwd(), "uploads", "soup", `assemble_${projectId}_${Date.now()}`);
+  try {
+    fs.mkdirSync(tempDir, { recursive: true });
+    const ffmpeg = (await import("fluent-ffmpeg")).default;
+    const axios = (await import("axios")).default;
+
+    const project = await storage.getSoupProject(projectId);
+    if (!project || !project.audio) throw new Error("Нет аудио");
+    const options: any[] = (project.options as any[]) || [];
+    const readyOptions = options.filter(o => o.video_url);
+    if (readyOptions.length === 0) throw new Error("Нет видео");
+
+    await storage.updateSoupProductionStatus(projectId, { progress: 5, currentStep: "Скачиваю видео..." });
+
+    const FADE = 0.3;
+    const SOURCE_DURATION = 4.0;
+
+    // Download all videos
+    const segmentPaths: string[] = [];
+    for (let i = 0; i < readyOptions.length; i++) {
+      const opt = readyOptions[i];
+      const destPath = path.join(tempDir, `seg_${i}.mp4`);
+      const response = await axios.get(opt.video_url, { responseType: "arraybuffer", timeout: 60000 });
+      fs.writeFileSync(destPath, Buffer.from(response.data));
+      segmentPaths.push(destPath);
+      await storage.updateSoupProductionStatus(projectId, {
+        progress: 5 + Math.round((i + 1) / readyOptions.length * 25),
+        currentStep: `Скачиваю ${i + 1}/${readyOptions.length}...`,
+      });
+    }
+
+    await storage.updateSoupProductionStatus(projectId, { progress: 30, currentStep: "Подготовка сегментов..." });
+
+    // Trim/slowmo each segment to its option duration
+    const trimmedPaths: string[] = [];
+    for (let i = 0; i < readyOptions.length; i++) {
+      const opt = readyOptions[i];
+      const targetDuration = Math.min(7, Math.max(3, opt.duration || 5));
+      const outPath = path.join(tempDir, `trimmed_${i}.mp4`);
+
+      await new Promise<void>((resolve, reject) => {
+        let cmd = ffmpeg(segmentPaths[i]);
+        if (targetDuration <= SOURCE_DURATION) {
+          cmd = cmd.inputOption("-t", String(targetDuration))
+            .videoFilter(`fade=in:0:${Math.round(FADE * 30)},fade=out:st=${targetDuration - FADE}:d=${FADE}:color=black`)
+            .outputOption("-t", String(targetDuration));
+        } else {
+          const slowFactor = SOURCE_DURATION / targetDuration;
+          cmd = cmd.videoFilter([
+            `setpts=${(1 / slowFactor).toFixed(4)}*PTS`,
+            `fade=in:0:${Math.round(FADE * 30)}`,
+            `fade=out:st=${targetDuration - FADE}:d=${FADE}:color=black`,
+          ].join(","))
+            .outputOption("-t", String(targetDuration));
+        }
+        cmd.outputOption("-c:v", "libx264")
+          .outputOption("-pix_fmt", "yuv420p")
+          .outputOption("-an")
+          .output(outPath)
+          .on("end", resolve)
+          .on("error", reject)
+          .run();
+      });
+      trimmedPaths.push(outPath);
+      await storage.updateSoupProductionStatus(projectId, {
+        progress: 30 + Math.round((i + 1) / readyOptions.length * 35),
+        currentStep: `Обрабатываю сегмент ${i + 1}/${readyOptions.length}...`,
+      });
+    }
+
+    await storage.updateSoupProductionStatus(projectId, { progress: 65, currentStep: "Склеиваю видео..." });
+
+    // Concatenate all trimmed segments
+    const concatListPath = path.join(tempDir, "concat.txt");
+    fs.writeFileSync(concatListPath, trimmedPaths.map(p => `file '${p}'`).join("\n"));
+    const concatPath = path.join(tempDir, "concat.mp4");
+    await new Promise<void>((resolve, reject) => {
+      ffmpeg()
+        .input(concatListPath)
+        .inputOption("-f", "concat")
+        .inputOption("-safe", "0")
+        .outputOption("-c:v", "libx264")
+        .outputOption("-pix_fmt", "yuv420p")
+        .outputOption("-an")
+        .output(concatPath)
+        .on("end", resolve)
+        .on("error", reject)
+        .run();
+    });
+
+    await storage.updateSoupProductionStatus(projectId, { progress: 80, currentStep: "Добавляю аудио..." });
+
+    // Overlay audio
+    const uploadDir = path.join(process.cwd(), "uploads", "soup");
+    fs.mkdirSync(uploadDir, { recursive: true });
+    const finalPath = path.join(uploadDir, `soup_${projectId}_final_${Date.now()}.mp4`);
+    await new Promise<void>((resolve, reject) => {
+      ffmpeg()
+        .input(concatPath)
+        .input(project.audio!)
+        .outputOption("-c:v", "copy")
+        .outputOption("-c:a", "aac")
+        .outputOption("-shortest")
+        .outputOption("-map", "0:v:0")
+        .outputOption("-map", "1:a:0")
+        .output(finalPath)
+        .on("end", resolve)
+        .on("error", reject)
+        .run();
+    });
+
+    const fileSizeMB = (fs.statSync(finalPath).size / (1024 * 1024)).toFixed(1);
+    await storage.updateSoupProject(projectId, { status: "completed", finalVideo: finalPath });
+    await storage.updateSoupProductionStatus(projectId, {
+      status: "done",
+      progress: 100,
+      currentStep: `Готово! ${fileSizeMB} MB`,
+    });
+    try { fs.rmSync(tempDir, { recursive: true }); } catch {}
+  } catch (e: any) {
+    console.error("[SoupAssemble] Error:", e);
+    await storage.updateSoupProject(projectId, { status: "error" });
+    await storage.updateSoupProductionStatus(projectId, { status: "failed", error: e.message, currentStep: "Ошибка сборки" });
+    try { fs.rmSync(tempDir, { recursive: true }); } catch {}
+  }
 }

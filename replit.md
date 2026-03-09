@@ -1,7 +1,13 @@
 # Viral Video Factory
 
 ## Overview
-AI-powered pipeline for creating viral video scripts for Instagram Reels / YouTube Shorts / TikTok. Uses Claude AI to generate complete scenarios based on viral formulas (SHOCK FACTS or HERO STORY), with frame prompts generated from actual audio transcription text. Image generation supports two generators: **Kie.ai/Nano Banana Pro** (fast, cheap) and **Midjourney v7** (high quality, with sref style codes). Animation via Kie.ai/Seedance 1.5 only (4s per frame at 720p, with ambient audio), Whisper API for word-level timing extraction, FFmpeg for final video assembly with crossfade transitions, ambient audio mixing (20% video + 100% voiceover), and subtitle overlay. Video duration matches audio length exactly. Interface fully in Russian.
+AI-powered platform for creating viral short-form videos (Instagram Reels / YouTube Shorts / TikTok). Two independent factories:
+
+### Фабрика "Истории" — Viral storytelling (historical/hero stories)
+Uses Claude AI to generate complete scenarios based on viral formulas (SHOCK FACTS or HERO STORY), with frame prompts generated from actual audio transcription text. Image generation supports two generators: **Kie.ai/Nano Banana Pro** (fast, cheap) and **Midjourney v7** (high quality, with sref style codes). Animation via Kie.ai/Seedance 1.5 only (4s per frame at 720p, with ambient audio), Whisper API for word-level timing extraction, FFmpeg for final video assembly with crossfade transitions, ambient audio mixing (20% video + 100% voiceover), and subtitle overlay. Video duration matches audio length exactly.
+
+### Фабрика "Суп" — "Что ты выберешь?" format
+Interactive choice videos (30–70 sec). User picks a theme → Claude generates viral hook + 5–10 options with image prompts + voiceover script → Kie.ai NB/MJ generates hyperrealistic images → Seedance animates each → FFmpeg assembles with uploaded audio. Format: Hook (3s) → Options (4–7s each) → CTA. No Whisper step — fixed option durations.
 
 ## Tech Stack
 - **Frontend**: React + Vite + Tailwind CSS + shadcn/ui + wouter routing
