@@ -50,11 +50,14 @@ export default function SoupNewProject() {
   const [options, setOptions] = useState<SoupOption[]>([]);
 
   const generateMutation = useMutation({
-    mutationFn: () => apiRequest("POST", "/api/soup/generate-ideas", {
-      theme: selectedTheme,
-      customPrompt: customPrompt || undefined,
-      optionsCount,
-    }),
+    mutationFn: async () => {
+      const res = await apiRequest("POST", "/api/soup/generate-ideas", {
+        theme: selectedTheme,
+        customPrompt: customPrompt || undefined,
+        optionsCount,
+      });
+      return res.json();
+    },
     onSuccess: (data: any) => {
       setHook(data.hook || "");
       setCta(data.cta || "Пиши в комментариях свой выбор!");
@@ -65,12 +68,15 @@ export default function SoupNewProject() {
   });
 
   const createMutation = useMutation({
-    mutationFn: () => apiRequest("POST", "/api/soup/projects", {
-      hook,
-      theme: selectedTheme,
-      cta,
-      options,
-    }),
+    mutationFn: async () => {
+      const res = await apiRequest("POST", "/api/soup/projects", {
+        hook,
+        theme: selectedTheme,
+        cta,
+        options,
+      });
+      return res.json();
+    },
     onSuccess: (data: any) => {
       navigate(`/soup/project/${data.id}`);
     },

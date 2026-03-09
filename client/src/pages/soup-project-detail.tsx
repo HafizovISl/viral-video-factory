@@ -65,7 +65,7 @@ export default function SoupProjectDetail() {
   }, [project?.status]);
 
   const generateImagesMutation = useMutation({
-    mutationFn: () => apiRequest("POST", "/api/soup/generate-images", { projectId }),
+    mutationFn: async () => { const r = await apiRequest("POST", "/api/soup/generate-images", { projectId }); return r.json(); },
     onSuccess: () => {
       setPolling(true);
       queryClient.invalidateQueries({ queryKey: ["/api/soup/projects", projectId] });
@@ -75,7 +75,7 @@ export default function SoupProjectDetail() {
   });
 
   const generateVideosMutation = useMutation({
-    mutationFn: () => apiRequest("POST", "/api/soup/generate-videos", { projectId }),
+    mutationFn: async () => { const r = await apiRequest("POST", "/api/soup/generate-videos", { projectId }); return r.json(); },
     onSuccess: () => {
       setPolling(true);
       queryClient.invalidateQueries({ queryKey: ["/api/soup/projects", projectId] });
@@ -85,7 +85,7 @@ export default function SoupProjectDetail() {
   });
 
   const generateScriptMutation = useMutation({
-    mutationFn: () => apiRequest("POST", "/api/soup/generate-script", { projectId }),
+    mutationFn: async () => { const r = await apiRequest("POST", "/api/soup/generate-script", { projectId }); return r.json(); },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["/api/soup/projects", projectId] });
       toast({ title: "Скрипт озвучки готов" });
@@ -94,7 +94,7 @@ export default function SoupProjectDetail() {
   });
 
   const assembleMutation = useMutation({
-    mutationFn: () => apiRequest("POST", "/api/soup/assemble-video", { projectId }),
+    mutationFn: async () => { const r = await apiRequest("POST", "/api/soup/assemble-video", { projectId }); return r.json(); },
     onSuccess: () => {
       setPolling(true);
       queryClient.invalidateQueries({ queryKey: ["/api/soup/projects", projectId] });
@@ -104,8 +104,10 @@ export default function SoupProjectDetail() {
   });
 
   const regenerateImageMutation = useMutation({
-    mutationFn: ({ optionId }: { optionId: number }) =>
-      apiRequest("POST", "/api/soup/regenerate-image", { projectId, optionId }),
+    mutationFn: async ({ optionId }: { optionId: number }) => {
+      const r = await apiRequest("POST", "/api/soup/regenerate-image", { projectId, optionId });
+      return r.json();
+    },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["/api/soup/projects", projectId] });
       toast({ title: "Изображение перегенерировано" });
