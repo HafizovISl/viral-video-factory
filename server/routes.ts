@@ -5412,7 +5412,8 @@ async function soupGenerateImagesProcess(projectId: number) {
       }
     };
 
-    await runConcurrent(options, generateOne, imageGenerator === "midjourney" ? 1 : 3);
+    const imageTasks = options.map(option => () => generateOne(option));
+    await runConcurrent(imageTasks, imageGenerator === "midjourney" ? 1 : 3, imageGenerator === "midjourney" ? 15000 : 30000);
 
     const finalProject = await storage.getSoupProject(projectId);
     const finalOptions: any[] = (finalProject?.options as any[]) || [];
@@ -5442,9 +5443,10 @@ async function soupGenerateVideosProcess(projectId: number) {
 
     const animateOne = async (option: any) => {
       try {
+        const animPrompt = option.animation_prompt || `Subtle atmospheric animation, gentle camera drift, cinematic quality`;
         const taskId = await createVideoTask(
           [option.image_url],
-          `Subtle atmospheric animation, gentle camera drift, cinematic quality, ${option.name}`,
+          animPrompt,
           4
         );
         const videoUrl = await pollVideoTask(taskId);
@@ -5465,7 +5467,8 @@ async function soupGenerateVideosProcess(projectId: number) {
       }
     };
 
-    await runConcurrent(withImages, animateOne, 2);
+    const videoTasks = withImages.map(option => () => animateOne(option));
+    await runConcurrent(videoTasks, 2, 30000);
 
     const finalProject = await storage.getSoupProject(projectId);
     const finalOptions: any[] = (finalProject?.options as any[]) || [];
