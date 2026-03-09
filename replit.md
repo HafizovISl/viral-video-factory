@@ -87,9 +87,10 @@ AI-powered pipeline for creating viral video scripts for Instagram Reels / YouTu
 - **9 categories**: shock, hero, mystery, absurd, triumph, **dark_power** (replaced russia/USSR — now all global history), ancient, sacred, wonder
 - **hook field**: Required "first 3 seconds" phrasing — conflict/paradox, no name/year opener, ends on open tension
 - **moral field**: Required "last phrase" — universal aphorism people share/save
+- **fingerprint field**: Each Claude-generated topic has a "region, period, core_event" string (~15 words) — saved to `topic_history` DB and sent back as exclusion context on next generation (semantic dedup)
 - **Region rotation**: 8 regions rotate per batch (Asia, Middle East, Americas, etc.) — forces different events each call
 - **Category emphasis rotation**: 5 accent combinations — biases which categories get the most creative attention
-- **Key-facts exclusion**: Frontend accumulates rejected topics' key_facts and sends as `excludeKeyFacts` to prevent semantic duplicates
+- **Server-side history**: All shown topics auto-saved to `topic_history` DB; exclusion happens server-side using fingerprints (no localStorage limit, no 200-item cap). `DELETE /api/topic-history` clears history.
 
 ## Project Statuses (Step-by-Step Workflow)
 - `draft` — Initial state

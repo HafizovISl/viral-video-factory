@@ -812,6 +812,43 @@ export async function registerRoutes(
     return res.json({ status: "done", ...job.result });
   });
 
+  // ── Topic history (server-side, replaces localStorage) ──────────────────
+  app.get("/api/topic-history/fingerprints", async (_req, res) => {
+    try {
+      const rows = await storage.getTopicFingerprints();
+      res.json({ fingerprints: rows });
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  app.post("/api/topic-history", async (req, res) => {
+    try {
+      const { topics } = req.body;
+      if (!Array.isArray(topics) || topics.length === 0) return res.json({ saved: 0 });
+      const items = topics
+        .filter((t: any) => t && t.title && t.fingerprint)
+        .map((t: any) => ({
+          title: String(t.title).slice(0, 300),
+          fingerprint: String(t.fingerprint).slice(0, 400),
+          structureType: String(t.structure_type || "shock").slice(0, 50),
+        }));
+      await storage.saveTopicHistory(items);
+      res.json({ saved: items.length });
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  app.delete("/api/topic-history", async (_req, res) => {
+    try {
+      await storage.clearTopicHistory();
+      res.json({ cleared: true });
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
   app.post("/api/topics/generate", async (req, res) => {
     // Create job immediately and return — actual work runs async to avoid proxy timeout
     const jobId = `tj_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
@@ -821,29 +858,43 @@ export async function registerRoutes(
     let allExcluded: string[] = [];
     (async () => {
     try {
-      const { category = "mixed", excludeTopics = [], excludeKeyFacts = [], dislikedPatterns = [], preferredPatterns = [], provider = "claude" } = req.body;
+      const { category = "mixed", dislikedPatterns = [], preferredPatterns = [], provider = "claude" } = req.body;
+      // Legacy fallback: accept excludeTopics/excludeKeyFacts from body if sent
+      const bodyExcludeTopics: string[] = Array.isArray(req.body.excludeTopics) ? req.body.excludeTopics : [];
+      const bodyExcludeKeyFacts: string[] = Array.isArray(req.body.excludeKeyFacts) ? req.body.excludeKeyFacts : [];
 
       const validCategories = ["mixed", "history", "science", "crime", "nature", "mystery", "survival", "medical", "military", "space"];
       const safeCategory = validCategories.includes(category) ? category : "mixed";
 
-      const existingProjects = await storage.getProjects();
-      const usedTopics = existingProjects
-        .map((p) => p.topic)
-        .filter(Boolean);
+      // Fetch full history from DB (no limit — all seen topics)
+      const historyRows = await storage.getTopicFingerprints();
+      const dbFingerprints = historyRows.map(r => r.fingerprint);
+      const dbTitles = historyRows.map(r => r.title);
 
-      allExcluded = [...new Set([...usedTopics, ...(Array.isArray(excludeTopics) ? excludeTopics : [])])];
+      const existingProjects = await storage.getProjects();
+      const usedTopics = existingProjects.map((p) => p.topic).filter(Boolean);
+
+      allExcluded = [...new Set([...usedTopics, ...dbTitles, ...bodyExcludeTopics])];
 
       // Build semantic key-facts exclusion block (prevents regenerating same story with different title)
-      const safeKeyFacts = Array.isArray(excludeKeyFacts)
-        ? excludeKeyFacts.filter((f: any) => typeof f === "string" && f.length > 2).slice(0, 500)
-        : [];
-      const keyFactsBlock = safeKeyFacts.length > 0
-        ? `\n\nЗАПРЕЩЁННЫЕ ФАКТЫ/СОБЫТИЯ (пользователь уже видел истории про эти конкретные факты — НЕ генерируй темы связанные с ними):\n${safeKeyFacts.join(" | ").slice(0, 3000)}\nПРАВИЛО: Если в запрещённых фактах есть "ртуть" — не делай темы про ртутные отравления. Если есть "Minamata" — не делай тему про Minamata под другим названием. Это СЕМАНТИЧЕСКИЙ запрет.`
+      // Legacy key-facts from frontend (kept for backward compat, but DB fingerprints are primary)
+      const safeKeyFacts = bodyExcludeKeyFacts.filter((f: any) => typeof f === "string" && f.length > 2).slice(0, 200);
+
+      // Build the fingerprint exclusion block (primary) — "region, period, event" format
+      const fingerprintBlock = dbFingerprints.length > 0
+        ? `\n\nЗАПРЕЩЁННЫЕ СОБЫТИЯ (пользователь уже видел эти конкретные истории — НЕ генерируй их снова ни под каким заголовком):\n${dbFingerprints.map(f => `• ${f}`).join("\n").slice(0, 5000)}\n\nПРАВИЛО ФИНГЕРПРИНТОВ: запрещено конкретное СОБЫТИЕ, не тема. Другую войну из той же страны — можно. Другой абсурд из другой страны — можно. Но это конкретное событие — нельзя.`
         : "";
 
-      const excludedBlock = allExcluded.length > 0
-        ? `\n\nЗАПРЕЩЁННЫЕ ТЕМЫ (уже показаны или использованы — НЕ предлагай их и ПОХОЖИЕ на них):\n${allExcluded.map((t) => `- "${t}"`).join("\n")}\n\nВАЖНО: Не предлагай темы даже БЛИЗКИЕ по смыслу к запрещённым! Если показана тема про Эйхмана — не предлагай другие темы про охоту на нацистов. Если показана Кольская скважина — не предлагай другие темы про глубокие раскопки. Ищи ПРИНЦИПИАЛЬНО ДРУГИЕ события.${keyFactsBlock}`
-        : keyFactsBlock;
+      // Legacy title-based exclusion (for topics from projects + any body-passed titles)
+      const legacyTitlesBlock = allExcluded.length > 0
+        ? `\n\nЗАПРЕЩЁННЫЕ ЗАГОЛОВКИ (уже показаны или использованы):\n${allExcluded.map((t) => `- "${t}"`).join("\n").slice(0, 2000)}`
+        : "";
+
+      const keyFactsBlock = safeKeyFacts.length > 0
+        ? `\n\nДОПОЛНИТЕЛЬНЫЕ ЗАПРЕЩЁННЫЕ ФАКТЫ: ${safeKeyFacts.join(" | ").slice(0, 1000)}`
+        : "";
+
+      const excludedBlock = fingerprintBlock + legacyTitlesBlock + keyFactsBlock;
 
       const validDisliked = Array.isArray(dislikedPatterns) ? dislikedPatterns.filter((d: any) => d && d.title) : [];
       const dislikedBlock = validDisliked.length > 0
@@ -1238,6 +1289,7 @@ ${vaultSamples}
   "topics": [
     {
       "title": "Конфликт или парадокс с первых 5 слов. БЕЗ 'Имя — ярлык' формата. Минимум 10 слов.",
+      "fingerprint": "регион, период, суть_события — 10-15 слов. Пример: 'Австралия, 1932, армия потратила 10000 патронов против эму и проиграла'. Или: 'Япония/Маньчжурия, 1937-1945, биологические эксперименты над людьми, США дали иммунитет'. Используется для исключения повторов.",
       "hook": "Первые 3 секунды видео. Конфликт или парадокс. Незакрытое напряжение. НЕ начинать с имени/года.",
       "description": "1-2 коротких предложения, максимум 120 символов. Конкретные цифры, дата, место.",
       "moral": "Последняя фраза видео — универсальный афоризм. Ради него ставят лайк.",
@@ -1424,6 +1476,7 @@ atmosphere: "dark","mysterious","tense","inspiring","absurd","funny","triumphant
         .filter((t: any) => t && typeof t === "object" && t.title && t.structure_type)
         .map((t: any) => ({
           title: String(t.title).slice(0, 200),
+          fingerprint: String(t.fingerprint || "").slice(0, 400),
           hook: String(t.hook || "").slice(0, 400),
           description: String(t.description || "").slice(0, 500),
           moral: String(t.moral || "").slice(0, 300),
@@ -1435,6 +1488,10 @@ atmosphere: "dark","mysterious","tense","inspiring","absurd","funny","triumphant
         }));
 
       console.log(`Topics generated: ${sanitized.length} items, types: ${sanitized.map((t: any) => t.structure_type).join(",")}`);
+      if (sanitized.length > 0) {
+        const sample = sanitized[0];
+        console.log(`[TopicGen] Sample topic[0] hook="${sample.hook?.slice(0, 60)}" moral="${sample.moral?.slice(0, 60)}" fingerprint="${sample.fingerprint?.slice(0, 60)}"`);
+      }
 
       if (sanitized.length === 0) {
         return res.json({ success: false, message: "No valid topics after sanitization", topics: getFallbackTopics(allExcluded) });
@@ -1467,6 +1524,21 @@ atmosphere: "dark","mysterious","tense","inspiring","absurd","funny","triumphant
       const balanced: any[] = [];
       for (const type of ALL_TYPES) {
         balanced.push(...byType[type].slice(0, 3));
+      }
+
+      // Auto-save all shown topics to DB (non-blocking — don't fail if this errors)
+      const historyItems = balanced
+        .filter((t: any) => t.fingerprint) // only Claude-generated (fallbacks don't have fingerprint yet)
+        .map((t: any) => ({
+          title: String(t.title).slice(0, 300),
+          fingerprint: String(t.fingerprint).slice(0, 400),
+          structureType: String(t.structure_type || "shock").slice(0, 50),
+        }));
+      if (historyItems.length > 0) {
+        storage.saveTopicHistory(historyItems).catch(e =>
+          console.warn("[TopicGen] Failed to save topic history:", e.message)
+        );
+        console.log(`[TopicGen] Saved ${historyItems.length} topics to history DB`);
       }
 
       topicJobs.set(jobId, { status: "done", result: { success: true, topics: balanced }, createdAt: Date.now() });

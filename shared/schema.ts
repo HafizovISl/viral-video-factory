@@ -152,3 +152,20 @@ export const insertSrefPresetSchema = createInsertSchema(srefPresets).omit({
 
 export type InsertSrefPreset = z.infer<typeof insertSrefPresetSchema>;
 export type SrefPreset = typeof srefPresets.$inferSelect;
+
+// Topic history — server-side storage of all shown topics (replaces localStorage)
+export const topicHistory = pgTable("topic_history", {
+  id: serial("id").primaryKey(),
+  title: text("title").notNull(),
+  fingerprint: text("fingerprint").notNull(), // "region, period, core_event" — used for exclusion
+  structureType: text("structure_type").notNull().default("shock"),
+  createdAt: timestamp("created_at").default(sql`CURRENT_TIMESTAMP`).notNull(),
+});
+
+export const insertTopicHistorySchema = createInsertSchema(topicHistory).omit({
+  id: true,
+  createdAt: true,
+});
+
+export type InsertTopicHistory = z.infer<typeof insertTopicHistorySchema>;
+export type TopicHistory = typeof topicHistory.$inferSelect;

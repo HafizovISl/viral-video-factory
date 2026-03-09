@@ -1,5 +1,5 @@
 import { db } from "./db";
-import { projects, productionStatus, srefPresets, nbStylePresets, nbStyleImages, type Project, type ProductionStatus, type SrefPreset, type InsertSrefPreset, type NbStylePreset, type InsertNbStylePreset, type NbStyleImage, type InsertNbStyleImage } from "@shared/schema";
+import { projects, productionStatus, srefPresets, nbStylePresets, nbStyleImages, topicHistory, type Project, type ProductionStatus, type SrefPreset, type InsertSrefPreset, type NbStylePreset, type InsertNbStylePreset, type NbStyleImage, type InsertNbStyleImage, type TopicHistory, type InsertTopicHistory } from "@shared/schema";
 import { eq, desc, asc } from "drizzle-orm";
 
 export interface IStorage {
@@ -24,6 +24,9 @@ export interface IStorage {
   getNbStyleImages(presetId: number): Promise<NbStyleImage[]>;
   createNbStyleImage(data: InsertNbStyleImage): Promise<NbStyleImage>;
   deleteNbStyleImage(id: number): Promise<void>;
+  getTopicFingerprints(): Promise<{ title: string; fingerprint: string }[]>;
+  saveTopicHistory(items: InsertTopicHistory[]): Promise<void>;
+  clearTopicHistory(): Promise<void>;
 }
 
 export class DatabaseStorage implements IStorage {
@@ -152,6 +155,23 @@ export class DatabaseStorage implements IStorage {
 
   async deleteNbStyleImage(id: number): Promise<void> {
     await db.delete(nbStyleImages).where(eq(nbStyleImages.id, id));
+  }
+
+  async getTopicFingerprints(): Promise<{ title: string; fingerprint: string }[]> {
+    const rows = await db.select({
+      title: topicHistory.title,
+      fingerprint: topicHistory.fingerprint,
+    }).from(topicHistory).orderBy(asc(topicHistory.createdAt));
+    return rows;
+  }
+
+  async saveTopicHistory(items: InsertTopicHistory[]): Promise<void> {
+    if (items.length === 0) return;
+    await db.insert(topicHistory).values(items).onConflictDoNothing();
+  }
+
+  async clearTopicHistory(): Promise<void> {
+    await db.delete(topicHistory);
   }
 }
 

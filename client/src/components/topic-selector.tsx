@@ -9,6 +9,7 @@ import { useToast } from "@/hooks/use-toast";
 
 export interface TopicItem {
   title: string;
+  fingerprint?: string;
   hook?: string;
   description: string;
   moral?: string;
@@ -36,11 +37,7 @@ interface TopicSelectorProps {
 
 const DISLIKED_KEY = "vvf_disliked_topics";
 const LIKED_KEY = "vvf_liked_topics";
-const REJECTED_KEY = "vvf_rejected_topics";
-const REJECTED_KEYFACTS_KEY = "vvf_rejected_keyfacts_v1";
 const MAX_STORED = 50;
-const MAX_REJECTED = 200;
-const MAX_KEYFACTS = 600;
 
 function loadFromStorage(key: string): FeedbackPattern[] {
   try {
@@ -51,17 +48,6 @@ function loadFromStorage(key: string): FeedbackPattern[] {
 
 function saveToStorage(key: string, list: FeedbackPattern[]) {
   try { localStorage.setItem(key, JSON.stringify(list.slice(-MAX_STORED))); } catch {}
-}
-
-function loadRejectedFromStorage(): string[] {
-  try {
-    const raw = localStorage.getItem(REJECTED_KEY);
-    return raw ? (JSON.parse(raw) as string[]) : [];
-  } catch { return []; }
-}
-
-function saveRejectedToStorage(list: string[]) {
-  try { localStorage.setItem(REJECTED_KEY, JSON.stringify(list.slice(-MAX_REJECTED))); } catch {}
 }
 
 function topicToPattern(topic: TopicItem): FeedbackPattern {
@@ -103,10 +89,6 @@ export function TopicSelector({ onSelect, onSelectBatch }: TopicSelectorProps) {
   const [selectedTopics, setSelectedTopics] = useState<Map<string, Partial<TopicItem>>>(new Map());
   const [showManualInput, setShowManualInput] = useState(false);
   const [manualInput, setManualInput] = useState("");
-  const [rejectedTopics, setRejectedTopics] = useState<string[]>(() => loadRejectedFromStorage());
-  const [rejectedKeyFacts, setRejectedKeyFacts] = useState<string[]>(() => {
-    try { return JSON.parse(localStorage.getItem(REJECTED_KEYFACTS_KEY) || "[]"); } catch { return []; }
-  });
   const [disliked, setDisliked] = useState<FeedbackPattern[]>([]);
   const [liked, setLiked] = useState<FeedbackPattern[]>([]);
   const [panel, setPanel] = useState<"disliked" | "liked" | null>(null);
@@ -121,11 +103,8 @@ export function TopicSelector({ onSelect, onSelectBatch }: TopicSelectorProps) {
   const generateMutation = useMutation({
     mutationFn: async (provider: "claude" | "openai" = "claude") => {
       pendingProviderRef.current = provider;
-      const allExcluded = [...new Set([...rejectedTopics, ...topics.map(t => t.title)])];
       const startRes = await apiRequest("POST", "/api/topics/generate", {
         category: "mixed",
-        excludeTopics: allExcluded.slice(-200),
-        excludeKeyFacts: rejectedKeyFacts.slice(-500),
         dislikedPatterns: disliked,
         preferredPatterns: liked,
         provider,
@@ -152,25 +131,7 @@ export function TopicSelector({ onSelect, onSelectBatch }: TopicSelectorProps) {
     },
     onSuccess: (data: { success: boolean; topics: TopicItem[]; message?: string }) => {
       if (data.topics && Array.isArray(data.topics) && data.topics.length > 0) {
-        // Save both old screen topics AND new incoming topics to rejected list immediately
-        // so they survive page navigation and never come back
-        const newRejected = [...new Set([
-          ...rejectedTopics,
-          ...topics.map(t => t.title),
-          ...data.topics.map(t => t.title),
-        ])];
-        setRejectedTopics(newRejected);
-        saveRejectedToStorage(newRejected);
-
-        // Accumulate key_facts from all seen topics for semantic exclusion
-        const allTopicsToRecord = [...topics, ...data.topics];
-        const newKeyFacts = allTopicsToRecord.flatMap(t =>
-          (t.key_facts || []).concat(t.description ? [t.description.slice(0, 60)] : [])
-        );
-        const updatedKeyFacts = [...new Set([...rejectedKeyFacts, ...newKeyFacts])].slice(-MAX_KEYFACTS);
-        setRejectedKeyFacts(updatedKeyFacts);
-        try { localStorage.setItem(REJECTED_KEYFACTS_KEY, JSON.stringify(updatedKeyFacts)); } catch {}
-
+        // Server already auto-saved topics to DB history — no localStorage needed
         setTopics(data.topics);
         setHiddenTitles(new Set());
         setShowTopics(true);
@@ -247,8 +208,7 @@ export function TopicSelector({ onSelect, onSelectBatch }: TopicSelectorProps) {
   };
 
   const handleResetHistory = () => {
-    setRejectedTopics([]);
-    saveRejectedToStorage([]);
+    fetch("/api/topic-history", { method: "DELETE" }).catch(() => {});
     toast({ title: `История сброшена — темы могут повторяться`, duration: 2000 });
   };
 
@@ -439,11 +399,9 @@ export function TopicSelector({ onSelect, onSelectBatch }: TopicSelectorProps) {
                   <ThumbsUp className="w-2.5 h-2.5" />{liked.length} 👍
                 </button>
               )}
-              {rejectedTopics.length > 0 && (
-                <button onClick={handleResetHistory} className="text-muted-foreground/30 hover:text-muted-foreground/70 transition flex items-center gap-0.5 text-[10px]" title="Сбросить историю показанных тем" data-testid="button-reset-history">
-                  <RefreshCw className="w-2.5 h-2.5" />{rejectedTopics.length} в истории · сброс
-                </button>
-              )}
+              <button onClick={handleResetHistory} className="text-muted-foreground/30 hover:text-muted-foreground/70 transition flex items-center gap-0.5 text-[10px]" title="Сбросить историю показанных тем" data-testid="button-reset-history">
+                <RefreshCw className="w-2.5 h-2.5" />сброс истории
+              </button>
             </p>
           </div>
           <div className="flex gap-2">
