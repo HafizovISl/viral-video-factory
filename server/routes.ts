@@ -250,6 +250,27 @@ async function persistMjImageToGcs(mjUrl: string, projectId: number, frameIndex:
   }
 }
 
+async function persistVideoToGcs(kieaiUrl: string, projectId: number, frameIndex: number): Promise<string> {
+  try {
+    const response = await fetch(kieaiUrl, { signal: AbortSignal.timeout(60000) });
+    if (!response.ok) throw new Error(`HTTP ${response.status} downloading video`);
+    const buffer = Buffer.from(await response.arrayBuffer());
+
+    const tmpPath = `/tmp/video_${projectId}_${frameIndex}_${Date.now()}.mp4`;
+    fs.writeFileSync(tmpPath, buffer);
+
+    const filename = `project_${projectId}_frame_${frameIndex + 1}_${Date.now()}.mp4`;
+    const gcsUrl = await uploadProjectVideo(tmpPath, filename);
+
+    try { fs.unlinkSync(tmpPath); } catch {}
+    console.log(`[Video] Persisted frame ${frameIndex + 1} to GCS: ${gcsUrl}`);
+    return gcsUrl;
+  } catch (err: any) {
+    console.warn(`[Video] Failed to persist to GCS (${err.message}), using original Kie.ai URL`);
+    return kieaiUrl; // fallback: use original URL (will expire, but better than nothing)
+  }
+}
+
 async function perplexitySearch(key: string, query: string, label: string): Promise<string> {
   try {
     const controller = new AbortController();
@@ -2085,7 +2106,8 @@ atmosphere: "dark","mysterious","tense","inspiring","absurd","funny","triumphant
 
       let url: string;
       try {
-        url = await generateVideo([resolvedImageUrl], animationPrompt, 4);
+        const kieaiUrl = await generateVideo([resolvedImageUrl], animationPrompt, 4);
+        url = await persistVideoToGcs(kieaiUrl, projectId, frameIndex);
       } catch (seedanceErr: any) {
         const isContentFlagged = seedanceErr.message?.includes("CONTENT_FLAGGED") || seedanceErr.message?.includes("E005") || seedanceErr.message?.toLowerCase().includes("nsfw");
         if (isContentFlagged) {
@@ -2094,7 +2116,8 @@ atmosphere: "dark","mysterious","tense","inspiring","absurd","funny","triumphant
         } else {
           // Try simplified prompt once
           console.warn(`[RegenVideo] Frame ${frameIndex + 1} first attempt failed, retrying with safe prompt`);
-          url = await generateVideo([resolvedImageUrl], "Slow cinematic push in, atmospheric particles, subtle ambient light shift", 4);
+          const kieaiUrl2 = await generateVideo([resolvedImageUrl], "Slow cinematic push in, atmospheric particles, subtle ambient light shift", 4);
+          url = await persistVideoToGcs(kieaiUrl2, projectId, frameIndex);
         }
       }
 
@@ -4970,7 +4993,9 @@ async function generateVideosProcess(projectId: number) {
           videoTaskIds[index] = taskId;
           await storage.updateProject(projectId, { videoTaskIds: [...videoTaskIds] });
 
-          const url = await pollVideoTask(taskId);
+          const kieaiUrl = await pollVideoTask(taskId);
+          // Persist to GCS immediately — Kie.ai URLs expire in ~24h
+          const url = await persistVideoToGcs(kieaiUrl, projectId, index);
           videos[index] = url;
           videoTaskIds[index] = "";
           // Save video immediately to DB — prevents losing progress if server restarts
@@ -5879,7 +5904,9 @@ async function soupGenerateVideosProcess(projectId: number) {
           animPrompt,
           4
         );
-        const videoUrl = await pollVideoTask(taskId);
+        const kieaiVideoUrl = await pollVideoTask(taskId);
+        // Persist to GCS — Kie.ai URLs expire in ~24h
+        const videoUrl = await persistVideoToGcs(kieaiVideoUrl, projectId, done);
         const current = await storage.getSoupProject(projectId);
         if (!current) return;
         const currentOptions: any[] = (current.options as any[]) || [];
