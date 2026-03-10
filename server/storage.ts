@@ -1,4 +1,4 @@
-import { db } from "./db";
+import { db, withDbRetry } from "./db";
 import { projects, productionStatus, srefPresets, nbStylePresets, nbStyleImages, topicHistory, soupProjects, soupProductionStatus, type Project, type ProductionStatus, type SrefPreset, type InsertSrefPreset, type NbStylePreset, type InsertNbStylePreset, type NbStyleImage, type InsertNbStyleImage, type TopicHistory, type InsertTopicHistory, type SoupProject, type SoupProductionStatus } from "@shared/schema";
 import { eq, desc, asc } from "drizzle-orm";
 
@@ -48,52 +48,62 @@ export class DatabaseStorage implements IStorage {
   }
 
   async createProject(data: { topic: string; status?: string }): Promise<Project> {
-    const [created] = await db.insert(projects).values({
-      topic: data.topic,
-      status: data.status || "draft",
-    }).returning();
-    return created;
+    return withDbRetry(async () => {
+      const [created] = await db.insert(projects).values({
+        topic: data.topic,
+        status: data.status || "draft",
+      }).returning();
+      return created;
+    });
   }
 
   async updateProject(id: number, data: Record<string, any>): Promise<Project | undefined> {
-    const [updated] = await db
-      .update(projects)
-      .set({ ...data, updatedAt: new Date() })
-      .where(eq(projects.id, id))
-      .returning();
-    return updated;
+    return withDbRetry(async () => {
+      const [updated] = await db
+        .update(projects)
+        .set({ ...data, updatedAt: new Date() })
+        .where(eq(projects.id, id))
+        .returning();
+      return updated;
+    });
   }
 
   async deleteProject(id: number): Promise<void> {
-    await db.delete(projects).where(eq(projects.id, id));
+    return withDbRetry(() => db.delete(projects).where(eq(projects.id, id)));
   }
 
   async getProductionStatus(projectId: number): Promise<ProductionStatus | undefined> {
-    const [status] = await db.select().from(productionStatus).where(eq(productionStatus.projectId, projectId));
-    return status;
+    return withDbRetry(async () => {
+      const [status] = await db.select().from(productionStatus).where(eq(productionStatus.projectId, projectId));
+      return status;
+    });
   }
 
   async createProductionStatus(data: { projectId: number; status: string }): Promise<ProductionStatus> {
-    const [created] = await db.insert(productionStatus).values({
-      projectId: data.projectId,
-      status: data.status,
-      progress: 0,
-      imagesGenerated: 0,
-      imagesDone: false,
-      videosGenerated: 0,
-      videosDone: false,
-      voiceDone: false,
-    }).returning();
-    return created;
+    return withDbRetry(async () => {
+      const [created] = await db.insert(productionStatus).values({
+        projectId: data.projectId,
+        status: data.status,
+        progress: 0,
+        imagesGenerated: 0,
+        imagesDone: false,
+        videosGenerated: 0,
+        videosDone: false,
+        voiceDone: false,
+      }).returning();
+      return created;
+    });
   }
 
   async updateProductionStatus(projectId: number, data: Record<string, any>): Promise<ProductionStatus | undefined> {
-    const [updated] = await db
-      .update(productionStatus)
-      .set({ ...data, updatedAt: new Date() })
-      .where(eq(productionStatus.projectId, projectId))
-      .returning();
-    return updated;
+    return withDbRetry(async () => {
+      const [updated] = await db
+        .update(productionStatus)
+        .set({ ...data, updatedAt: new Date() })
+        .where(eq(productionStatus.projectId, projectId))
+        .returning();
+      return updated;
+    });
   }
 
   async getSrefPresets(): Promise<SrefPreset[]> {
@@ -203,43 +213,51 @@ export class DatabaseStorage implements IStorage {
   }
 
   async updateSoupProject(id: number, data: Record<string, any>): Promise<SoupProject | undefined> {
-    const [updated] = await db
-      .update(soupProjects)
-      .set({ ...data, updatedAt: new Date() })
-      .where(eq(soupProjects.id, id))
-      .returning();
-    return updated;
+    return withDbRetry(async () => {
+      const [updated] = await db
+        .update(soupProjects)
+        .set({ ...data, updatedAt: new Date() })
+        .where(eq(soupProjects.id, id))
+        .returning();
+      return updated;
+    });
   }
 
   async deleteSoupProject(id: number): Promise<void> {
-    await db.delete(soupProjects).where(eq(soupProjects.id, id));
+    return withDbRetry(() => db.delete(soupProjects).where(eq(soupProjects.id, id)));
   }
 
   async getSoupProductionStatus(projectId: number): Promise<SoupProductionStatus | undefined> {
-    const [status] = await db.select().from(soupProductionStatus).where(eq(soupProductionStatus.projectId, projectId));
-    return status;
+    return withDbRetry(async () => {
+      const [status] = await db.select().from(soupProductionStatus).where(eq(soupProductionStatus.projectId, projectId));
+      return status;
+    });
   }
 
   async createSoupProductionStatus(data: { projectId: number; status: string }): Promise<SoupProductionStatus> {
-    const [created] = await db.insert(soupProductionStatus).values({
-      projectId: data.projectId,
-      status: data.status,
-      progress: 0,
-      imagesGenerated: 0,
-      imagesDone: false,
-      videosGenerated: 0,
-      videosDone: false,
-    }).returning();
-    return created;
+    return withDbRetry(async () => {
+      const [created] = await db.insert(soupProductionStatus).values({
+        projectId: data.projectId,
+        status: data.status,
+        progress: 0,
+        imagesGenerated: 0,
+        imagesDone: false,
+        videosGenerated: 0,
+        videosDone: false,
+      }).returning();
+      return created;
+    });
   }
 
   async updateSoupProductionStatus(projectId: number, data: Record<string, any>): Promise<SoupProductionStatus | undefined> {
-    const [updated] = await db
-      .update(soupProductionStatus)
-      .set({ ...data, updatedAt: new Date() })
-      .where(eq(soupProductionStatus.projectId, projectId))
-      .returning();
-    return updated;
+    return withDbRetry(async () => {
+      const [updated] = await db
+        .update(soupProductionStatus)
+        .set({ ...data, updatedAt: new Date() })
+        .where(eq(soupProductionStatus.projectId, projectId))
+        .returning();
+      return updated;
+    });
   }
 }
 
