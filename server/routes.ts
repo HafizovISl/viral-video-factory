@@ -576,7 +576,7 @@ export async function registerRoutes(
       } else if (project.status === "videos_generating") {
         // Keep already saved videos (saved incrementally), just reset status
         const savedVideos = (project.videos || []).filter((v: string) => v && !v.startsWith("error:") && v !== "");
-        const newStatus = savedVideos.length > 0 ? "images_ready" : "images_ready";
+        const newStatus = savedVideos.length > 0 ? "videos_ready" : "images_ready";
         await storage.updateProject(project.id, { status: newStatus });
         await storage.updateProductionStatus(project.id, {
           status: "idle",
@@ -2326,7 +2326,7 @@ Rules:
       if (previousStatus === "subtitles_adding") {
         // Revert to completed so user can try again with different style
         newStatus = "completed";
-      } else if (previousStatus === "assembling" && project.videos && project.videos.length > 0) {
+      } else if (previousStatus === "assembling" && (project.videos as string[] || []).some((v: string) => v && v.startsWith("http"))) {
         newStatus = "videos_ready";
       } else if (previousStatus === "videos_generating" && project.images && project.images.length > 0) {
         newStatus = "images_ready";
@@ -4921,8 +4921,16 @@ async function generateVideosProcess(projectId: number) {
       estimatedTime: Math.ceil(totalVideos * 0.8),
     });
 
-    const videos: string[] = new Array(totalImages).fill("");
-    const videoTaskIds: string[] = new Array(totalImages).fill("");
+    // Load existing videos from DB — skip frames already done (partial run recovery)
+    const existingProject = await storage.getProject(projectId);
+    const existingVideos: string[] = (existingProject?.videos as string[]) || [];
+    const videos: string[] = existingVideos.length === totalImages
+      ? [...existingVideos]
+      : new Array(totalImages).fill("");
+    const existingTaskIds: string[] = (existingProject?.videoTaskIds as string[]) || [];
+    const videoTaskIds: string[] = existingTaskIds.length === totalImages
+      ? [...existingTaskIds]
+      : new Array(totalImages).fill("");
     let completedCount = 0;
 
     const isCancelled = () => cancelledProjects.has(projectId);
@@ -4940,6 +4948,13 @@ async function generateVideosProcess(projectId: number) {
     };
 
     const generateVideoWithRetry = async (imageUrl: string, animationPrompt: string, index: number) => {
+      // Skip if this frame already has a valid GCS video URL (partial run recovery)
+      if (videos[index] && videos[index].startsWith("http") && !videos[index].startsWith("error:")) {
+        console.log(`[Video ${index + 1}/${totalVideos}] Already generated, skipping`);
+        completedCount++;
+        return;
+      }
+
       const resolvedUrl = resolveImageUrlForKieAi(imageUrl);
       const prompts = [
         animationPrompt,
