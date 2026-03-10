@@ -2155,6 +2155,45 @@ atmosphere: "dark","mysterious","tense","inspiring","absurd","funny","triumphant
     }
   });
 
+  const frameVideoUpload = multer({
+    dest: "/tmp/uploads/",
+    limits: { fileSize: 500 * 1024 * 1024 },
+    fileFilter: (_req, file, cb) => {
+      if (file.mimetype.startsWith("video/") || file.originalname.endsWith(".mp4") || file.originalname.endsWith(".mov")) {
+        cb(null, true);
+      } else {
+        cb(new Error("Only video files are allowed"));
+      }
+    },
+  });
+
+  app.post("/api/upload-frame-video", frameVideoUpload.single("video"), async (req: any, res) => {
+    try {
+      const { projectId, frameIndex } = req.body;
+      if (!projectId || frameIndex === undefined || !req.file) {
+        return res.status(400).json({ message: "projectId, frameIndex, video file required" });
+      }
+      const project = await storage.getProject(Number(projectId));
+      if (!project) return res.status(404).json({ message: "Project not found" });
+
+      const tmpPath = req.file.path;
+      const filename = `project_${projectId}_frame_${frameIndex}_upload_${Date.now()}.mp4`;
+      const gcsUrl = await uploadProjectVideo(tmpPath, filename);
+      fs.unlinkSync(tmpPath);
+
+      const videos: string[] = [...((project.videos as string[]) || [])];
+      while (videos.length <= Number(frameIndex)) videos.push("");
+      videos[Number(frameIndex)] = gcsUrl;
+
+      await storage.updateProject(Number(projectId), { videos });
+      console.log(`[UploadFrameVideo] Saved frame ${frameIndex} for project ${projectId}: ${gcsUrl.slice(0, 80)}`);
+      res.json({ success: true, frameIndex: Number(frameIndex), videoUrl: gcsUrl });
+    } catch (error: any) {
+      if (req.file?.path) { try { fs.unlinkSync(req.file.path); } catch {} }
+      res.status(500).json({ message: error.message });
+    }
+  });
+
   app.post("/api/recover-video-tasks/:projectId", async (req, res) => {
     try {
       const projectId = Number(req.params.projectId);

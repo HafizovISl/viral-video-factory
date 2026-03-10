@@ -340,7 +340,7 @@ export default function ProjectDetail() {
 
       {status === "videos_generating" && productionStatus && (
         <>
-          <ImagesGalleryCollapsible images={project.images || []} projectId={projectId!} timings={project.timings} scenario={project.scenario} mjVariants={(project.mjVariants as Record<string, string[]>) || undefined} />
+          <ImagesGalleryCollapsible images={project.images || []} projectId={projectId!} timings={project.timings} scenario={project.scenario} mjVariants={(project.mjVariants as Record<string, string[]>) || undefined} videos={(project.videos as string[]) || []} />
           <GeneratingSection
             title="Анимация видео"
             icon={<PlayCircle className="h-5 w-5 text-primary" />}
@@ -363,7 +363,7 @@ export default function ProjectDetail() {
 
       {status === "assembling" && productionStatus && (
         <>
-          <ImagesGalleryCollapsible images={project.images || []} projectId={projectId!} timings={project.timings} scenario={project.scenario} mjVariants={(project.mjVariants as Record<string, string[]>) || undefined} />
+          <ImagesGalleryCollapsible images={project.images || []} projectId={projectId!} timings={project.timings} scenario={project.scenario} mjVariants={(project.mjVariants as Record<string, string[]>) || undefined} videos={(project.videos as string[]) || []} />
           <VideosGalleryCollapsible videos={project.videos || []} projectId={projectId!} timings={project.timings} scenario={project.scenario} images={project.images as string[] || []} />
           <GeneratingSection
             title="Финальная склейка"
@@ -1396,7 +1396,7 @@ function ImagesReadySection({
         </CardContent>
       </Card>
 
-      <ImagesGalleryCollapsible images={images} projectId={projectId} />
+      <ImagesGalleryCollapsible images={images} projectId={projectId} videos={[]} />
 
       <Card className="border-blue-500/30 bg-blue-500/5">
         <CardContent className="p-4 flex flex-col gap-3">
@@ -1556,7 +1556,7 @@ function AssemblySection({
 
   return (
     <div className="flex flex-col gap-4">
-      <ImagesGalleryCollapsible images={project.images || []} projectId={projectId} timings={project.timings} scenario={project.scenario} mjVariants={(project.mjVariants as Record<string, string[]>) || undefined} />
+      <ImagesGalleryCollapsible images={project.images || []} projectId={projectId} timings={project.timings} scenario={project.scenario} mjVariants={(project.mjVariants as Record<string, string[]>) || undefined} videos={(project.videos as string[]) || []} />
       <VideosGalleryCollapsible videos={project.videos || []} projectId={projectId!} timings={project.timings} scenario={project.scenario} images={project.images as string[] || []} />
 
       <Card>
@@ -1925,7 +1925,7 @@ function CompletedSection({
         </CardContent>
       </Card>
 
-      <ImagesGalleryCollapsible images={project.images || []} projectId={projectId} timings={project.timings} scenario={project.scenario} mjVariants={(project.mjVariants as Record<string, string[]>) || undefined} />
+      <ImagesGalleryCollapsible images={project.images || []} projectId={projectId} timings={project.timings} scenario={project.scenario} mjVariants={(project.mjVariants as Record<string, string[]>) || undefined} videos={(project.videos as string[]) || []} />
       <VideosGalleryCollapsible videos={project.videos || []} projectId={projectId!} timings={project.timings} scenario={project.scenario} images={project.images as string[] || []} />
 
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
@@ -2067,7 +2067,7 @@ function SubtitlesReadySection({ project, projectId, onDownloadJSON }: { project
         </Card>
       )}
 
-      <ImagesGalleryCollapsible images={project.images || []} projectId={projectId} timings={project.timings} scenario={project.scenario} mjVariants={(project.mjVariants as Record<string, string[]>) || undefined} />
+      <ImagesGalleryCollapsible images={project.images || []} projectId={projectId} timings={project.timings} scenario={project.scenario} mjVariants={(project.mjVariants as Record<string, string[]>) || undefined} videos={(project.videos as string[]) || []} />
       <VideosGalleryCollapsible videos={project.videos || []} projectId={projectId!} timings={project.timings} scenario={project.scenario} images={project.images as string[] || []} />
 
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
@@ -2083,7 +2083,7 @@ function SubtitlesReadySection({ project, projectId, onDownloadJSON }: { project
   );
 }
 
-function ImagesGalleryCollapsible({ images, projectId, timings, scenario, mjVariants }: { images: string[]; projectId?: number; timings?: any; scenario?: any; mjVariants?: Record<string, string[]> }) {
+function ImagesGalleryCollapsible({ images, projectId, timings, scenario, mjVariants, videos }: { images: string[]; projectId?: number; timings?: any; scenario?: any; mjVariants?: Record<string, string[]>; videos?: string[] }) {
   const [open, setOpen] = useState(false);
   const [regeneratingSet, setRegeneratingSet] = useState<Set<number>>(new Set());
   const [softeningSet, setSofteningSet] = useState<Set<number>>(new Set());
@@ -2091,7 +2091,30 @@ function ImagesGalleryCollapsible({ images, projectId, timings, scenario, mjVari
   const [imagePromptEdits, setImagePromptEdits] = useState<Record<number, string>>({});
   const [variantPickerOpenSet, setVariantPickerOpenSet] = useState<Set<number>>(new Set());
   const [variantSelectingSet, setVariantSelectingSet] = useState<Set<number>>(new Set());
+  const [uploadingFrames, setUploadingFrames] = useState<Set<number>>(new Set());
+  const [videoOverrides, setVideoOverrides] = useState<Map<number, string>>(new Map());
   const { toast } = useToast();
+
+  const handleUploadVideo = async (frameIndex: number, file?: File) => {
+    if (!projectId || !file) return;
+    setUploadingFrames(prev => new Set(prev).add(frameIndex));
+    try {
+      const formData = new FormData();
+      formData.append("projectId", String(projectId));
+      formData.append("frameIndex", String(frameIndex));
+      formData.append("video", file);
+      const res = await fetch("/api/upload-frame-video", { method: "POST", body: formData });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.message || "Ошибка загрузки");
+      setVideoOverrides(prev => new Map(prev).set(frameIndex, data.videoUrl));
+      queryClient.invalidateQueries({ queryKey: ["/api/projects", projectId] });
+      toast({ title: `Видео кадра ${frameIndex + 1} загружено` });
+    } catch (err: any) {
+      toast({ title: "Ошибка загрузки видео", description: err.message, variant: "destructive" });
+    } finally {
+      setUploadingFrames(prev => { const n = new Set(prev); n.delete(frameIndex); return n; });
+    }
+  };
 
   const getDefaultImagePrompt = (i: number) => {
     const timingFrames = timings?.frames || [];
@@ -2204,149 +2227,142 @@ function ImagesGalleryCollapsible({ images, projectId, timings, scenario, mjVari
               Перегенерация: {regeneratingSet.size} кадр(ов)...
             </div>
           )}
-          <div className="mt-3 grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 gap-2">
+          <div className="mt-3 grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3">
             {mergedImages.map((url, i) => {
               const isFailed = !url || url.startsWith("error:");
               const isRegenerating = regeneratingSet.has(i);
-
-              if (isFailed) {
-                const isSoftening = softeningSet.has(i);
-                const isBusy = isRegenerating || isSoftening;
-                return (
-                  <div key={i} className="relative group">
-                    <div className="aspect-[9/16] rounded-md bg-muted/50 border border-dashed border-destructive/40 flex flex-col items-center justify-center gap-1.5 p-2">
-                      <XCircle className="h-4 w-4 text-destructive/60" />
-                      <span className="text-[9px] text-muted-foreground text-center leading-tight">Не удалось</span>
-                      {projectId && (
-                        <>
-                          <button
-                            onClick={() => handleRegenerate(i)}
-                            disabled={isBusy}
-                            className="flex items-center gap-1 px-2 py-1 rounded bg-primary/20 hover:bg-primary/30 text-primary text-[9px] font-medium transition-colors disabled:opacity-50 w-full justify-center"
-                            data-testid={`button-regenerate-failed-image-${i}`}
-                          >
-                            {isRegenerating ? <Loader2 className="h-3 w-3 animate-spin" /> : <RefreshCw className="h-3 w-3" />}
-                            {isRegenerating ? "..." : "Повторить"}
-                          </button>
-                          {(timings || scenario) && (
-                            <button
-                              onClick={() => handleSoftenAndRegenerate(i)}
-                              disabled={isBusy}
-                              className="flex items-center gap-1 px-2 py-1 rounded bg-amber-500/20 hover:bg-amber-500/30 text-amber-400 text-[9px] font-medium transition-colors disabled:opacity-50 w-full justify-center"
-                              data-testid={`button-soften-failed-image-${i}`}
-                              title="Claude перепишет промпт, убрав контент-фильтр, и запустит генерацию"
-                            >
-                              {isSoftening ? <Loader2 className="h-3 w-3 animate-spin" /> : <Sparkles className="h-3 w-3" />}
-                              {isSoftening ? "Пишу..." : "Смягчить"}
-                            </button>
-                          )}
-                        </>
-                      )}
-                    </div>
-                    <span className="absolute bottom-1 left-1 text-[10px] bg-black/60 text-white px-1 rounded">
-                      {i + 1}
-                    </span>
-                  </div>
-                );
-              }
-
+              const isUploading = uploadingFrames.has(i);
+              const videoUrl = videoOverrides.get(i) ?? videos?.[i];
+              const hasVideo = !!(videoUrl && !videoUrl.startsWith("error:"));
               const frameVariants = mjVariants?.[String(i)];
-              const hasVariants = frameVariants && frameVariants.length > 1;
+              const hasVariants = !isFailed && frameVariants && frameVariants.length > 1;
               const isVariantPickerOpen = variantPickerOpenSet.has(i);
               const isSelectingVariant = variantSelectingSet.has(i);
-              const activeVariantIndex = hasVariants ? frameVariants.indexOf(mergedImages[i]) : -1;
+              const activeVariantIndex = hasVariants ? frameVariants!.indexOf(mergedImages[i]) : -1;
+              const isSoftening = softeningSet.has(i);
+              const isBusy = isRegenerating || isSoftening;
 
               return (
-                <div key={i} className="relative group">
-                  <a
-                    href={url}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="block aspect-[9/16] rounded-md overflow-hidden bg-muted hover-elevate"
-                    data-testid={`gallery-image-${i}`}
-                  >
-                    <img
-                      src={url}
-                      alt={`Кадр ${i + 1}`}
-                      className={`w-full h-full object-cover ${isRegenerating ? "opacity-30" : ""}`}
-                      loading="lazy"
-                    />
-                  </a>
-                  {isRegenerating && (
-                    <div className="absolute inset-0 flex items-center justify-center">
-                      <Loader2 className="h-6 w-6 animate-spin text-primary" />
-                    </div>
-                  )}
-                  {projectId && (
-                    <button
-                      onClick={(e) => {
-                        e.preventDefault();
-                        e.stopPropagation();
-                        handleRegenerate(i);
-                      }}
-                      disabled={isRegenerating}
-                      className="absolute top-1 right-1 p-1 rounded-full bg-black/60 text-white opacity-0 group-hover:opacity-100 transition-opacity hover:bg-black/80 disabled:opacity-50"
-                      title="Перегенерировать"
-                      data-testid={`button-regenerate-image-${i}`}
-                    >
-                      <RefreshCw className={`h-3.5 w-3.5 ${isRegenerating ? "animate-spin" : ""}`} />
-                    </button>
-                  )}
-                  {hasVariants && projectId && (
-                    <button
-                      onClick={(e) => {
-                        e.preventDefault();
-                        e.stopPropagation();
-                        setVariantPickerOpenSet(prev => {
-                          const n = new Set(prev);
-                          if (n.has(i)) n.delete(i); else n.add(i);
-                          return n;
-                        });
-                      }}
-                      className="absolute top-1 left-1 px-1.5 py-0.5 rounded bg-purple-600/80 text-white text-[9px] font-bold opacity-0 group-hover:opacity-100 transition-opacity hover:bg-purple-600"
-                      title="Выбрать из 4 вариантов"
-                      data-testid={`button-variant-picker-${i}`}
-                    >
-                      {activeVariantIndex >= 0 ? `${activeVariantIndex + 1}/4` : "4 вар."}
-                    </button>
-                  )}
-                  <span className="absolute bottom-1 left-1 text-[10px] bg-black/60 text-white px-1 rounded">
-                    {i + 1}
-                  </span>
-
-                  {isVariantPickerOpen && hasVariants && (
-                    <div className="absolute inset-0 bg-black/90 rounded-md p-1.5 flex flex-col gap-1 z-10">
-                      <div className="text-[9px] text-white/70 text-center font-medium">Выбери вариант</div>
-                      <div className="grid grid-cols-2 gap-1 flex-1">
-                        {frameVariants!.map((variantUrl, vi) => {
-                          const isActive = vi === activeVariantIndex || (activeVariantIndex === -1 && vi === 0);
-                          return (
-                            <button
-                              key={vi}
-                              onClick={() => { handleSelectVariant(i, vi); setVariantPickerOpenSet(prev => { const n = new Set(prev); n.delete(i); return n; }); }}
-                              disabled={isSelectingVariant}
-                              className={`relative rounded overflow-hidden border-2 transition-all ${isActive ? "border-purple-400" : "border-transparent hover:border-white/50"}`}
-                              data-testid={`button-variant-${i}-${vi}`}
-                            >
-                              <img src={variantUrl} alt={`Вариант ${vi + 1}`} className="w-full h-full object-cover aspect-[9/16]" loading="lazy" />
-                              {isActive && (
-                                <div className="absolute top-0.5 right-0.5 bg-purple-500 rounded-full p-0.5">
-                                  <CheckCircle2 className="h-2.5 w-2.5 text-white" />
-                                </div>
+                <div key={i} className="rounded-lg border border-border/50 bg-card/20 overflow-hidden group">
+                  <div className="flex">
+                    {/* Image — left side */}
+                    <div className="w-[40%] flex-shrink-0 relative">
+                      {isFailed ? (
+                        <div className="aspect-[9/16] bg-muted/50 border-r border-border/40 flex flex-col items-center justify-center gap-1.5 p-1.5">
+                          <XCircle className="h-4 w-4 text-destructive/60" />
+                          <span className="text-[9px] text-muted-foreground text-center leading-tight">Ошибка</span>
+                          {projectId && (
+                            <>
+                              <button
+                                onClick={() => handleRegenerate(i)}
+                                disabled={isBusy}
+                                className="flex items-center gap-1 px-1.5 py-1 rounded bg-primary/20 hover:bg-primary/30 text-primary text-[9px] font-medium disabled:opacity-50 w-full justify-center"
+                                data-testid={`button-regenerate-failed-image-${i}`}
+                              >
+                                {isRegenerating ? <Loader2 className="h-3 w-3 animate-spin" /> : <RefreshCw className="h-3 w-3" />}
+                                {isRegenerating ? "..." : "Повторить"}
+                              </button>
+                              {(timings || scenario) && (
+                                <button
+                                  onClick={() => handleSoftenAndRegenerate(i)}
+                                  disabled={isBusy}
+                                  className="flex items-center gap-1 px-1.5 py-1 rounded bg-amber-500/20 hover:bg-amber-500/30 text-amber-400 text-[9px] font-medium disabled:opacity-50 w-full justify-center"
+                                  data-testid={`button-soften-failed-image-${i}`}
+                                >
+                                  {isSoftening ? <Loader2 className="h-3 w-3 animate-spin" /> : <Sparkles className="h-3 w-3" />}
+                                  {isSoftening ? "Пишу..." : "Смягчить"}
+                                </button>
                               )}
-                              <span className="absolute bottom-0.5 left-0.5 text-[8px] bg-black/60 text-white px-0.5 rounded">{vi + 1}</span>
+                            </>
+                          )}
+                        </div>
+                      ) : (
+                        <div className="relative aspect-[9/16] border-r border-border/40 overflow-hidden">
+                          <a href={url} target="_blank" rel="noopener noreferrer" className="block w-full h-full" data-testid={`gallery-image-${i}`}>
+                            <img src={url} alt={`Кадр ${i + 1}`} className={`w-full h-full object-cover ${isRegenerating ? "opacity-30" : ""}`} loading="lazy" />
+                          </a>
+                          {isRegenerating && (
+                            <div className="absolute inset-0 flex items-center justify-center">
+                              <Loader2 className="h-5 w-5 animate-spin text-primary" />
+                            </div>
+                          )}
+                          {projectId && (
+                            <button
+                              onClick={(e) => { e.preventDefault(); handleRegenerate(i); }}
+                              disabled={isRegenerating}
+                              className="absolute top-1 right-1 p-1 rounded-full bg-black/60 text-white opacity-0 group-hover:opacity-100 transition-opacity hover:bg-black/80 disabled:opacity-50"
+                              title="Перегенерировать"
+                              data-testid={`button-regenerate-image-${i}`}
+                            >
+                              <RefreshCw className={`h-3 w-3 ${isRegenerating ? "animate-spin" : ""}`} />
                             </button>
-                          );
-                        })}
-                      </div>
-                      <button
-                        onClick={() => setVariantPickerOpenSet(prev => { const n = new Set(prev); n.delete(i); return n; })}
-                        className="text-[9px] text-white/50 hover:text-white/80 text-center"
-                      >
-                        Закрыть
-                      </button>
+                          )}
+                          {hasVariants && projectId && (
+                            <button
+                              onClick={(e) => { e.preventDefault(); setVariantPickerOpenSet(prev => { const n = new Set(prev); if (n.has(i)) n.delete(i); else n.add(i); return n; }); }}
+                              className="absolute top-1 left-1 px-1 py-0.5 rounded bg-purple-600/80 text-white text-[8px] font-bold opacity-0 group-hover:opacity-100 transition-opacity hover:bg-purple-600"
+                              data-testid={`button-variant-picker-${i}`}
+                            >
+                              {activeVariantIndex >= 0 ? `${activeVariantIndex + 1}/4` : "4в"}
+                            </button>
+                          )}
+                          {isVariantPickerOpen && hasVariants && (
+                            <div className="absolute inset-0 bg-black/90 rounded p-1 flex flex-col gap-1 z-10">
+                              <div className="text-[8px] text-white/70 text-center">Вариант</div>
+                              <div className="grid grid-cols-2 gap-0.5 flex-1">
+                                {frameVariants!.map((variantUrl, vi) => {
+                                  const isActive = vi === activeVariantIndex || (activeVariantIndex === -1 && vi === 0);
+                                  return (
+                                    <button key={vi} onClick={() => { handleSelectVariant(i, vi); setVariantPickerOpenSet(prev => { const n = new Set(prev); n.delete(i); return n; }); }} disabled={isSelectingVariant} className={`relative rounded overflow-hidden border-2 ${isActive ? "border-purple-400" : "border-transparent hover:border-white/50"}`} data-testid={`button-variant-${i}-${vi}`}>
+                                      <img src={variantUrl} alt="" className="w-full h-full object-cover aspect-[9/16]" loading="lazy" />
+                                      <span className="absolute bottom-0.5 left-0.5 text-[7px] bg-black/60 text-white px-0.5 rounded">{vi + 1}</span>
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                              <button onClick={() => setVariantPickerOpenSet(prev => { const n = new Set(prev); n.delete(i); return n; })} className="text-[8px] text-white/50">✕</button>
+                            </div>
+                          )}
+                        </div>
+                      )}
+                      <span className="absolute bottom-1 left-1 text-[9px] bg-black/60 text-white px-1 rounded z-10">{i + 1}</span>
                     </div>
-                  )}
+
+                    {/* Video slot — right side */}
+                    <div className="flex-1 relative flex flex-col">
+                      {hasVideo ? (
+                        <>
+                          <video src={videoUrl} controls className="w-full h-full object-cover aspect-[9/16]" preload="metadata" />
+                          {projectId && (
+                            <label className="absolute top-1 right-1 p-1 rounded-full bg-black/60 cursor-pointer hover:bg-black/80 z-10 opacity-0 group-hover:opacity-100 transition-opacity" title="Заменить видео" data-testid={`button-replace-video-${i}`}>
+                              <input type="file" accept="video/mp4,video/mov,video/*" className="hidden" onChange={e => handleUploadVideo(i, e.target.files?.[0])} />
+                              <Upload className="h-3 w-3 text-white" />
+                            </label>
+                          )}
+                          <span className="absolute bottom-1 left-1 text-[9px] bg-black/60 text-white px-1 rounded z-10">видео</span>
+                        </>
+                      ) : (
+                        <label className="flex-1 flex flex-col items-center justify-center gap-2 cursor-pointer hover:bg-muted/20 transition-colors p-3 aspect-[9/16]" data-testid={`label-upload-video-${i}`}>
+                          <input type="file" accept="video/mp4,video/mov,video/*" className="hidden" onChange={e => handleUploadVideo(i, e.target.files?.[0])} disabled={isUploading || !projectId} />
+                          {isUploading ? (
+                            <>
+                              <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
+                              <span className="text-[10px] text-muted-foreground text-center">Загрузка...</span>
+                            </>
+                          ) : (
+                            <>
+                              <div className="h-10 w-10 rounded-full border-2 border-dashed border-muted-foreground/30 flex items-center justify-center">
+                                <Upload className="h-4 w-4 text-muted-foreground/50" />
+                              </div>
+                              <span className="text-[10px] text-muted-foreground text-center leading-tight">
+                                {projectId ? "Загрузить видео" : ""}
+                              </span>
+                            </>
+                          )}
+                        </label>
+                      )}
+                    </div>
+                  </div>
                 </div>
               );
             })}
