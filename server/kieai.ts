@@ -318,6 +318,46 @@ export async function generateImage(
   return urls[0];
 }
 
+export async function generateImageNanoBananaAll(
+  prompt: string,
+  aspectRatio = "9:16",
+  referenceImages: string[] = [],
+  onTaskCreated?: (taskId: string) => void
+): Promise<string[]> {
+  const imageInput = referenceImages.length > 0 ? referenceImages[0] : undefined;
+  console.log(`[NB] Generating 4 variants in parallel`);
+
+  const makeTask = async (): Promise<string | null> => {
+    try {
+      const taskId = await createTask("nano-banana-2", {
+        prompt,
+        negative_prompt: IMAGE_NEGATIVE_PROMPT,
+        ...(imageInput ? { image_input: imageInput } : {}),
+        aspect_ratio: aspectRatio,
+        resolution: "1K",
+        output_format: "png",
+      });
+      const urls = await pollUntilDone(taskId, 300000);
+      return urls[0] || null;
+    } catch (err: any) {
+      if (err.message?.includes("CONTENT_FLAGGED") || err.message?.includes("E005")) throw err;
+      console.warn(`[NB] Variant task failed: ${err.message}`);
+      return null;
+    }
+  };
+
+  const results = await Promise.all([makeTask(), makeTask(), makeTask(), makeTask()]);
+  const urls = results.filter((u): u is string => !!u);
+
+  if (urls.length === 0) {
+    throw new Error("CONTENT_FLAGGED: все 4 NB варианта вернули ошибку контента");
+  }
+
+  if (onTaskCreated) onTaskCreated("nb-batch");
+  console.log(`[NB] Got ${urls.length}/4 variants`);
+  return urls;
+}
+
 export async function generateImageMidjourney(
   prompt: string,
   speed: "relaxed" | "fast" | "turbo" = "relaxed",
