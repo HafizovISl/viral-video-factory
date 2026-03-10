@@ -4349,11 +4349,27 @@ ${presetsText}
         return dp[m][n];
       };
 
-      const wordsMatch = (nameWord: string, transcriptWord: string): boolean => {
+      const wordsMatch = (nameWord: string, transcriptWord: string, loose = false): boolean => {
         if (!transcriptWord) return false;
         if (transcriptWord.includes(nameWord) || nameWord.includes(transcriptWord)) return true;
-        const maxDist = nameWord.length <= 4 ? 0 : nameWord.length <= 6 ? 1 : 2;
+        const maxDist = loose
+          ? Math.max(2, Math.floor(nameWord.length / 3))
+          : (nameWord.length <= 4 ? 0 : nameWord.length <= 6 ? 1 : 2);
         return levenshtein(nameWord, transcriptWord) <= maxDist;
+      };
+
+      // Try to match all nameWords in order within a transcript window
+      const tryMatchWindow = (nameWords: string[], windowWords: string[], loose = false): boolean => {
+        let wIdx = 0;
+        for (let nIdx = 0; nIdx < nameWords.length; ) {
+          if (wIdx >= windowWords.length) return false;
+          if (wordsMatch(nameWords[nIdx], windowWords[wIdx], loose)) {
+            nIdx++;
+          }
+          wIdx++;
+          if (nIdx === nameWords.length) return true;
+        }
+        return false;
       };
 
       const timings: Record<string, { start: number; end: number; wordIndex: number }> = {};
@@ -4361,38 +4377,46 @@ ${presetsText}
       for (const opt of options) {
         const nameLower = (opt.name || "").toLowerCase().trim();
         const nameWords = nameLower.split(/\s+/).filter(Boolean);
-
-        // Try window of exact size first, then +1/-1 to handle Whisper inserting/dropping words
         let found = false;
-        for (let windowSize = nameWords.length; windowSize <= nameWords.length + 1 && !found; windowSize++) {
+
+        // Strategy 1: strict fuzzy match (all words, window size = nameWords.length to +2)
+        // Strategy 2: loose fuzzy match (larger edit distance tolerance)
+        // Strategy 3: first-word-only match (fallback when second word is unrecognizable)
+        const strategies: Array<{ loose: boolean; windowExtra: number; firstWordOnly: boolean }> = [
+          { loose: false, windowExtra: 0, firstWordOnly: false },
+          { loose: false, windowExtra: 2, firstWordOnly: false },
+          { loose: true,  windowExtra: 2, firstWordOnly: false },
+          { loose: true,  windowExtra: 0, firstWordOnly: true  }, // match just first word
+        ];
+
+        for (const strat of strategies) {
+          if (found) break;
+          const checkNameWords = strat.firstWordOnly && nameWords.length > 1
+            ? [nameWords[0]]
+            : nameWords;
+          const maxWindow = checkNameWords.length + strat.windowExtra;
+
           for (let i = searchFrom; i < words.length && !found; i++) {
-            const windowWords = words.slice(i, i + windowSize).map(w => w.word.toLowerCase().replace(/[.,!?«»]/g, "").trim());
-            // Try to match all name words within the window (in order, allowing gaps)
-            let wIdx = 0;
-            let matchedAll = false;
-            for (let nIdx = 0; nIdx < nameWords.length && wIdx < windowWords.length; ) {
-              if (wordsMatch(nameWords[nIdx], windowWords[wIdx])) {
-                nIdx++;
-                wIdx++;
-                if (nIdx === nameWords.length) { matchedAll = true; break; }
-              } else {
-                wIdx++;
-              }
-            }
-            if (matchedAll) {
+            const windowWords = words.slice(i, i + maxWindow).map(w =>
+              w.word.toLowerCase().replace(/[.,!?«»—]/g, "").trim()
+            );
+            if (tryMatchWindow(checkNameWords, windowWords, strat.loose)) {
               timings[opt.id] = {
                 start: words[i].start,
-                end: words[Math.min(i + windowSize - 1, words.length - 1)].end,
+                end: words[Math.min(i + maxWindow - 1, words.length - 1)].end,
                 wordIndex: i,
               };
-              searchFrom = i + nameWords.length;
+              searchFrom = i + checkNameWords.length;
               found = true;
+              if (strat.firstWordOnly) {
+                console.warn(`[SoupTimings] "${opt.name}" matched by first word only (Whisper may have altered second word)`);
+              }
             }
           }
         }
 
         if (!found) {
-          console.warn(`[SoupTimings] Could not find timing for option "${opt.name}" (searched from word ${searchFrom})`);
+          console.warn(`[SoupTimings] Could not find timing for option "${opt.name}" (searched from word ${searchFrom}/${words.length})`);
         }
       }
 
