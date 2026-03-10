@@ -4427,11 +4427,16 @@ ${presetsText}
         // Strategy 1: strict fuzzy match (all words, window size = nameWords.length to +2)
         // Strategy 2: loose fuzzy match (larger edit distance tolerance)
         // Strategy 3: first-word-only match (fallback when second word is unrecognizable)
-        const strategies: Array<{ loose: boolean; windowExtra: number; firstWordOnly: boolean }> = [
+        // Strategy 4: full-transcript search from 0 (Whisper may have placed word earlier)
+        // Strategy 5: first-word prefix match (first 3+ chars) - for foreign loanwords
+        const strategies: Array<{ loose: boolean; windowExtra: number; firstWordOnly: boolean; fromZero?: boolean; prefixOnly?: boolean }> = [
           { loose: false, windowExtra: 0, firstWordOnly: false },
           { loose: false, windowExtra: 2, firstWordOnly: false },
           { loose: true,  windowExtra: 2, firstWordOnly: false },
-          { loose: true,  windowExtra: 0, firstWordOnly: true  }, // match just first word
+          { loose: true,  windowExtra: 0, firstWordOnly: true  },
+          { loose: true,  windowExtra: 2, firstWordOnly: false, fromZero: true },
+          { loose: true,  windowExtra: 0, firstWordOnly: true,  fromZero: true },
+          { loose: true,  windowExtra: 2, firstWordOnly: false, prefixOnly: true },
         ];
 
         for (const strat of strategies) {
@@ -4440,22 +4445,47 @@ ${presetsText}
             ? [nameWords[0]]
             : nameWords;
           const maxWindow = checkNameWords.length + strat.windowExtra;
+          const startFrom = strat.fromZero ? 0 : searchFrom;
 
-          for (let i = searchFrom; i < words.length && !found; i++) {
+          // prefix-only: check that transcript word starts with first 3+ chars of name word
+          const prefixMatch = (nameWord: string, transcriptWord: string): boolean => {
+            const pfx = nameWord.slice(0, Math.max(3, Math.floor(nameWord.length * 0.6)));
+            return transcriptWord.startsWith(pfx);
+          };
+
+          const checkFn = strat.prefixOnly
+            ? (nw: string, tw: string) => prefixMatch(nw, tw)
+            : (nw: string, tw: string, loose: boolean) => wordsMatch(nw, tw, loose);
+
+          for (let i = startFrom; i < words.length && !found; i++) {
             const windowWords = words.slice(i, i + maxWindow).map(w =>
               w.word.toLowerCase().replace(/[.,!?«»—]/g, "").trim()
             );
-            if (tryMatchWindow(checkNameWords, windowWords, strat.loose)) {
+            const matchFn = strat.prefixOnly
+              ? (nws: string[], wws: string[]) => {
+                  let wIdx = 0;
+                  for (let nIdx = 0; nIdx < nws.length; ) {
+                    if (wIdx >= wws.length) return false;
+                    if (prefixMatch(nws[nIdx], wws[wIdx])) nIdx++;
+                    wIdx++;
+                    if (nIdx === nws.length) return true;
+                  }
+                  return false;
+                }
+              : (nws: string[], wws: string[]) => tryMatchWindow(nws, wws, strat.loose);
+
+            if (matchFn(checkNameWords, windowWords)) {
               timings[opt.id] = {
                 start: words[i].start,
                 end: words[Math.min(i + maxWindow - 1, words.length - 1)].end,
                 wordIndex: i,
               };
-              searchFrom = i + checkNameWords.length;
-              found = true;
-              if (strat.firstWordOnly) {
-                console.warn(`[SoupTimings] "${opt.name}" matched by first word only (Whisper may have altered second word)`);
+              if (!strat.fromZero || i >= searchFrom) {
+                searchFrom = i + checkNameWords.length;
               }
+              found = true;
+              const stratLabel = strat.prefixOnly ? "prefix" : strat.firstWordOnly ? "first-word" : strat.fromZero ? "full-scan" : "normal";
+              console.log(`[SoupTimings] "${opt.name}" matched by strategy: ${stratLabel} at word ${i} (t=${words[i].start.toFixed(2)}s)`);
             }
           }
         }
@@ -5997,14 +6027,15 @@ async function soupAssembleProcess(projectId: number) {
     await storage.updateSoupProductionStatus(projectId, { progress: 5, currentStep: "Скачиваю видео..." });
 
     const FADE = 0.3;
-    const SOURCE_DURATION = 4.0;
+    const SOURCE_DURATION = 6.0;
 
     // Download all videos using native fetch
     const segmentPaths: string[] = [];
     for (let i = 0; i < readyOptions.length; i++) {
       const opt = readyOptions[i];
       const destPath = path.join(tempDir, `seg_${i}.mp4`);
-      const response = await fetch(opt.video_url);
+      const absoluteVideoUrl = opt.video_url.startsWith("http") ? opt.video_url : `${getServerBaseUrl()}${opt.video_url}`;
+      const response = await fetch(absoluteVideoUrl);
       if (!response.ok) throw new Error(`Failed to download video ${i + 1}: ${response.status}`);
       const buffer = Buffer.from(await response.arrayBuffer());
       fs.writeFileSync(destPath, buffer);
