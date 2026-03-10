@@ -5102,12 +5102,17 @@ async function assembleVideoProcess(
 
     console.log(`[Assembly] Assembling ${validPairs.length} out of ${frames.length} frames`);
 
-    const totalSteps = validPairs.length + 5;
-    let currentStepNum = 0;
+    // Progress phases:
+    //  5-25%  → downloading videos
+    // 25-72%  → trimming each clip
+    // 72-82%  → concatenating
+    // 82-98%  → final FFmpeg audio overlay (tracked by FFmpeg timemark)
+    const totalTrimSteps = validPairs.length; // will be updated once processingPairs is known
+    let trimStepNum = 0;
 
-    const updateProgress = async (step: string) => {
-      currentStepNum++;
-      const pct = Math.floor((currentStepNum / totalSteps) * 100);
+    const updateTrimProgress = async (step: string) => {
+      trimStepNum++;
+      const pct = 25 + Math.floor((trimStepNum / Math.max(totalTrimSteps, 1)) * 47);
       await storage.updateProductionStatus(projectId, {
         progress: pct,
         currentStep: step,
@@ -5135,12 +5140,23 @@ async function assembleVideoProcess(
       }
     }
     console.log(`[Assembly] Downloading ${uniqueUrlsToDownload.size} unique videos in parallel...`);
+    await storage.updateProductionStatus(projectId, {
+      progress: 5,
+      currentStep: `Скачивание видео (0/${uniqueUrlsToDownload.size})...`,
+    });
+    let downloadedCount = 0;
     await Promise.all(Array.from(uniqueUrlsToDownload.entries()).map(async ([fullVideoUrl, downloadPath]) => {
       console.log(`[Assembly] Downloading: ${fullVideoUrl.slice(0, 80)}`);
       const response = await fetch(fullVideoUrl);
       if (!response.ok) throw new Error(`Failed to download video (HTTP ${response.status})`);
       const buffer = Buffer.from(await response.arrayBuffer());
       fs.writeFileSync(downloadPath, buffer);
+      downloadedCount++;
+      const dlPct = 5 + Math.floor((downloadedCount / uniqueUrlsToDownload.size) * 20);
+      await storage.updateProductionStatus(projectId, {
+        progress: dlPct,
+        currentStep: `Скачивание видео (${downloadedCount}/${uniqueUrlsToDownload.size})...`,
+      });
     }));
     // For looped frames, copy the source file to the expected path
     for (const pair of validPairs) {
@@ -5307,7 +5323,7 @@ async function assembleVideoProcess(
         }
       }
 
-      await updateProgress(`Обрезка и переходы ${i + 1}/${processingPairs.length}...`);
+      await updateTrimProgress(`Обрезка и переходы ${i + 1}/${processingPairs.length}...`);
     }
 
     const fileListContent = processingPairs
@@ -5318,12 +5334,16 @@ async function assembleVideoProcess(
 
     const combinedPath = path.join(tempDir, "combined.mp4");
     // Re-encode at concat stage to prevent PTS drift (timestamps misalignment across segments)
+    await storage.updateProductionStatus(projectId, {
+      progress: 72,
+      currentStep: `Склейка ${processingPairs.length} клипов (займёт ~1 мин)...`,
+    });
     await new Promise<void>((resolve, reject) => {
       ffmpeg()
         .input(fileListPath)
         .inputOptions(["-f", "concat", "-safe", "0", "-fflags", "+genpts"])
         .outputOptions([
-          "-c:v", "libx264", "-preset", "fast", "-crf", "23",
+          "-c:v", "libx264", "-preset", "ultrafast", "-crf", "23",
           "-c:a", "aac", "-b:a", "192k",
           "-vsync", "cfr", "-async", "1",
           "-pix_fmt", "yuv420p", "-r", "30",
@@ -5333,7 +5353,7 @@ async function assembleVideoProcess(
         .on("error", (err: any) => reject(err))
         .run();
     });
-    await updateProgress("Склейка всех видео...");
+    await storage.updateProductionStatus(projectId, { progress: 82, currentStep: "Склейка всех видео готова..." });
 
     const outputDir = `/tmp/outputs/project_${projectId}`;
     if (!fs.existsSync(outputDir)) {
@@ -5345,7 +5365,7 @@ async function assembleVideoProcess(
     const globalFadeOut = Math.max(0, totalDuration - 0.7);
     const videoPostFilter = `fade=in:st=0:d=${globalFadeIn},fade=out:st=${globalFadeOut.toFixed(2)}:d=0.7,vignette=angle=PI/5`;
 
-    await updateProgress("Финальная обработка видео...");
+    await storage.updateProductionStatus(projectId, { progress: 83, currentStep: "Наложение аудио и финальная обработка..." });
 
     const parseFfmpegTimemark = (timemark: string): number => {
       const parts = timemark.split(":");
@@ -5416,12 +5436,12 @@ async function assembleVideoProcess(
           .run();
       });
     }
-    await updateProgress("Наложение аудио...");
+    await storage.updateProductionStatus(projectId, { progress: 96, currentStep: "Аудио наложено, сохранение..." });
 
     const stats = fs.statSync(finalPath);
     const fileSizeMB = parseFloat((stats.size / (1024 * 1024)).toFixed(1));
 
-    await updateProgress("Сохранение видео...");
+    await storage.updateProductionStatus(projectId, { progress: 97, currentStep: "Сохранение видео в хранилище..." });
     let storedPath = finalPath;
     try {
       const storageKey = `videos/project_${projectId}/final_video.mp4`;
