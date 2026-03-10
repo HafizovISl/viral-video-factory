@@ -104,28 +104,105 @@ async function resolveNbStyleRefUrl(imageUrl: string, label = "ref"): Promise<st
   return null;
 }
 
-// Uses Claude Haiku to rewrite an image prompt that triggered MJ content policy.
-// Strips problematic content (death imagery, occult symbols, extreme violence, gore)
-// while preserving the visual composition, lighting, characters and cinematic quality.
-async function rewritePromptForMjSafety(originalPrompt: string): Promise<string> {
+// Pre-sanitizes an image prompt to replace known content-filter trigger words BEFORE sending to Kie.ai.
+// Handles religious figures, sacred texts, political leaders, and other frequently-flagged terms.
+function preFilterPrompt(prompt: string): string {
+  const replacements: [RegExp, string][] = [
+    // Islamic figures and texts
+    [/\b(prophet\s+)?muhammad\b/gi, "ancient wise figure"],
+    [/\bprophet\s+mohammad\b/gi, "ancient wise figure"],
+    [/\bAllah\b/g, "the divine"],
+    [/\bQuran\b/gi, "ancient manuscript"],
+    [/\bKoran\b/gi, "ancient manuscript"],
+    [/\bMecca\b/gi, "holy ancient city"],
+    [/\bMedina\b/gi, "ancient desert city"],
+    [/\bKaaba\b/gi, "sacred stone structure"],
+    [/\bhadith\b/gi, "ancient sacred writings"],
+    [/\bsharia\b/gi, "ancient religious law"],
+    [/\bfatwa\b/gi, "religious decree"],
+    // Christian figures
+    [/\bJesus\s*Christ\b/gi, "bearded figure in white robes"],
+    [/\bJesus\b/gi, "bearded figure in ancient robes"],
+    [/\bChrist\b/gi, "holy figure in ancient robes"],
+    [/\bVirgin\s+Mary\b/gi, "woman in blue robes"],
+    [/\bMadonna\b/gi, "woman in blue robes with child"],
+    [/\bGod\s+the\s+Father\b/gi, "divine figure with radiant light"],
+    [/\bHoly\s+Spirit\b/gi, "divine radiant light"],
+    [/\bBible\b/gi, "ancient leather-bound scripture"],
+    [/\bGospel\b/gi, "ancient sacred text"],
+    [/\bPope\b/gi, "white-robed religious leader"],
+    [/\bVatican(\s+palace)?\b/gi, "grand Renaissance complex"],
+    [/\bcrucif(ix|ied|ixion)\b/gi, "ancient stone monument"],
+    [/\bcross\b/gi, "ancient stone symbol"],
+    // Jewish figures and texts
+    [/\bMoses(\s+with\s+\w+)?\b/gi, "ancient bearded elder with staff"],
+    [/\bAbraham\b/gi, "ancient patriarch in robes"],
+    [/\bNoah\b/gi, "ancient elder with white beard"],
+    [/\bTorah\b/gi, "ancient scroll with Hebrew script"],
+    [/\bTalmud\b/gi, "ancient sacred manuscript"],
+    [/\bmenorah\b/gi, "ancient branched candelabrum"],
+    [/\bStar\s+of\s+David\b/gi, "six-pointed geometric symbol"],
+    // Hindu figures
+    [/\bGanesha\b/gi, "ornate elephant deity statue"],
+    [/\bShiva\b/gi, "four-armed ancient deity"],
+    [/\bVishnu\b/gi, "blue-skinned ancient deity"],
+    [/\bKrishna\b/gi, "flute-playing ancient deity"],
+    [/\bBrahma\b/gi, "four-faced ancient creator deity"],
+    // Buddhist
+    [/\bBuddha(\s+meditating)?\b/gi, "serene meditating figure"],
+    [/\bDalai\s+Lama\b/gi, "elderly monk in saffron robes"],
+    // General religious sensitivity
+    [/\bholy\s+war\b/gi, "ancient military campaign"],
+    [/\bjihad\b/gi, "ancient spiritual struggle"],
+    [/\b(medieval\s+)?crusade\b/gi, "medieval military campaign"],
+    [/\binfidel\b/gi, "non-believer"],
+    [/\bheretic\b/gi, "dissenter"],
+  ];
+
+  let result = prompt;
+  for (const [pattern, replacement] of replacements) {
+    result = result.replace(pattern, replacement);
+  }
+  return result;
+}
+
+// Uses Claude Haiku to rewrite an image prompt that triggered content policy.
+// Handles violence/gore/occult AND religious/political sensitive content.
+// Preserves visual composition, lighting, characters and cinematic quality.
+async function rewritePromptForSafety(originalPrompt: string, context: "mj" | "nb" = "nb"): Promise<string> {
   const anthropic = new Anthropic({ apiKey: process.env.CLAUDE_API_KEY });
   const resp = await anthropic.messages.create({
     model: "claude-haiku-4-5",
-    max_tokens: 400,
-    system: `You are an expert at rewriting image prompts for Midjourney so they pass content moderation.
-Rules:
-- Remove or soften references to: death, corpses, skulls, blood, gore, extreme violence, occult symbols, dark rituals, suffering, agony, hell, demons
-- Replace with neutral equivalents: "ancient symbols" instead of "occult sigils", "dramatic lighting" instead of "hellfire", "weathered stone" instead of "bones"
-- Keep: artistic style, composition, lighting quality, characters, cinematic atmosphere, color palette
-- Keep ALL technical MJ tags (9:16, cinematic, illustration, etc.)
-- Output ONLY the rewritten prompt, no explanation`,
+    max_tokens: 500,
+    system: `You are an expert at rewriting image generation prompts so they pass AI content moderation filters.
+
+The following types of content are typically blocked:
+1. Religious figures named directly: Muhammad, Jesus, Allah, Moses, Buddha, etc.
+2. Sacred texts by name: Quran, Bible, Torah
+3. Graphic violence: death, blood, gore, corpses, skulls
+4. Occult: demons, rituals, satanic symbols, hellfire
+5. Sensitive political figures and events
+
+Rewriting rules:
+- Replace religious figures with VISUAL descriptions: "ancient wise figure in desert robes" instead of "Prophet Muhammad", "bearded man in white ancient robes" instead of "Jesus Christ", "serene meditating figure" instead of "Buddha"
+- Replace sacred texts with descriptions: "ancient handwritten manuscript with golden ornaments" instead of "Quran", "leather-bound ancient scripture" instead of "Bible"
+- Replace religious buildings with descriptions: "ornate domed building with minarets" instead of "mosque", "grand stone cathedral with flying buttresses" instead of "church"
+- Replace violence with: "ancient monument" instead of "skull", "dramatic storm clouds" instead of "hellfire", "battle aftermath" instead of "massacre"
+- Keep ALL visual/artistic elements: composition, lighting, cinematic style, color palette, atmosphere
+- Keep ALL technical tags: --ar 9:16, cinematic, illustration, digital art, etc.
+- Output ONLY the rewritten prompt, no explanation, no commentary`,
     messages: [{
       role: "user",
-      content: `Rewrite this Midjourney prompt to pass content moderation while keeping the visual style:\n\n${originalPrompt}`
+      content: `Rewrite this ${context === "mj" ? "Midjourney" : "image generation"} prompt to pass content moderation while keeping the exact same visual scene:\n\n${originalPrompt}`
     }]
   });
-  const text = resp.content[0].type === "text" ? resp.content[0].text.trim() : originalPrompt;
+  const text = resp.content[0].type === "text" ? resp.content[0].text.trim() : preFilterPrompt(originalPrompt);
   return text;
+}
+
+// Legacy alias — kept for backwards compatibility with existing call sites
+async function rewritePromptForMjSafety(originalPrompt: string): Promise<string> {
+  return rewritePromptForSafety(originalPrompt, "mj");
 }
 
 // Downloads a MJ CDN URL (ephemeral) and persists it to GCS as a permanent project image URL.
@@ -4462,7 +4539,12 @@ async function generateImagesProcess(projectId: number) {
         return;
       }
 
-      const prompt = getImagePrompt(i);
+      const rawPrompt = getImagePrompt(i);
+      // Pre-filter to replace religious/political/sensitive trigger words before any API call
+      const prompt = preFilterPrompt(rawPrompt);
+      if (prompt !== rawPrompt) {
+        console.log(`[Image ${i + 1}/${totalScenes}] Pre-filtered prompt (sensitive content detected)`);
+      }
 
       if (useMidjourney) {
         // MJ retry strategy: 1) full prompt+sref, 2) no sref, 3) simplified prompt
@@ -4471,7 +4553,7 @@ async function generateImagesProcess(projectId: number) {
           ...(selectedSrefCode ? [{ label: "no-sref", sref: undefined as undefined }] : []),
           {
             label: "simplified",
-            promptOverride: prompt.slice(0, 200).replace(/,\s*$/, "") +
+            promptOverride: preFilterPrompt(prompt.slice(0, 200).replace(/,\s*$/, "")) +
               ", STRICTLY 9:16 VERTICAL portrait orientation, cinematic illustration, dark atmospheric style, highly detailed",
           },
         ];
@@ -4546,13 +4628,19 @@ async function generateImagesProcess(projectId: number) {
       const onNbTaskCreated = (tid: string) => {
         if (!nbTaskSaved) { nbTaskSaved = true; saveTaskId(i, tid, "nb").catch(e => console.warn("[saveTaskId]", e.message)); }
       };
+      // Pre-filter prompt to replace known content-trigger words (religious figures, sacred texts, etc.)
+      let activePrompt = preFilterPrompt(enforcePromptRules(prompt));
+      if (activePrompt !== enforcePromptRules(prompt)) {
+        console.log(`[Image ${i + 1}/${totalScenes}] Pre-filtered prompt (religious/sensitive content detected)`);
+      }
+      let contentFlagRewrite = false;
       for (let attempt = 0; attempt <= MAX_RETRIES + VISION_RETRIES; attempt++) {
         if (isCancelled()) return;
         try {
-          const url = await generateImage(prompt, "9:16", activeRefImages, onNbTaskCreated);
+          const url = await generateImage(activePrompt, "9:16", activeRefImages, onNbTaskCreated);
 
           // Claude Vision quality check
-          const review = await reviewImageQuality(url, prompt);
+          const review = await reviewImageQuality(url, activePrompt);
           const flags = [
             review.hasCaptionText ? "⚠️ caption text" : null,
             review.isGeneric ? "⚠️ generic scene" : null,
@@ -4571,6 +4659,19 @@ async function generateImagesProcess(projectId: number) {
           console.log(`[Image ${i + 1}/${totalScenes}] ✓ Done (score: ${review.score})${attempt > 0 ? ` after ${attempt + 1} attempts` : ""}`);
           return;
         } catch (err: any) {
+          const isContentFlagged = err.message?.includes("CONTENT_FLAGGED") || err.message?.includes("E005") || err.message?.toLowerCase().includes("flagged as sensitive");
+          if (isContentFlagged && !contentFlagRewrite) {
+            console.warn(`[Image ${i + 1}/${totalScenes}] NB content flagged (E005) — asking Claude to rewrite prompt`);
+            try {
+              activePrompt = await rewritePromptForSafety(prompt, "nb");
+              console.log(`[Image ${i + 1}/${totalScenes}] Claude-rewritten: ${activePrompt.slice(0, 150)}`);
+              contentFlagRewrite = true;
+              attempt--;
+              continue;
+            } catch (rewriteErr: any) {
+              console.warn(`[Image ${i + 1}/${totalScenes}] Claude rewrite failed: ${rewriteErr.message}`);
+            }
+          }
           const isRefDownloadError = activeRefImages.length > 0 &&
             (err.message?.includes("failed to download") || err.message?.includes("get file base64"));
           if (isRefDownloadError) {
