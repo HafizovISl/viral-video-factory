@@ -4338,23 +4338,61 @@ ${presetsText}
 
       // Build timing map: for each option, find when its name appears in the transcript
       // Strategy: find word clusters that match each option name (by order of appearance)
+
+      // Levenshtein distance for fuzzy word matching
+      const levenshtein = (a: string, b: string): number => {
+        const m = a.length, n = b.length;
+        const dp = Array.from({ length: m + 1 }, (_, i) => Array.from({ length: n + 1 }, (_, j) => i === 0 ? j : j === 0 ? i : 0));
+        for (let i = 1; i <= m; i++) for (let j = 1; j <= n; j++) {
+          dp[i][j] = a[i-1] === b[j-1] ? dp[i-1][j-1] : 1 + Math.min(dp[i-1][j], dp[i][j-1], dp[i-1][j-1]);
+        }
+        return dp[m][n];
+      };
+
+      const wordsMatch = (nameWord: string, transcriptWord: string): boolean => {
+        if (!transcriptWord) return false;
+        if (transcriptWord.includes(nameWord) || nameWord.includes(transcriptWord)) return true;
+        const maxDist = nameWord.length <= 4 ? 0 : nameWord.length <= 6 ? 1 : 2;
+        return levenshtein(nameWord, transcriptWord) <= maxDist;
+      };
+
       const timings: Record<string, { start: number; end: number; wordIndex: number }> = {};
       let searchFrom = 0;
       for (const opt of options) {
         const nameLower = (opt.name || "").toLowerCase().trim();
         const nameWords = nameLower.split(/\s+/).filter(Boolean);
-        // Slide window through transcript words
-        for (let i = searchFrom; i < words.length; i++) {
-          const windowWords = words.slice(i, i + nameWords.length).map(w => w.word.toLowerCase().replace(/[.,!?]/g, "").trim());
-          if (nameWords.every((nw, idx) => windowWords[idx]?.includes(nw) || windowWords[idx] === nw)) {
-            timings[opt.id] = {
-              start: words[i].start,
-              end: words[Math.min(i + nameWords.length - 1, words.length - 1)].end,
-              wordIndex: i,
-            };
-            searchFrom = i + nameWords.length;
-            break;
+
+        // Try window of exact size first, then +1/-1 to handle Whisper inserting/dropping words
+        let found = false;
+        for (let windowSize = nameWords.length; windowSize <= nameWords.length + 1 && !found; windowSize++) {
+          for (let i = searchFrom; i < words.length && !found; i++) {
+            const windowWords = words.slice(i, i + windowSize).map(w => w.word.toLowerCase().replace(/[.,!?«»]/g, "").trim());
+            // Try to match all name words within the window (in order, allowing gaps)
+            let wIdx = 0;
+            let matchedAll = false;
+            for (let nIdx = 0; nIdx < nameWords.length && wIdx < windowWords.length; ) {
+              if (wordsMatch(nameWords[nIdx], windowWords[wIdx])) {
+                nIdx++;
+                wIdx++;
+                if (nIdx === nameWords.length) { matchedAll = true; break; }
+              } else {
+                wIdx++;
+              }
+            }
+            if (matchedAll) {
+              timings[opt.id] = {
+                start: words[i].start,
+                end: words[Math.min(i + windowSize - 1, words.length - 1)].end,
+                wordIndex: i,
+              };
+              searchFrom = i + nameWords.length;
+              found = true;
+            }
           }
+        }
+
+        if (!found) {
+          console.warn(`[SoupTimings] Could not find timing for option "${opt.name}" (searched from word ${searchFrom})`);
         }
       }
 
