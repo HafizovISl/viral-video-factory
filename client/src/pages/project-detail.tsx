@@ -332,7 +332,8 @@ export default function ProjectDetail() {
           scenesCount={timings?.frameCount || scenes.length}
           projectId={projectId!}
           onGenerateVideos={() => generateVideosMutation.mutate()}
-          isPending={generateVideosMutation.isPending}
+          onRegenerateImages={() => generateImagesMutation.mutate()}
+          isPending={generateVideosMutation.isPending || generateImagesMutation.isPending}
         />
       )}
 
@@ -1337,12 +1338,14 @@ function ImagesReadySection({
   scenesCount,
   projectId,
   onGenerateVideos,
+  onRegenerateImages,
   isPending,
 }: {
   images: string[];
   scenesCount: number;
   projectId: number;
   onGenerateVideos: () => void;
+  onRegenerateImages: () => void;
   isPending: boolean;
 }) {
   const { toast } = useToast();
@@ -1450,6 +1453,21 @@ function ImagesReadySection({
           </div>
         </CardContent>
       </Card>
+
+      <Button
+        onClick={onRegenerateImages}
+        disabled={isPending}
+        variant="outline"
+        className="w-full"
+        data-testid="button-regenerate-all-images"
+      >
+        {isPending ? (
+          <Loader2 className="h-4 w-4 mr-2 animate-spin" />
+        ) : (
+          <ImageIcon className="h-4 w-4 mr-2" />
+        )}
+        Перегенерировать все изображения
+      </Button>
 
       <Button
         onClick={onGenerateVideos}
