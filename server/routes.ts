@@ -4066,9 +4066,9 @@ ${presetsText}
       const project = await storage.getSoupProject(Number(projectId));
       if (!project) return res.status(404).json({ message: "Проект не найден" });
       const options = (project.options as any[]) || [];
-      const script = await generateSoupVoiceoverScript(project.hook, project.cta, options);
-      await storage.updateSoupProject(project.id, { voiceoverScript: script });
-      res.json({ success: true, script });
+      const result = await generateSoupVoiceoverScript(project.hook, project.cta, options);
+      await storage.updateSoupProject(project.id, { voiceoverScript: result.text });
+      res.json({ success: true, script: result.text, ssml: result.ssml, timings: result.timings });
     } catch (e: any) { res.status(500).json({ message: e.message }); }
   });
 
@@ -4097,19 +4097,24 @@ ${presetsText}
       const option = options.find(o => o.id === optionId);
       if (!option) return res.status(404).json({ message: "Вариант не найден" });
       const imageGenerator = project.imageGenerator || "nano_banana";
-      let imageUrl: string;
+      const prompt1 = option.image_prompt_1 || option.image_prompt || "";
+      const prompt2 = option.image_prompt_2 || option.image_prompt || "";
+      let url1: string, url2: string;
       if (imageGenerator === "midjourney") {
         const speed = project.mjSpeed || "relaxed";
         const sref = project.selectedSrefCode ? ` --sref ${project.selectedSrefCode}` : "";
-        const mjPrompt = `${option.image_prompt}${sref} --ar 9:16`;
-        const mjResult = await generateImageMidjourneyAll(mjPrompt, speed);
-        imageUrl = mjResult.images[0];
+        const [r1, r2] = await Promise.all([
+          generateImageMidjourneyAll(`${prompt1}${sref} --ar 9:16`, speed),
+          generateImageMidjourneyAll(`${prompt2}${sref} --ar 9:16`, speed),
+        ]);
+        url1 = r1.images[0];
+        url2 = r2.images[0];
       } else {
-        imageUrl = await generateImage(option.image_prompt);
+        [url1, url2] = await Promise.all([generateImage(prompt1), generateImage(prompt2)]);
       }
-      const updatedOptions = options.map(o => o.id === optionId ? { ...o, image_url: imageUrl } : o);
+      const updatedOptions = options.map(o => o.id === optionId ? { ...o, image_url_1: url1, image_url_2: url2 } : o);
       const updated = await storage.updateSoupProject(project.id, { options: updatedOptions });
-      res.json({ success: true, imageUrl, project: updated });
+      res.json({ success: true, image_url_1: url1, image_url_2: url2, project: updated });
     } catch (e: any) { res.status(500).json({ message: e.message }); }
   });
 
@@ -4129,13 +4134,65 @@ ${presetsText}
     } catch (e: any) { res.status(500).json({ message: e.message }); }
   });
 
+  // ── Whisper timing analysis ─────────────────────────────────────────────
+  app.post("/api/soup/analyze-timings", async (req, res) => {
+    try {
+      const { projectId } = req.body;
+      const project = await storage.getSoupProject(Number(projectId));
+      if (!project) return res.status(404).json({ message: "Проект не найден" });
+      if (!project.audio) return res.status(400).json({ message: "Аудио не загружено" });
+
+      const audioBuffer = fs.readFileSync(project.audio as string);
+      const audioFile = new File([audioBuffer], "audio.mp3", { type: "audio/mpeg" });
+
+      const transcript = await openai.audio.transcriptions.create({
+        file: audioFile,
+        model: "whisper-1",
+        response_format: "verbose_json",
+        timestamp_granularities: ["word"],
+        language: "ru",
+      });
+
+      const words: Array<{ word: string; start: number; end: number }> = (transcript as any).words || [];
+      const options: any[] = (project.options as any[]) || [];
+
+      // Build timing map: for each option, find when its name appears in the transcript
+      // Strategy: find word clusters that match each option name (by order of appearance)
+      const timings: Record<string, { start: number; end: number; wordIndex: number }> = {};
+      let searchFrom = 0;
+      for (const opt of options) {
+        const nameLower = (opt.name || "").toLowerCase().trim();
+        const nameWords = nameLower.split(/\s+/).filter(Boolean);
+        // Slide window through transcript words
+        for (let i = searchFrom; i < words.length; i++) {
+          const windowWords = words.slice(i, i + nameWords.length).map(w => w.word.toLowerCase().replace(/[.,!?]/g, "").trim());
+          if (nameWords.every((nw, idx) => windowWords[idx]?.includes(nw) || windowWords[idx] === nw)) {
+            timings[opt.id] = {
+              start: words[i].start,
+              end: words[Math.min(i + nameWords.length - 1, words.length - 1)].end,
+              wordIndex: i,
+            };
+            searchFrom = i + nameWords.length;
+            break;
+          }
+        }
+      }
+
+      await storage.updateSoupProject(projectId, { audioTimings: { words, timings } });
+      res.json({ success: true, words: words.length, timings });
+    } catch (e: any) {
+      console.error("[SoupTimings]", e.message);
+      res.status(500).json({ message: e.message });
+    }
+  });
+
   app.post("/api/soup/generate-videos", async (req, res) => {
     try {
       const { projectId } = req.body;
       const project = await storage.getSoupProject(Number(projectId));
       if (!project) return res.status(404).json({ message: "Проект не найден" });
       const options: any[] = (project.options as any[]) || [];
-      const readyOptions = options.filter(o => o.image_url);
+      const readyOptions = options.filter(o => o.image_url_1 || o.image_url);
       if (readyOptions.length === 0) return res.status(400).json({ message: "Нет изображений для анимации" });
       await storage.updateSoupProject(project.id, { status: "videos_generating" });
       let ps = await storage.getSoupProductionStatus(project.id);
@@ -5377,53 +5434,67 @@ async function soupGenerateImagesProcess(projectId: number) {
     if (!project) return;
     const options: any[] = (project.options as any[]) || [];
     const total = options.length;
+    // Each option = 2 images (before + after). Total image count = total * 2.
     let done = 0;
+    const totalImages = total * 2;
 
     const imageGenerator = project.imageGenerator || "nano_banana";
 
+    // Generate BOTH images for one option sequentially (prompt_1 then prompt_2)
     const generateOne = async (option: any) => {
       try {
-        let imageUrl: string;
+        const prompt1 = option.image_prompt_1 || option.image_prompt || "";
+        const prompt2 = option.image_prompt_2 || option.image_prompt || "";
+
+        let url1: string, url2: string;
         if (imageGenerator === "midjourney") {
           const speed = project.mjSpeed || "relaxed";
           const sref = project.selectedSrefCode ? ` --sref ${project.selectedSrefCode}` : "";
-          const mjPrompt = `${option.image_prompt}${sref} --ar 9:16`;
-          const mjResult = await generateImageMidjourneyAll(mjPrompt, speed);
-          imageUrl = mjResult.images[0];
+          const r1 = await generateImageMidjourneyAll(`${prompt1}${sref} --ar 9:16`, speed);
+          url1 = r1.images[0];
+          done++;
+          await storage.updateSoupProductionStatus(projectId, { progress: Math.round((done / totalImages) * 100), imagesGenerated: done, currentStep: `Вариант ${option.id}: фото 1 готово` });
+          const r2 = await generateImageMidjourneyAll(`${prompt2}${sref} --ar 9:16`, speed);
+          url2 = r2.images[0];
         } else {
-          imageUrl = await generateImage(option.image_prompt);
+          url1 = await generateImage(prompt1);
+          done++;
+          await storage.updateSoupProductionStatus(projectId, { progress: Math.round((done / totalImages) * 100), imagesGenerated: done, currentStep: `Вариант ${option.id}: фото 1 готово` });
+          url2 = await generateImage(prompt2);
         }
-        // Patch the option in-place (re-read from DB each time to avoid race)
+
+        // Patch option in DB (re-read to avoid race)
         const current = await storage.getSoupProject(projectId);
         if (!current) return;
         const currentOptions: any[] = (current.options as any[]) || [];
-        const patched = currentOptions.map(o => o.id === option.id ? { ...o, image_url: imageUrl } : o);
+        const patched = currentOptions.map(o => o.id === option.id ? { ...o, image_url_1: url1, image_url_2: url2 } : o);
         await storage.updateSoupProject(projectId, { options: patched });
         done++;
-        const pct = Math.round((done / total) * 100);
         await storage.updateSoupProductionStatus(projectId, {
-          progress: pct,
+          progress: Math.round((done / totalImages) * 100),
           imagesGenerated: done,
-          currentStep: `Изображение ${done}/${total} готово`,
+          currentStep: `Вариант ${option.id}: оба фото готовы`,
         });
       } catch (e: any) {
         console.error(`[SoupImages] Option ${option.id} failed:`, e.message);
-        done++;
+        done += 2;
       }
     };
 
+    // 3 concurrent for NB (generates 2 per option = 6 requests in parallel max), 1 for MJ
     const imageTasks = options.map(option => () => generateOne(option));
     await runConcurrent(imageTasks, imageGenerator === "midjourney" ? 1 : 3, imageGenerator === "midjourney" ? 15000 : 30000);
 
     const finalProject = await storage.getSoupProject(projectId);
     const finalOptions: any[] = (finalProject?.options as any[]) || [];
-    const allHaveImages = finalOptions.every(o => o.image_url);
-    await storage.updateSoupProject(projectId, { status: allHaveImages ? "images_ready" : "images_ready" });
+    const readyCount = finalOptions.filter(o => o.image_url_1 && o.image_url_2).length;
+    await storage.updateSoupProject(projectId, { status: "images_ready" });
     await storage.updateSoupProductionStatus(projectId, {
       status: "done",
       progress: 100,
       imagesDone: true,
-      currentStep: `Готово! ${finalOptions.filter(o => o.image_url).length}/${total} изображений`,
+      imagesGenerated: readyCount * 2,
+      currentStep: `Готово! ${readyCount}/${total} вариантов (по 2 фото)`,
     });
   } catch (e: any) {
     console.error("[SoupImages] Process error:", e);
@@ -5437,15 +5508,21 @@ async function soupGenerateVideosProcess(projectId: number) {
     const project = await storage.getSoupProject(projectId);
     if (!project) return;
     const options: any[] = (project.options as any[]) || [];
-    const withImages = options.filter(o => o.image_url);
+    const withImages = options.filter(o => o.image_url_1 || o.image_url);
     const total = withImages.length;
     let done = 0;
 
     const animateOne = async (option: any) => {
       try {
-        const animPrompt = option.animation_prompt || `Subtle atmospheric animation, gentle camera drift, cinematic quality`;
+        const animPrompt = option.animation_prompt || `Smooth cinematic transition, atmospheric motion, camera drift`;
+        // Pass both images: Seedance animates from image_1 (before) to image_2 (after)
+        const imgUrls: string[] = [];
+        if (option.image_url_1) imgUrls.push(option.image_url_1);
+        if (option.image_url_2) imgUrls.push(option.image_url_2);
+        if (imgUrls.length === 0 && option.image_url) imgUrls.push(option.image_url); // backward compat
+        if (imgUrls.length === 0) { done++; return; }
         const taskId = await createVideoTask(
-          [option.image_url],
+          imgUrls,
           animPrompt,
           4
         );
@@ -5521,11 +5598,29 @@ async function soupAssembleProcess(projectId: number) {
 
     await storage.updateSoupProductionStatus(projectId, { progress: 30, currentStep: "Подготовка сегментов..." });
 
-    // Trim/slowmo each segment to its option duration
+    // Compute per-segment durations from Whisper timings if available, fallback to opt.duration
+    const audioTimingsData = (project.audioTimings as any) || {};
+    const wordTimingMap: Record<string, { start: number; end: number }> = audioTimingsData.timings || {};
+    const segmentDurations = readyOptions.map((opt, i) => {
+      const hasNext = i < readyOptions.length - 1;
+      const thisTime = wordTimingMap[opt.id];
+      const nextTime = hasNext ? wordTimingMap[readyOptions[i + 1].id] : null;
+      if (thisTime && nextTime) {
+        // Duration = gap between this option name start and next option name start
+        return Math.min(9, Math.max(3, nextTime.start - thisTime.start));
+      }
+      if (thisTime && !hasNext) {
+        // Last option: use gap from name start to end, or fallback
+        return opt.duration || 5;
+      }
+      return Math.min(7, Math.max(3, opt.duration || 5));
+    });
+
+    // Trim/slowmo each segment to its computed duration
     const trimmedPaths: string[] = [];
     for (let i = 0; i < readyOptions.length; i++) {
       const opt = readyOptions[i];
-      const targetDuration = Math.min(7, Math.max(3, opt.duration || 5));
+      const targetDuration = segmentDurations[i];
       const outPath = path.join(tempDir, `trimmed_${i}.mp4`);
 
       await new Promise<void>((resolve, reject) => {

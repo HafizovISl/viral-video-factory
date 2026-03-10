@@ -4,7 +4,7 @@ import { useQuery, useMutation } from "@tanstack/react-query";
 import {
   Soup, Image, Film, Music, Scissors, Download, RefreshCw, Upload,
   Loader2, CheckCircle, AlertCircle, ChevronDown, ChevronUp, Zap,
-  ArrowLeft, Clock, FileText
+  ArrowLeft, Clock, FileText, Waveform, Activity
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -42,9 +42,11 @@ export default function SoupProjectDetail() {
   const { toast } = useToast();
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [scriptOpen, setScriptOpen] = useState(false);
+  const [ssmlOpen, setSsmlOpen] = useState(false);
   const [imagesOpen, setImagesOpen] = useState(true);
   const [videosOpen, setVideosOpen] = useState(false);
   const [polling, setPolling] = useState(false);
+  const [lastSsml, setLastSsml] = useState<string | null>(null);
 
   const { data: project, isLoading } = useQuery<SoupProject>({
     queryKey: ["/api/soup/projects", projectId],
@@ -85,12 +87,29 @@ export default function SoupProjectDetail() {
   });
 
   const generateScriptMutation = useMutation({
-    mutationFn: async () => { const r = await apiRequest("POST", "/api/soup/generate-script", { projectId }); return r.json(); },
-    onSuccess: () => {
+    mutationFn: async () => {
+      const r = await apiRequest("POST", "/api/soup/generate-script", { projectId });
+      return r.json();
+    },
+    onSuccess: (data: any) => {
       queryClient.invalidateQueries({ queryKey: ["/api/soup/projects", projectId] });
+      if (data.ssml) setLastSsml(data.ssml);
       toast({ title: "Скрипт озвучки готов" });
     },
     onError: (e: any) => toast({ title: e.message || "Ошибка", variant: "destructive" }),
+  });
+
+  const analyzeTimingsMutation = useMutation({
+    mutationFn: async () => {
+      const r = await apiRequest("POST", "/api/soup/analyze-timings", { projectId });
+      return r.json();
+    },
+    onSuccess: (data: any) => {
+      queryClient.invalidateQueries({ queryKey: ["/api/soup/projects", projectId] });
+      const count = Object.keys(data.timings || {}).length;
+      toast({ title: `Тайминг проанализирован: ${count} вариантов найдено` });
+    },
+    onError: (e: any) => toast({ title: e.message || "Ошибка анализа тайминга", variant: "destructive" }),
   });
 
   const assembleMutation = useMutation({
@@ -150,10 +169,13 @@ export default function SoupProjectDetail() {
   }
 
   const options: any[] = (project.options as any[]) || [];
-  const imagesReady = options.filter(o => o.image_url).length;
+  // New format: image_url_1 / image_url_2; fallback to old image_url for compatibility
+  const imagesReady = options.filter(o => o.image_url_1 || o.image_url).length;
   const videosReady = options.filter(o => o.video_url).length;
   const totalOptions = options.length;
   const totalDuration = options.reduce((s, o) => s + (o.duration || 5), 0) + 6;
+  const audioTimings = (project as any).audioTimings as any;
+  const hasTimings = audioTimings?.timings && Object.keys(audioTimings.timings).length > 0;
 
   const isGeneratingImages = project.status === "images_generating";
   const isGeneratingVideos = project.status === "videos_generating";
@@ -243,17 +265,44 @@ export default function SoupProjectDetail() {
                 <><Zap className="h-3.5 w-3.5 mr-2" />Сгенерировать скрипт AI</>
               )}
             </Button>
+
             {project.voiceoverScript && (
-              <Textarea
-                value={project.voiceoverScript}
-                readOnly
-                className="resize-none text-sm min-h-[200px]"
-                data-testid="textarea-voiceover-script"
-              />
+              <div className="space-y-2">
+                <p className="text-xs font-medium text-muted-foreground uppercase tracking-wide">Текст для ElevenLabs:</p>
+                <Textarea
+                  value={project.voiceoverScript}
+                  readOnly
+                  className="resize-none text-sm min-h-[120px]"
+                  data-testid="textarea-voiceover-script"
+                />
+              </div>
             )}
+
+            {/* SSML block */}
+            {lastSsml && (
+              <div className="space-y-2">
+                <button
+                  className="text-xs font-medium text-primary/70 hover:text-primary flex items-center gap-1"
+                  onClick={() => setSsmlOpen(!ssmlOpen)}
+                  data-testid="button-toggle-ssml"
+                >
+                  <Activity className="h-3 w-3" />
+                  SSML с паузами {ssmlOpen ? "▲" : "▼"}
+                </button>
+                {ssmlOpen && (
+                  <Textarea
+                    value={lastSsml}
+                    readOnly
+                    className="resize-none text-xs font-mono min-h-[120px] bg-muted/50"
+                    data-testid="textarea-ssml-script"
+                  />
+                )}
+              </div>
+            )}
+
             {!project.voiceoverScript && (
               <p className="text-xs text-muted-foreground">
-                Нажми «Сгенерировать скрипт» — получишь готовый текст для записи в ElevenLabs
+                Нажми «Сгенерировать скрипт» — получишь готовый текст для записи в ElevenLabs. Паузы между вариантами уже встроены.
               </p>
             )}
           </CardContent>
@@ -275,19 +324,24 @@ export default function SoupProjectDetail() {
         </CardHeader>
         {imagesOpen && (
           <CardContent className="pt-0 space-y-4">
-            <Button
-              onClick={() => generateImagesMutation.mutate()}
-              disabled={!canGenerateImages || generateImagesMutation.isPending || isGeneratingImages}
-              data-testid="button-generate-images"
-            >
-              {isGeneratingImages ? (
-                <><Loader2 className="h-4 w-4 mr-2 animate-spin" />Генерация...</>
-              ) : imagesReady > 0 ? (
-                <><RefreshCw className="h-4 w-4 mr-2" />Перегенерировать все</>
-              ) : (
-                <><Zap className="h-4 w-4 mr-2" />Сгенерировать изображения</>
-              )}
-            </Button>
+            <div className="flex items-center gap-2 flex-wrap">
+              <Button
+                onClick={() => generateImagesMutation.mutate()}
+                disabled={!canGenerateImages || generateImagesMutation.isPending || isGeneratingImages}
+                data-testid="button-generate-images"
+              >
+                {isGeneratingImages ? (
+                  <><Loader2 className="h-4 w-4 mr-2 animate-spin" />Генерация...</>
+                ) : imagesReady > 0 ? (
+                  <><RefreshCw className="h-4 w-4 mr-2" />Перегенерировать все</>
+                ) : (
+                  <><Zap className="h-4 w-4 mr-2" />Сгенерировать изображения</>
+                )}
+              </Button>
+              <p className="text-xs text-muted-foreground">
+                По 2 кадра на вариант (до → после)
+              </p>
+            </div>
 
             {isGeneratingImages && prodStatus && (
               <div className="text-sm text-muted-foreground">
@@ -295,40 +349,62 @@ export default function SoupProjectDetail() {
               </div>
             )}
 
-            {/* Gallery */}
+            {/* Gallery: each option shows before/after pair */}
             {options.length > 0 && (
-              <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3">
+              <div className="space-y-4">
                 {options.map(opt => (
-                  <div key={opt.id} className="relative group" data-testid={`card-option-image-${opt.id}`}>
-                    {opt.image_url ? (
-                      <div className="relative aspect-[9/16] rounded-lg overflow-hidden bg-muted">
-                        <img
-                          src={opt.image_url}
-                          alt={opt.name}
-                          className="w-full h-full object-cover"
-                        />
-                        <div className="absolute inset-0 bg-black/60 opacity-0 group-hover:opacity-100 transition-opacity flex flex-col items-center justify-end gap-2 p-2">
-                          <Button
-                            size="sm"
-                            variant="secondary"
-                            className="w-full text-xs"
-                            onClick={() => regenerateImageMutation.mutate({ optionId: opt.id })}
-                            disabled={regenerateImageMutation.isPending}
-                            data-testid={`button-regen-image-${opt.id}`}
-                          >
-                            <RefreshCw className="h-3 w-3 mr-1" />
-                            Заново
-                          </Button>
+                  <div key={opt.id} className="border border-border/50 rounded-lg p-3" data-testid={`card-option-image-${opt.id}`}>
+                    <div className="flex items-center justify-between mb-2">
+                      <span className="text-sm font-medium">{opt.name}</span>
+                      <span className="text-xs text-muted-foreground">{opt.duration}с</span>
+                    </div>
+                    <div className="grid grid-cols-2 gap-2">
+                      {/* Before image */}
+                      <div className="relative group">
+                        <div className="text-xs text-muted-foreground mb-1 flex items-center gap-1">
+                          <span className="w-1.5 h-1.5 bg-blue-400 rounded-full inline-block" />
+                          До
                         </div>
-                        <div className="absolute bottom-0 left-0 right-0 bg-black/70 px-2 py-1">
-                          <span className="text-white text-xs font-medium truncate block">{opt.name}</span>
-                        </div>
+                        {opt.image_url_1 ? (
+                          <div className="relative aspect-[9/16] rounded overflow-hidden bg-muted">
+                            <img src={opt.image_url_1} alt={`${opt.name} — до`} className="w-full h-full object-cover" />
+                          </div>
+                        ) : (
+                          <div className="aspect-[9/16] rounded bg-muted/50 border-2 border-dashed border-muted-foreground/20 flex items-center justify-center">
+                            <Image className="h-5 w-5 text-muted-foreground/30" />
+                          </div>
+                        )}
                       </div>
-                    ) : (
-                      <div className="aspect-[9/16] rounded-lg bg-muted/50 border-2 border-dashed border-muted-foreground/20 flex flex-col items-center justify-center gap-2 p-2">
-                        <Image className="h-6 w-6 text-muted-foreground/30" />
-                        <span className="text-xs text-muted-foreground text-center line-clamp-2">{opt.name}</span>
-                        <span className="text-xs text-muted-foreground/50">{opt.duration}с</span>
+                      {/* After image */}
+                      <div className="relative group">
+                        <div className="text-xs text-muted-foreground mb-1 flex items-center gap-1">
+                          <span className="w-1.5 h-1.5 bg-green-400 rounded-full inline-block" />
+                          После
+                        </div>
+                        {opt.image_url_2 ? (
+                          <div className="relative aspect-[9/16] rounded overflow-hidden bg-muted">
+                            <img src={opt.image_url_2} alt={`${opt.name} — после`} className="w-full h-full object-cover" />
+                          </div>
+                        ) : (
+                          <div className="aspect-[9/16] rounded bg-muted/50 border-2 border-dashed border-muted-foreground/20 flex items-center justify-center">
+                            <Image className="h-5 w-5 text-muted-foreground/30" />
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                    {/* Prompts preview */}
+                    {(opt.image_prompt_1 || opt.image_prompt_2) && (
+                      <div className="mt-2 space-y-1">
+                        {opt.image_prompt_1 && (
+                          <p className="text-xs text-muted-foreground/70 line-clamp-1">
+                            <span className="text-blue-400/80">До:</span> {opt.image_prompt_1}
+                          </p>
+                        )}
+                        {opt.image_prompt_2 && (
+                          <p className="text-xs text-muted-foreground/70 line-clamp-1">
+                            <span className="text-green-400/80">После:</span> {opt.image_prompt_2}
+                          </p>
+                        )}
                       </div>
                     )}
                   </div>
@@ -341,7 +417,7 @@ export default function SoupProjectDetail() {
 
       {/* Step 3 — Audio */}
       <Card className="mb-4">
-        <CardContent className="p-4">
+        <CardContent className="p-4 space-y-3">
           <div className="flex items-center gap-3">
             <Music className="h-4 w-4 text-primary shrink-0" />
             <div className="flex-1">
@@ -350,6 +426,11 @@ export default function SoupProjectDetail() {
                 <div className="flex items-center gap-2 mt-1">
                   <CheckCircle className="h-3.5 w-3.5 text-green-500" />
                   <span className="text-xs text-muted-foreground">Загружено</span>
+                  {hasTimings && (
+                    <Badge variant="secondary" className="text-xs ml-1">
+                      Тайминг готов
+                    </Badge>
+                  )}
                 </div>
               ) : (
                 <p className="text-xs text-muted-foreground mt-0.5">
@@ -357,7 +438,7 @@ export default function SoupProjectDetail() {
                 </p>
               )}
             </div>
-            <div>
+            <div className="flex gap-2">
               <input
                 ref={fileInputRef}
                 type="file"
@@ -382,8 +463,48 @@ export default function SoupProjectDetail() {
                   <><Upload className="h-3.5 w-3.5 mr-2" />{project.audio ? "Заменить" : "Загрузить"}</>
                 )}
               </Button>
+              {project.audio && (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => analyzeTimingsMutation.mutate()}
+                  disabled={analyzeTimingsMutation.isPending}
+                  data-testid="button-analyze-timings"
+                  title="Whisper анализирует аудио и определяет точный тайминг для каждого варианта"
+                >
+                  {analyzeTimingsMutation.isPending ? (
+                    <><Loader2 className="h-3.5 w-3.5 mr-2 animate-spin" />Анализ...</>
+                  ) : (
+                    <><Activity className="h-3.5 w-3.5 mr-2" />Анализ тайминга</>
+                  )}
+                </Button>
+              )}
             </div>
           </div>
+          {project.audio && !hasTimings && (
+            <p className="text-xs text-amber-500/80">
+              Нажми «Анализ тайминга» — Whisper определит точный момент каждого варианта для синхронной сборки
+            </p>
+          )}
+          {hasTimings && (
+            <div className="text-xs text-muted-foreground bg-muted/50 rounded p-2 space-y-1">
+              {options.map(opt => {
+                const t = audioTimings?.timings?.[opt.id];
+                return t ? (
+                  <div key={opt.id} className="flex items-center gap-2">
+                    <span className="w-1.5 h-1.5 bg-green-400 rounded-full" />
+                    <span className="font-medium">{opt.name}</span>
+                    <span className="text-muted-foreground/60">→ {t.start.toFixed(1)}с</span>
+                  </div>
+                ) : (
+                  <div key={opt.id} className="flex items-center gap-2">
+                    <span className="w-1.5 h-1.5 bg-muted-foreground/30 rounded-full" />
+                    <span className="text-muted-foreground/50">{opt.name} — не найдено</span>
+                  </div>
+                );
+              })}
+            </div>
+          )}
         </CardContent>
       </Card>
 
@@ -402,17 +523,20 @@ export default function SoupProjectDetail() {
         </CardHeader>
         {videosOpen && (
           <CardContent className="pt-0 space-y-3">
-            <Button
-              onClick={() => generateVideosMutation.mutate()}
-              disabled={!canGenerateVideos || generateVideosMutation.isPending || isGeneratingVideos}
-              data-testid="button-generate-videos"
-            >
-              {isGeneratingVideos ? (
-                <><Loader2 className="h-4 w-4 mr-2 animate-spin" />Анимирование...</>
-              ) : (
-                <><Zap className="h-4 w-4 mr-2" />Анимировать изображения</>
-              )}
-            </Button>
+            <div className="flex items-center gap-2 flex-wrap">
+              <Button
+                onClick={() => generateVideosMutation.mutate()}
+                disabled={!canGenerateVideos || generateVideosMutation.isPending || isGeneratingVideos}
+                data-testid="button-generate-videos"
+              >
+                {isGeneratingVideos ? (
+                  <><Loader2 className="h-4 w-4 mr-2 animate-spin" />Анимирование...</>
+                ) : (
+                  <><Zap className="h-4 w-4 mr-2" />Анимировать изображения</>
+                )}
+              </Button>
+              <p className="text-xs text-muted-foreground">Seedance создаёт переход до→после</p>
+            </div>
 
             {isGeneratingVideos && prodStatus && (
               <div className="text-sm text-muted-foreground">
@@ -453,6 +577,7 @@ export default function SoupProjectDetail() {
                 <div className="text-sm font-medium">Финальная сборка</div>
                 <div className="text-xs text-muted-foreground">
                   {videosReady} видео + аудио → готовый ролик
+                  {hasTimings && <span className="text-green-500/80"> (с тайминговой синхронизацией)</span>}
                 </div>
               </div>
             </div>

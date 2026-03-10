@@ -163,6 +163,7 @@ export const soupProjects = pgTable("soup_projects", {
   options: jsonb("options"),
   voiceoverScript: text("voiceover_script"),
   audio: text("audio"),
+  audioTimings: jsonb("audio_timings"),
   finalVideo: text("final_video"),
   subtitledVideo: text("subtitled_video"),
   imageGenerator: text("image_generator").default("nano_banana"),

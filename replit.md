@@ -35,7 +35,10 @@ The project aims to simplify and automate the creation of engaging, high-quality
     -   AI-powered topic generation with anti-repetition system (fingerprinting, region/category rotation).
     -   Claude Vision analyzes generated images for refined animation prompts and style analysis for NB presets.
 -   **Flexible Image Generation**: Supports both Kie.ai Nano Banana (fast) and Midjourney v7 (high quality) with options for speed and style references (sref codes). Midjourney generates 4 variants per image, allowing user selection.
--   **Automated Video Animation**: Utilizes Kie.ai Seedance 1.5 for animating images into 4-second, 1080p, 9:16 aspect ratio video clips with "safe motion" (camera movement, atmospheric effects).
+-   **Two-Image System (Суп)**: Each Суп option now has `image_prompt_1` (before state) and `image_prompt_2` (after state). Seedance animates the transition between both frames (e.g. closed capsule→cooked bowl, closed door→city). Options stored with `image_url_1`, `image_url_2`.
+-   **Whisper Timing Analysis (Суп)**: After uploading MP3, user can run Whisper word-level analysis to determine exact timestamp for each option name in the voiceover. Timings stored in `audio_timings` JSONB column. Assembly uses timing data to set correct per-segment video duration (gap between consecutive option starts).
+-   **SSML Voiceover Script**: `generateSoupVoiceoverScript` returns `{ text, ssml, timings }` — SSML includes `<break>` tags sized to match each option's duration for proper ElevenLabs pacing.
+-   **Automated Video Animation**: Utilizes Kie.ai Seedance 1.5 for animating images into 4-second, 1080p, 9:16 aspect ratio video clips. For Суп: passes 2 images for start→end frame transition. For Stories: single image with camera motion.
 -   **Advanced Video Assembly**: FFmpeg handles precise video trimming to match audio timings, applies 0.3s crossfade transitions, concatenates clips, overlays audio (ambient + voiceover), and burns subtitles.
 -   **Dynamic Styling**: Sref presets for Midjourney and NB Style presets allow for consistent visual aesthetics across projects, with AI assistance for auto-selection based on project topic.
 -   **Real-time Feedback**: Polling-based progress updates for each generation step, with visual galleries for previewing generated images and videos.

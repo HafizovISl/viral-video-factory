@@ -15,10 +15,13 @@ interface SoupOption {
   name: string;
   description: string;
   duration: number;
-  image_prompt: string;
-  image_url: null;
-  video_url: null;
-  video_task_id: null;
+  image_prompt_1: string;
+  image_prompt_2: string;
+  animation_prompt?: string;
+  image_url_1?: null;
+  image_url_2?: null;
+  video_url?: null;
+  video_task_id?: null;
 }
 
 const THEMES = [
@@ -98,8 +101,10 @@ export default function SoupNewProject() {
       name: `Вариант ${newId}`,
       description: "",
       duration: 5,
-      image_prompt: "Hyperrealistic vertical 9:16 photo, studio lighting, 4K, shallow depth of field",
-      image_url: null,
+      image_prompt_1: "Hyperrealistic vertical 9:16 photo. Before state — object in closed/initial form. Studio lighting, 4K.",
+      image_prompt_2: "Hyperrealistic vertical 9:16 photo. After state — object transformed/revealed. Studio lighting, 4K.",
+      image_url_1: null,
+      image_url_2: null,
       video_url: null,
       video_task_id: null,
     }]);
@@ -288,14 +293,24 @@ export default function SoupNewProject() {
                     rows={2}
                     data-testid={`textarea-option-desc-${opt.id}`}
                   />
-                  <Textarea
-                    value={opt.image_prompt}
-                    onChange={e => updateOption(opt.id, "image_prompt", e.target.value)}
-                    placeholder="Промпт для изображения (английский)..."
-                    className="resize-none text-xs text-muted-foreground"
-                    rows={2}
-                    data-testid={`textarea-option-prompt-${opt.id}`}
-                  />
+                  <div className="space-y-1">
+                    <Textarea
+                      value={opt.image_prompt_1 || ""}
+                      onChange={e => updateOption(opt.id, "image_prompt_1", e.target.value)}
+                      placeholder="Кадр ДО (до трансформации)..."
+                      className="resize-none text-xs text-muted-foreground"
+                      rows={2}
+                      data-testid={`textarea-option-prompt1-${opt.id}`}
+                    />
+                    <Textarea
+                      value={opt.image_prompt_2 || ""}
+                      onChange={e => updateOption(opt.id, "image_prompt_2", e.target.value)}
+                      placeholder="Кадр ПОСЛЕ (после трансформации)..."
+                      className="resize-none text-xs text-muted-foreground"
+                      rows={2}
+                      data-testid={`textarea-option-prompt2-${opt.id}`}
+                    />
+                  </div>
                 </div>
               </div>
             </CardContent>
