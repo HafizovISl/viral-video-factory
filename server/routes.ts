@@ -1900,11 +1900,11 @@ atmosphere: "dark","mysterious","tense","inspiring","absurd","funny","triumphant
 
       let prompt: string;
       if (req.body.imagePrompt?.trim()) {
-        prompt = enforceRules(req.body.imagePrompt.trim());
+        prompt = preFilterPrompt(enforceRules(req.body.imagePrompt.trim()));
       } else if (hasFramePrompts && timingFrames[frameIndex]?.image_prompt) {
-        prompt = enforceRules(timingFrames[frameIndex].image_prompt);
+        prompt = preFilterPrompt(enforceRules(timingFrames[frameIndex].image_prompt));
       } else if (allScenes[frameIndex]?.image_prompt) {
-        prompt = enforceRules(allScenes[frameIndex].image_prompt);
+        prompt = preFilterPrompt(enforceRules(allScenes[frameIndex].image_prompt));
       } else {
         prompt = "dark graphic novel illustration, cinematic noir, 9:16 VERTICAL portrait orientation, NO caption overlays, NO subtitle text, NO decorative title text on the image";
       }
@@ -1965,28 +1965,45 @@ atmosphere: "dark","mysterious","tense","inspiring","absurd","funny","triumphant
           }
         }
       } else {
-        url = await generateImage(prompt, "9:16");
+        let nbPrompt = prompt;
+        try {
+          url = await generateImage(nbPrompt, "9:16");
+        } catch (nbErr: any) {
+          const isContentFlagged = nbErr.message?.includes("CONTENT_FLAGGED") || nbErr.message?.includes("E005") || nbErr.message?.toLowerCase().includes("flagged as sensitive");
+          if (isContentFlagged) {
+            console.warn(`[Regenerate NB] Frame ${frameIndex + 1} content flagged — asking Claude to rewrite`);
+            nbPrompt = await rewritePromptForSafety(prompt, "nb");
+            console.log(`[Regenerate NB] Claude-rewritten: ${nbPrompt.slice(0, 120)}`);
+            url = await generateImage(nbPrompt, "9:16");
+          } else {
+            throw nbErr;
+          }
+        }
 
         // Claude Vision review — auto-retry once if issues detected
-        const review = await reviewImageQuality(url, prompt);
+        const review = await reviewImageQuality(url, nbPrompt);
         const regenFlags = [review.hasCaptionText ? "⚠️ caption text" : null, review.isGeneric ? "⚠️ generic scene" : null].filter(Boolean).join(" ");
         console.log(`[Regenerate] Vision score: ${review.score}${regenFlags ? " " + regenFlags : ""}`);
         if (!review.pass) {
           console.log(`[Regenerate] Retrying frame ${frameIndex + 1} due to: ${review.feedback || (review.isGeneric ? "generic scene" : "low score")}`);
-          url = await generateImage(prompt, "9:16");
+          url = await generateImage(nbPrompt, "9:16");
         }
       }
 
-      while (images.length <= frameIndex) {
-        images.push("");
+      // Re-read the LATEST project data right before saving to avoid race conditions
+      // when multiple frames are being regenerated concurrently (each reads stale images array).
+      const freshProject = await storage.getProject(projectId);
+      const freshImages = [...((freshProject?.images as string[]) || [])];
+      while (freshImages.length <= frameIndex) {
+        freshImages.push("");
       }
-      images[frameIndex] = url;
+      freshImages[frameIndex] = url;
 
-      const regenUpdate: any = { images };
+      const regenUpdate: any = { images: freshImages };
       if (regenVariants) {
-        const existingVariants = (project.mjVariants as Record<string, string[]>) || {};
-        existingVariants[String(frameIndex)] = regenVariants;
-        regenUpdate.mjVariants = existingVariants;
+        const freshMjVariants = (freshProject?.mjVariants as Record<string, string[]>) || {};
+        freshMjVariants[String(frameIndex)] = regenVariants;
+        regenUpdate.mjVariants = freshMjVariants;
       }
       await storage.updateProject(projectId, regenUpdate);
 
