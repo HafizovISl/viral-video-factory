@@ -150,6 +150,22 @@ export default function ProjectDetail() {
     },
   });
 
+  const recoverImagesMutation = useMutation({
+    mutationFn: async () => {
+      const res = await apiRequest("POST", "/api/recover-images", { projectId });
+      return res.json();
+    },
+    onSuccess: (data: any) => {
+      queryClient.invalidateQueries({ queryKey: ["/api/projects", projectId] });
+      toast({
+        title: data.recovered > 0 ? `Восстановлено ${data.recovered} изображений` : "Ничего не восстановлено",
+        description: data.message,
+        variant: data.recovered > 0 ? "default" : "destructive",
+      });
+    },
+    onError: (err: any) => toast({ title: "Ошибка восстановления", description: err.message, variant: "destructive" }),
+  });
+
   const cancelGenerationMutation = useMutation({
     mutationFn: async () => {
       const res = await apiRequest("POST", "/api/cancel-generation", {
@@ -391,8 +407,10 @@ export default function ProjectDetail() {
           error={productionStatus?.error}
           onRetryImages={() => generateImagesMutation.mutate()}
           onRetryVideos={() => generateVideosMutation.mutate()}
+          onRecoverImages={() => recoverImagesMutation.mutate()}
           hasImages={!!project.images && project.images.length > 0}
           isPending={generateImagesMutation.isPending || generateVideosMutation.isPending}
+          isRecovering={recoverImagesMutation.isPending}
         />
       )}
 
@@ -2624,15 +2642,20 @@ function ErrorSection({
   error,
   onRetryImages,
   onRetryVideos,
+  onRecoverImages,
   hasImages,
   isPending,
+  isRecovering,
 }: {
   error?: string;
   onRetryImages: () => void;
   onRetryVideos: () => void;
+  onRecoverImages?: () => void;
   hasImages: boolean;
   isPending: boolean;
+  isRecovering?: boolean;
 }) {
+  const isAuthTimeout = error?.toLowerCase().includes("authentication") || error?.toLowerCase().includes("timed out");
   return (
     <Card className="border-destructive/30 bg-destructive/5">
       <CardContent className="p-6">
@@ -2667,20 +2690,43 @@ function ErrorSection({
               Повторить генерацию видео
             </Button>
           ) : (
-            <Button
-              onClick={onRetryImages}
-              disabled={isPending}
-              variant="outline"
-              className="w-full"
-              data-testid="button-retry-images"
-            >
-              {isPending ? (
-                <Loader2 className="h-4 w-4 mr-2 animate-spin" />
-              ) : (
-                <ImageIcon className="h-4 w-4 mr-2" />
+            <>
+              {onRecoverImages && (
+                <Button
+                  onClick={onRecoverImages}
+                  disabled={isRecovering || isPending}
+                  variant="outline"
+                  className="w-full border-amber-500/40 text-amber-400 hover:bg-amber-500/10"
+                  data-testid="button-recover-images"
+                >
+                  {isRecovering ? (
+                    <Loader2 className="h-4 w-4 mr-2 animate-spin" />
+                  ) : (
+                    <RefreshCw className="h-4 w-4 mr-2" />
+                  )}
+                  Восстановить из Kie.ai
+                </Button>
               )}
-              Повторить генерацию изображений
-            </Button>
+              <Button
+                onClick={onRetryImages}
+                disabled={isPending || isRecovering}
+                variant="outline"
+                className="w-full"
+                data-testid="button-retry-images"
+              >
+                {isPending ? (
+                  <Loader2 className="h-4 w-4 mr-2 animate-spin" />
+                ) : (
+                  <ImageIcon className="h-4 w-4 mr-2" />
+                )}
+                Перегенерировать заново
+              </Button>
+            </>
+          )}
+          {isAuthTimeout && !hasImages && (
+            <p className="text-xs text-amber-400/80 mt-1">
+              Kie.ai временно недоступен. Попробуй восстановить уже отправленные задачи — они могут быть готовы.
+            </p>
           )}
         </div>
       </CardContent>

@@ -17,6 +17,8 @@ import {
   generateVoiceover,
   checkCredits,
   runConcurrent,
+  checkNbTaskStatus,
+  checkMjTaskStatus,
 } from "./kieai";
 import { insertSrefPresetSchema, insertNbStylePresetSchema } from "@shared/schema";
 import { generateSoupIdeas, generateSoupVoiceoverScript, SOUP_THEMES } from "./soup-claude-prompt";
@@ -1688,6 +1690,90 @@ atmosphere: "dark","mysterious","tense","inspiring","absurd","funny","triumphant
     } catch (error: any) {
       console.error("Error starting image generation:", error);
       res.status(500).json({ message: error.message });
+    }
+  });
+
+  // ── Recovery: poll existing Kie.ai task IDs to retrieve already-generated images ──
+  app.post("/api/recover-images", async (req, res) => {
+    try {
+      const { projectId } = req.body;
+      if (!projectId) return res.status(400).json({ message: "projectId is required" });
+      const project = await storage.getProject(Number(projectId));
+      if (!project) return res.status(404).json({ message: "Project not found" });
+
+      const timings = (project.timings as any) || {};
+      const imageTaskIds: Record<string, { id: string; type: "nb" | "mj" }> = timings.imageTaskIds || {};
+
+      if (Object.keys(imageTaskIds).length === 0) {
+        return res.json({ recovered: 0, message: "Нет сохранённых task ID для восстановления" });
+      }
+
+      const currentImages: string[] = (project.images as string[]) || [];
+      const currentMjVariants: Record<string, string[]> = (project.mjVariants as any) || {};
+      let recovered = 0;
+      let pending = 0;
+      let failed = 0;
+
+      for (const [frameStr, { id: taskId, type }] of Object.entries(imageTaskIds)) {
+        const frameIndex = Number(frameStr);
+        // Skip frames that already have a valid image
+        if (currentImages[frameIndex] && currentImages[frameIndex].startsWith("http")) continue;
+
+        try {
+          if (type === "mj") {
+            const status = await checkMjTaskStatus(taskId);
+            if (status.done && !status.failed && status.urls.length > 0) {
+              // Persist MJ images to GCS
+              const persistedUrls = await persistAllMjVariantsToGcs(status.urls, Number(projectId), frameIndex);
+              currentImages[frameIndex] = persistedUrls[0];
+              currentMjVariants[String(frameIndex)] = persistedUrls;
+              recovered++;
+              console.log(`[Recover] Frame ${frameIndex + 1} recovered from MJ task ${taskId}`);
+            } else if (status.failed) {
+              failed++;
+            } else {
+              pending++;
+            }
+          } else {
+            const status = await checkNbTaskStatus(taskId);
+            if (status.done && !status.failed && status.urls.length > 0) {
+              currentImages[frameIndex] = status.urls[0];
+              recovered++;
+              console.log(`[Recover] Frame ${frameIndex + 1} recovered from NB task ${taskId}`);
+            } else if (status.failed) {
+              failed++;
+            } else {
+              pending++;
+            }
+          }
+        } catch (e: any) {
+          console.warn(`[Recover] Frame ${frameIndex + 1} task ${taskId} check failed:`, e.message);
+          failed++;
+        }
+      }
+
+      if (recovered > 0) {
+        const successfulImages = currentImages.filter(u => u && u.startsWith("http"));
+        const updateData: any = { images: currentImages };
+        if (Object.keys(currentMjVariants).length > 0) updateData.mjVariants = currentMjVariants;
+        if (successfulImages.length > 0) updateData.status = "images_ready";
+        await storage.updateProject(Number(projectId), updateData);
+      }
+
+      res.json({
+        recovered,
+        pending,
+        failed,
+        total: Object.keys(imageTaskIds).length,
+        message: recovered > 0
+          ? `Восстановлено ${recovered} изображений!`
+          : pending > 0
+          ? `${pending} задач ещё в обработке, попробуй через минуту`
+          : `Восстановить не удалось (${failed} ошибок)`,
+      });
+    } catch (e: any) {
+      console.error("[Recover]", e);
+      res.status(500).json({ message: e.message });
     }
   });
 
@@ -4292,8 +4378,27 @@ async function generateImagesProcess(projectId: number) {
       estimatedTime: Math.ceil(totalScenes * 0.3),
     });
 
-    const images: string[] = new Array(totalScenes).fill("");
+    // Load existing images (partial run recovery — skip frames already done)
+    const existingProject = await storage.getProject(projectId);
+    const existingImages: string[] = (existingProject?.images as string[]) || new Array(totalScenes).fill("");
+    const existingMjVariants: Record<string, string[]> = (existingProject?.mjVariants as any) || {};
+    const images: string[] = existingImages.length === totalScenes ? [...existingImages] : new Array(totalScenes).fill("");
     const mjVariantsArr: (string[] | null)[] = new Array(totalScenes).fill(null);
+    Object.entries(existingMjVariants).forEach(([k, v]) => { mjVariantsArr[Number(k)] = v; });
+
+    // Task ID map: frameIndex → { id: string, type: 'nb' | 'mj' }
+    // Saved to DB on each task creation so recovery is possible if the process crashes
+    const existingTimings = (existingProject?.timings as any) || {};
+    const imageTaskIds: Record<string, { id: string; type: "nb" | "mj" }> = existingTimings.imageTaskIds || {};
+
+    const saveTaskId = async (frameIndex: number, taskId: string, type: "nb" | "mj") => {
+      imageTaskIds[String(frameIndex)] = { id: taskId, type };
+      const currentProject = await storage.getProject(projectId);
+      const currentTimings = (currentProject?.timings as any) || {};
+      await storage.updateProject(projectId, { timings: { ...currentTimings, imageTaskIds } });
+      console.log(`[Images] Saved taskId for frame ${frameIndex + 1}: ${taskId} (${type})`);
+    };
+
     let completedCount = 0;
 
     const isCancelled = () => cancelledProjects.has(projectId);
@@ -4350,6 +4455,13 @@ async function generateImagesProcess(projectId: number) {
     };
 
     const generateWithRetry = async (i: number) => {
+      // Skip frames that already have a valid image URL (partial run recovery)
+      if (images[i] && images[i].startsWith("http") && !images[i].startsWith("error:")) {
+        console.log(`[Image ${i + 1}/${totalScenes}] Already generated, skipping`);
+        completedCount++;
+        return;
+      }
+
       const prompt = getImagePrompt(i);
 
       if (useMidjourney) {
@@ -4370,8 +4482,10 @@ async function generateImagesProcess(projectId: number) {
           const usePrompt = strategy.promptOverride || prompt;
           const useSref = "sref" in strategy ? strategy.sref : selectedSrefCode;
           try {
-            // Get all 4 MJ variants
-            const mjUrls = await generateImageMidjourneyAll(usePrompt, mjSpeed, useSref);
+            // Get all 4 MJ variants, saving task ID as soon as it's created
+            const mjUrls = await generateImageMidjourneyAll(usePrompt, mjSpeed, useSref,
+              (tid) => saveTaskId(i, tid, "mj").catch(e => console.warn("[saveTaskId]", e.message))
+            );
             // Persist all variants to GCS in parallel
             const persistedUrls = await persistAllMjVariantsToGcs(mjUrls, projectId, i);
             // First variant is the default selected image
@@ -4386,20 +4500,40 @@ async function generateImagesProcess(projectId: number) {
           }
         }
         if (!done) {
-          // All 3 MJ strategies failed — likely content policy. Ask Claude to rewrite the prompt.
-          console.warn(`[MJ Image ${i + 1}/${totalScenes}] All strategies failed — Claude rewrite attempt`);
+          // All 3 MJ strategies failed — try Claude prompt rewrite for MJ
+          console.warn(`[MJ Image ${i + 1}/${totalScenes}] All MJ strategies failed — Claude rewrite attempt`);
           console.warn(`[MJ Image ${i + 1}/${totalScenes}] Original prompt: ${prompt.slice(0, 200)}`);
+          let mjRewriteDone = false;
           try {
             const safePrompt = await rewritePromptForMjSafety(prompt);
             console.log(`[MJ Image ${i + 1}/${totalScenes}] Claude safe prompt: ${safePrompt.slice(0, 200)}`);
-            const mjUrls = await generateImageMidjourneyAll(safePrompt, mjSpeed, undefined);
+            const mjUrls = await generateImageMidjourneyAll(safePrompt, mjSpeed, undefined,
+              (tid) => saveTaskId(i, tid, "mj").catch(e => console.warn("[saveTaskId]", e.message))
+            );
             const persistedUrls = await persistAllMjVariantsToGcs(mjUrls, projectId, i);
             images[i] = persistedUrls[0];
             mjVariantsArr[i] = persistedUrls;
-            console.log(`[MJ Image ${i + 1}/${totalScenes}] ✓ Done (Claude-rewritten prompt) — ${persistedUrls.length} variants saved`);
+            console.log(`[MJ Image ${i + 1}/${totalScenes}] ✓ Done (Claude-rewritten) — ${persistedUrls.length} variants saved`);
+            mjRewriteDone = true;
           } catch (rewriteErr: any) {
-            console.error(`[MJ Image ${i + 1}/${totalScenes}] Claude-rewrite also failed: ${rewriteErr.message}`);
-            images[i] = `error:all strategies failed`;
+            console.warn(`[MJ Image ${i + 1}/${totalScenes}] Claude-rewrite also failed: ${rewriteErr.message}`);
+          }
+          // Final fallback: Nano Banana — keeps specific scene content, just different generator
+          if (!mjRewriteDone) {
+            console.warn(`[MJ Image ${i + 1}/${totalScenes}] Falling back to Nano Banana...`);
+            try {
+              const nbUrl = await generateImage(
+                enforcePromptRules(prompt),
+                "9:16",
+                validatedNbRefImages,
+                (tid) => saveTaskId(i, tid, "nb").catch(e => console.warn("[saveTaskId]", e.message))
+              );
+              images[i] = nbUrl;
+              console.log(`[MJ Image ${i + 1}/${totalScenes}] ✓ Done via NB fallback`);
+            } catch (nbErr: any) {
+              console.error(`[MJ Image ${i + 1}/${totalScenes}] NB fallback also failed: ${nbErr.message}`);
+              images[i] = `error:all strategies failed`;
+            }
           }
         }
         return;
@@ -4408,10 +4542,14 @@ async function generateImagesProcess(projectId: number) {
       // Nano Banana: with Vision quality check
       const VISION_RETRIES = 1;
       let activeRefImages = [...validatedNbRefImages];
+      let nbTaskSaved = false;
+      const onNbTaskCreated = (tid: string) => {
+        if (!nbTaskSaved) { nbTaskSaved = true; saveTaskId(i, tid, "nb").catch(e => console.warn("[saveTaskId]", e.message)); }
+      };
       for (let attempt = 0; attempt <= MAX_RETRIES + VISION_RETRIES; attempt++) {
         if (isCancelled()) return;
         try {
-          const url = await generateImage(prompt, "9:16", activeRefImages);
+          const url = await generateImage(prompt, "9:16", activeRefImages, onNbTaskCreated);
 
           // Claude Vision quality check
           const review = await reviewImageQuality(url, prompt);

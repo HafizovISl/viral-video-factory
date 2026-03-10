@@ -103,6 +103,7 @@ async function sleep(ms: number) {
 export async function pollUntilDone(taskId: string, maxWaitMs = 600000): Promise<string[]> {
   const startTime = Date.now();
   let interval = 3000;
+  let authTimeoutRetries = 0;
 
   while (Date.now() - startTime < maxWaitMs) {
     const status = await getTaskStatus(taskId);
@@ -116,6 +117,17 @@ export async function pollUntilDone(taskId: string, maxWaitMs = 600000): Promise
       if (failMsg.includes("E005") || failMsg.toLowerCase().includes("flagged as sensitive")) {
         throw new Error(`CONTENT_FLAGGED: Kie.ai заблокировал контент (E005). Перегенерируйте изображение для этого кадра и попробуйте снова.`);
       }
+      // "Authentication timed out" is a transient Kie.ai server error — retry up to 3 times
+      if (
+        (failMsg.toLowerCase().includes("authentication") || failMsg.toLowerCase().includes("auth")) &&
+        failMsg.toLowerCase().includes("timed out") &&
+        authTimeoutRetries < 3
+      ) {
+        authTimeoutRetries++;
+        console.warn(`[Kie.ai] Task ${taskId} auth timeout (attempt ${authTimeoutRetries}/3), retrying in 15s...`);
+        await sleep(15000);
+        continue;
+      }
       throw new Error(`Task ${taskId} failed: ${failMsg}`);
     }
 
@@ -127,6 +139,30 @@ export async function pollUntilDone(taskId: string, maxWaitMs = 600000): Promise
   }
 
   throw new Error(`Task ${taskId} timed out after ${maxWaitMs / 1000}s`);
+}
+
+// ── Task status check (for recovery) ─────────────────────────────────────────
+export async function checkNbTaskStatus(taskId: string): Promise<{ done: boolean; urls: string[]; failed: boolean; failMsg?: string }> {
+  try {
+    const status = await getTaskStatus(taskId);
+    return {
+      done: status.state === "success" || status.state === "fail",
+      urls: status.state === "success" ? status.resultUrls : [],
+      failed: status.state === "fail",
+      failMsg: status.failMsg,
+    };
+  } catch {
+    return { done: false, urls: [], failed: false };
+  }
+}
+
+export async function checkMjTaskStatus(taskId: string): Promise<{ done: boolean; urls: string[]; failed: boolean }> {
+  try {
+    const status = await getMjTaskStatus(taskId);
+    return { done: status.done || status.failed, urls: status.urls || [], failed: status.failed };
+  } catch {
+    return { done: false, urls: [], failed: false };
+  }
 }
 
 // ─── Midjourney API (separate endpoints) ──────────────────────────────────────
@@ -248,7 +284,8 @@ const IMAGE_NEGATIVE_PROMPT =
 export async function generateImage(
   prompt: string,
   aspectRatio = "9:16",
-  referenceImages: string[] = []
+  referenceImages: string[] = [],
+  onTaskCreated?: (taskId: string) => void
 ): Promise<string> {
   // Kie.ai image_input expects a single string (URL or base64 data URL)
   const imageInput = referenceImages.length > 0 ? referenceImages[0] : undefined;
@@ -270,6 +307,8 @@ export async function generateImage(
   });
 
   console.log(`[Kie.ai] Image task created: ${taskId}`);
+  if (onTaskCreated) onTaskCreated(taskId);
+
   const urls = await pollUntilDone(taskId, 300000);
 
   if (urls.length === 0) {
@@ -309,7 +348,8 @@ export async function generateImageMidjourney(
 export async function generateImageMidjourneyAll(
   prompt: string,
   speed: "relaxed" | "fast" | "turbo" = "relaxed",
-  srefCode?: string
+  srefCode?: string,
+  onTaskCreated?: (taskId: string) => void
 ): Promise<string[]> {
   const fullPrompt = srefCode ? `${prompt} --sref ${srefCode}` : prompt;
   console.log(`[MJ] Generating all variants: speed=${speed}, sref=${srefCode || "none"}`);
@@ -321,6 +361,9 @@ export async function generateImageMidjourneyAll(
     aspectRatio: "9:16",
     version: "7",
   });
+
+  console.log(`[MJ] Task created: ${taskId}`);
+  if (onTaskCreated) onTaskCreated(taskId);
 
   const urls = await pollMjUntilDone(taskId, 480000);
 
