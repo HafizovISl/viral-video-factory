@@ -5189,9 +5189,23 @@ async function assembleVideoProcess(
     const ANTICIPATORY = 0.35;
     const MIN_SEGMENT = 1.0;
     const MERGE_THRESHOLD = 1.5;
-    // Add 1.5s buffer so the last word is never cut — Whisper timestamps end slightly
-    // before the actual audio tail, causing the last syllable to be clipped otherwise
-    const totalDuration = (timings.totalDuration || frames[frames.length - 1].end) + 1.5;
+
+    // Get the actual audio file duration via ffprobe — more accurate than Whisper totalDuration
+    const audioDuration: number = await new Promise((resolve) => {
+      (ffmpeg as any).ffprobe(audioPath, (err: any, meta: any) => {
+        const fallback = (timings.totalDuration || frames[frames.length - 1].end) + 1.5;
+        if (err || !meta?.format?.duration) {
+          console.warn(`[Assembly] ffprobe failed (${err?.message}), using Whisper totalDuration + 1.5s`);
+          resolve(fallback);
+        } else {
+          resolve(meta.format.duration as number);
+        }
+      });
+    });
+    console.log(`[Assembly] Audio duration: ${audioDuration.toFixed(2)}s (ffprobe)`);
+
+    // Video covers slightly beyond audio so the last word isn't clipped
+    const totalDuration = audioDuration + 0.5;
 
     // Download all videos in parallel first (deduplicate looped URLs)
     const uniqueUrlsToDownload = new Map<string, string>(); // url → downloadPath
@@ -5460,7 +5474,7 @@ async function assembleVideoProcess(
           .input(combinedPath)
           .input(audioPath)
           .outputOptions([
-            "-filter_complex", `[0:v]${videoPostFilter}[outv];[0:a]volume=0.5[amb];[1:a]volume=1.0[vo];[amb][vo]amix=inputs=2:duration=longest:dropout_transition=1[outa]`,
+            "-filter_complex", `[0:v]${videoPostFilter}[outv];[0:a]volume=0.5[amb];[1:a]volume=1.0[vo];[amb][vo]amix=inputs=2:duration=shortest:dropout_transition=1[outa]`,
             "-map", "[outv]",
             "-map", "[outa]",
             "-c:v", "libx264",
@@ -5468,6 +5482,7 @@ async function assembleVideoProcess(
             "-crf", "23",
             "-c:a", "aac",
             "-b:a", "192k",
+            "-t", audioDuration.toFixed(3),
             "-movflags", "+faststart",
           ])
           .output(finalPath)
@@ -5476,7 +5491,7 @@ async function assembleVideoProcess(
           .on("error", (err: any) => reject(err))
           .run();
       });
-      console.log(`[Assembly] Audio mixed: ambient 150% + voiceover 100%, fade-in/out + vignette applied`);
+      console.log(`[Assembly] Audio mixed: ambient + voiceover, duration capped at ${audioDuration.toFixed(2)}s`);
     } catch {
       console.warn(`[Assembly] Ambient audio mix failed (clips may have no audio), falling back to voiceover only`);
       await new Promise<void>((resolve, reject) => {
@@ -5490,6 +5505,7 @@ async function assembleVideoProcess(
             "-crf", "23",
             "-c:a", "aac",
             "-b:a", "192k",
+            "-t", audioDuration.toFixed(3),
             "-map", "0:v:0",
             "-map", "1:a:0",
             "-movflags", "+faststart",
