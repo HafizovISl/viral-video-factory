@@ -5262,17 +5262,6 @@ async function assembleVideoProcess(
     // 25-72%  → trimming each clip
     // 72-82%  → concatenating
     // 82-98%  → final FFmpeg audio overlay (tracked by FFmpeg timemark)
-    const totalTrimSteps = validPairs.length; // will be updated once processingPairs is known
-    let trimStepNum = 0;
-
-    const updateTrimProgress = async (step: string) => {
-      trimStepNum++;
-      const pct = 25 + Math.floor((trimStepNum / Math.max(totalTrimSteps, 1)) * 47);
-      await storage.updateProductionStatus(projectId, {
-        progress: pct,
-        currentStep: step,
-      });
-    };
 
     const FADE_DURATION = 0.3;
     const SOURCE_VIDEO_DURATION = 6.0;
@@ -5487,14 +5476,18 @@ async function assembleVideoProcess(
       }
     };
 
-    // Run trims in parallel batches of 4 (parallelism without overwhelming CPU/disk)
-    const TRIM_CONCURRENCY = 4;
+    // Run trims in parallel batches of 6 (parallelism without overwhelming CPU/disk)
+    const TRIM_CONCURRENCY = 6;
     let trimDone = 0;
     for (let batchStart = 0; batchStart < processingPairs.length; batchStart += TRIM_CONCURRENCY) {
       const batch = processingPairs.slice(batchStart, batchStart + TRIM_CONCURRENCY);
       await Promise.all(batch.map(pair => processTrimTask(pair)));
       trimDone += batch.length;
-      await updateTrimProgress(`Обрезка и переходы ${trimDone}/${processingPairs.length}...`);
+      const trimPct = 25 + Math.floor((trimDone / processingPairs.length) * 47);
+      await storage.updateProductionStatus(projectId, {
+        progress: trimPct,
+        currentStep: `Обрезка и переходы ${trimDone}/${processingPairs.length}...`,
+      });
     }
 
     const fileListContent = processingPairs
@@ -6068,24 +6061,25 @@ async function soupAssembleProcess(projectId: number) {
     const FADE = 0.3;
     const SOURCE_DURATION = 6.0;
 
-    // Download all videos using native fetch
-    const segmentPaths: string[] = [];
-    for (let i = 0; i < readyOptions.length; i++) {
-      const opt = readyOptions[i];
+    // Download all videos in parallel
+    const segmentPaths: string[] = new Array(readyOptions.length);
+    let downloadedCount = 0;
+    await Promise.all(readyOptions.map(async (opt, i) => {
       const destPath = path.join(tempDir, `seg_${i}.mp4`);
       const absoluteVideoUrl = opt.video_url.startsWith("http") ? opt.video_url : `${getServerBaseUrl()}${opt.video_url}`;
       const response = await fetch(absoluteVideoUrl);
       if (!response.ok) throw new Error(`Failed to download video ${i + 1}: ${response.status}`);
       const buffer = Buffer.from(await response.arrayBuffer());
       fs.writeFileSync(destPath, buffer);
-      segmentPaths.push(destPath);
+      segmentPaths[i] = destPath;
+      downloadedCount++;
       await storage.updateSoupProductionStatus(projectId, {
-        progress: 5 + Math.round((i + 1) / readyOptions.length * 25),
-        currentStep: `Скачиваю ${i + 1}/${readyOptions.length}...`,
+        progress: 5 + Math.round(downloadedCount / readyOptions.length * 20),
+        currentStep: `Скачиваю видео (${downloadedCount}/${readyOptions.length})...`,
       });
-    }
+    }));
 
-    await storage.updateSoupProductionStatus(projectId, { progress: 30, currentStep: "Подготовка сегментов..." });
+    await storage.updateSoupProductionStatus(projectId, { progress: 25, currentStep: "Подготовка сегментов..." });
 
     // Compute per-segment durations from Whisper timings if available, fallback to opt.duration
     const audioTimingsData = (project.audioTimings as any) || {};
@@ -6095,50 +6089,55 @@ async function soupAssembleProcess(projectId: number) {
       const thisTime = wordTimingMap[opt.id];
       const nextTime = hasNext ? wordTimingMap[readyOptions[i + 1].id] : null;
       if (thisTime && nextTime) {
-        // Duration = gap between this option name start and next option name start
         return Math.min(9, Math.max(3, nextTime.start - thisTime.start));
       }
       if (thisTime && !hasNext) {
-        // Last option: use gap from name start to end, or fallback
         return opt.duration || 5;
       }
       return Math.min(7, Math.max(3, opt.duration || 5));
     });
 
-    // Trim/slowmo each segment to its computed duration
-    const trimmedPaths: string[] = [];
-    for (let i = 0; i < readyOptions.length; i++) {
-      const opt = readyOptions[i];
+    // Trim/slowmo each segment — parallel batches of 4
+    const trimmedPaths: string[] = new Array(readyOptions.length);
+    const SOUP_TRIM_CONCURRENCY = 4;
+    let trimDone = 0;
+
+    const trimSegment = (i: number): Promise<void> => new Promise<void>((resolve, reject) => {
       const targetDuration = segmentDurations[i];
       const outPath = path.join(tempDir, `trimmed_${i}.mp4`);
+      let cmd = ffmpeg(segmentPaths[i]);
+      if (targetDuration <= SOURCE_DURATION) {
+        cmd = cmd.inputOption("-t", String(targetDuration))
+          .videoFilter(`fade=in:0:${Math.round(FADE * 30)},fade=out:st=${Math.max(0, targetDuration - FADE)}:d=${FADE}:color=black`)
+          .outputOption("-t", String(targetDuration));
+      } else {
+        const slowFactor = SOURCE_DURATION / targetDuration;
+        cmd = cmd.videoFilter([
+          `setpts=${(1 / slowFactor).toFixed(4)}*PTS`,
+          `fade=in:0:${Math.round(FADE * 30)}`,
+          `fade=out:st=${Math.max(0, targetDuration - FADE)}:d=${FADE}:color=black`,
+        ].join(","))
+          .outputOption("-t", String(targetDuration));
+      }
+      cmd.outputOption("-c:v", "libx264")
+        .outputOption("-preset", "ultrafast")
+        .outputOption("-pix_fmt", "yuv420p")
+        .outputOption("-an")
+        .output(outPath)
+        .on("end", () => { trimmedPaths[i] = outPath; resolve(); })
+        .on("error", reject)
+        .run();
+    });
 
-      await new Promise<void>((resolve, reject) => {
-        let cmd = ffmpeg(segmentPaths[i]);
-        if (targetDuration <= SOURCE_DURATION) {
-          cmd = cmd.inputOption("-t", String(targetDuration))
-            .videoFilter(`fade=in:0:${Math.round(FADE * 30)},fade=out:st=${targetDuration - FADE}:d=${FADE}:color=black`)
-            .outputOption("-t", String(targetDuration));
-        } else {
-          const slowFactor = SOURCE_DURATION / targetDuration;
-          cmd = cmd.videoFilter([
-            `setpts=${(1 / slowFactor).toFixed(4)}*PTS`,
-            `fade=in:0:${Math.round(FADE * 30)}`,
-            `fade=out:st=${targetDuration - FADE}:d=${FADE}:color=black`,
-          ].join(","))
-            .outputOption("-t", String(targetDuration));
-        }
-        cmd.outputOption("-c:v", "libx264")
-          .outputOption("-pix_fmt", "yuv420p")
-          .outputOption("-an")
-          .output(outPath)
-          .on("end", resolve)
-          .on("error", reject)
-          .run();
-      });
-      trimmedPaths.push(outPath);
+    for (let batchStart = 0; batchStart < readyOptions.length; batchStart += SOUP_TRIM_CONCURRENCY) {
+      const batchIndices = readyOptions
+        .slice(batchStart, batchStart + SOUP_TRIM_CONCURRENCY)
+        .map((_, j) => batchStart + j);
+      await Promise.all(batchIndices.map(i => trimSegment(i)));
+      trimDone += batchIndices.length;
       await storage.updateSoupProductionStatus(projectId, {
-        progress: 30 + Math.round((i + 1) / readyOptions.length * 35),
-        currentStep: `Обрабатываю сегмент ${i + 1}/${readyOptions.length}...`,
+        progress: 25 + Math.round(trimDone / readyOptions.length * 40),
+        currentStep: `Обрабатываю сегменты ${trimDone}/${readyOptions.length}...`,
       });
     }
 
