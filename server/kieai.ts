@@ -418,20 +418,19 @@ export async function generateImageMidjourneyAll(
 export async function createVideoTask(
   imageUrls: string[],
   prompt: string,
-  duration: number = 4
+  duration: number = 6
 ): Promise<string> {
-  const model = "bytedance/seedance-1.5-pro";
+  // Grok Imagine: 20 tokens / 6s @ 720p (vs Seedance 60 tokens / 8s @ 1080p)
+  const model = "grok-imagine/image-to-video";
   const input: Record<string, any> = {
+    image_urls: imageUrls.slice(0, 1), // Grok supports only 1 image
     prompt,
-    input_urls: imageUrls,
-    aspect_ratio: "9:16",
-    resolution: "1080p",
-    duration: String(duration),
-    fixed_lens: false,
-    generate_audio: true,
+    mode: "normal",
+    duration: "6",
+    resolution: "720p",
   };
   const taskId = await createTask(model, input);
-  console.log(`[Kie.ai] Video task created: ${taskId}`);
+  console.log(`[Kie.ai] Grok video task created: ${taskId}`);
   return taskId;
 }
 
@@ -444,19 +443,18 @@ export async function pollVideoTask(taskId: string, maxWaitMs = 600000): Promise
 export async function generateVideo(
   imageUrls: string[],
   prompt: string,
-  duration: number = 4
+  duration: number = 6
 ): Promise<string> {
-  const model = "bytedance/seedance-1.5-pro";
+  // Grok Imagine: 20 tokens / 6s @ 720p
+  const model = "grok-imagine/image-to-video";
   const input: Record<string, any> = {
+    image_urls: imageUrls.slice(0, 1), // Grok supports only 1 image
     prompt,
-    input_urls: imageUrls,
-    aspect_ratio: "9:16",
-    resolution: "1080p",
-    duration: String(duration),
-    fixed_lens: false,
-    generate_audio: true,
+    mode: "normal",
+    duration: "6",
+    resolution: "720p",
   };
-  console.log(`[Kie.ai] Seedance 1.5: ${imageUrls.length} image(s), ${duration}s`);
+  console.log(`[Kie.ai] Grok Imagine image-to-video: 1 image, 6s`);
 
   for (let attempt = 1; attempt <= 3; attempt++) {
     const taskId = await createTask(model, input);

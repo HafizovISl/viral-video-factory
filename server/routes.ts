@@ -2133,6 +2133,28 @@ atmosphere: "dark","mysterious","tense","inspiring","absurd","funny","triumphant
     }
   });
 
+  // Manually set a video URL for a specific frame (user pastes URL from Kie.ai or any CDN)
+  app.post("/api/set-video-url", async (req, res) => {
+    try {
+      const { projectId, frameIndex, videoUrl } = req.body;
+      if (!projectId || frameIndex === undefined || !videoUrl) {
+        return res.status(400).json({ message: "projectId, frameIndex, videoUrl required" });
+      }
+      const project = await storage.getProject(Number(projectId));
+      if (!project) return res.status(404).json({ message: "Project not found" });
+
+      const videos: string[] = [...((project.videos as string[]) || [])];
+      while (videos.length <= frameIndex) videos.push("");
+      videos[frameIndex] = videoUrl;
+
+      await storage.updateProject(Number(projectId), { videos });
+      console.log(`[Manual] Set video URL for project ${projectId} frame ${frameIndex}: ${videoUrl.slice(0, 80)}`);
+      res.json({ success: true, frameIndex, videoUrl });
+    } catch (error: any) {
+      res.status(500).json({ message: error.message });
+    }
+  });
+
   app.post("/api/recover-video-tasks/:projectId", async (req, res) => {
     try {
       const projectId = Number(req.params.projectId);
@@ -4934,7 +4956,7 @@ async function generateVideosProcess(projectId: number) {
     }
 
     const totalVideos = validPairs.length;
-    const videoDuration = 4;
+    const videoDuration = 6;
 
     console.log(`[Videos] Generating ${totalVideos} videos (source: ${hasFramePrompts ? "frame prompts" : "scenario"}, ${totalImages} images)`);
 
@@ -5184,7 +5206,7 @@ async function assembleVideoProcess(
     };
 
     const FADE_DURATION = 0.3;
-    const SOURCE_VIDEO_DURATION = 4.0;
+    const SOURCE_VIDEO_DURATION = 6.0;
     // Anticipatory cut: show each frame 0.35s BEFORE its audio line — standard pro editing technique
     const ANTICIPATORY = 0.35;
     const MIN_SEGMENT = 1.0;

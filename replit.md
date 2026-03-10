@@ -52,6 +52,6 @@ The project aims to simplify and automate the creation of engaging, high-quality
 -   **Kie.ai Unified API**:
     -   **Nano Banana**: For text-to-image generation (`nano-banana-2` model, 9:16, 1K resolution).
     -   **Midjourney**: For high-quality image generation (`mj_txt2img`, version 7, with sref support).
-    -   **Seedance 1.5**: For video animation from images (`bytedance/seedance-1.5-pro` model).
+    -   **Grok Imagine**: For video animation from images (`grok-imagine/image-to-video` model, 6s, 720p, 20 tokens vs Seedance's 60 tokens).
 -   **FFmpeg**: Open-source multimedia framework used for all video assembly, trimming, concatenation, audio overlay, and subtitle burning tasks.
 -   **PostgreSQL**: Relational database for persistent storage of project data, production status, sref presets, and NB style presets.

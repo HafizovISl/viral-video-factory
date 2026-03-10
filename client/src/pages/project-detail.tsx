@@ -34,6 +34,7 @@ import {
   Brain,
   Sliders,
   ChevronRight,
+  Link2,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -2375,7 +2376,26 @@ function VideosGalleryCollapsible({
   const [imageSofteningSet, setImageSofteningSet] = useState<Set<number>>(new Set());
   const [imagePromptEdits, setImagePromptEdits] = useState<Record<number, string>>({});
   const [recoverLoading, setRecoverLoading] = useState(false);
+  const [manualUrlFrame, setManualUrlFrame] = useState<number | null>(null);
+  const [manualUrlInput, setManualUrlInput] = useState("");
+  const [manualUrlSaving, setManualUrlSaving] = useState(false);
   const { toast } = useToast();
+
+  const handleSetVideoUrl = async (frameIndex: number) => {
+    if (!projectId || !manualUrlInput.trim()) return;
+    setManualUrlSaving(true);
+    try {
+      await apiRequest("POST", "/api/set-video-url", { projectId, frameIndex, videoUrl: manualUrlInput.trim() });
+      queryClient.invalidateQueries({ queryKey: ["/api/projects", projectId] });
+      toast({ title: `URL видео кадра ${frameIndex + 1} сохранён` });
+      setManualUrlFrame(null);
+      setManualUrlInput("");
+    } catch (err: any) {
+      toast({ title: "Ошибка", description: err.message, variant: "destructive" });
+    } finally {
+      setManualUrlSaving(false);
+    }
+  };
 
   const validCount = videos.filter((u) => u && !u.startsWith("error:")).length;
   const failedCount = videos.filter((u) => !u || u.startsWith("error:")).length;
@@ -2572,6 +2592,46 @@ function VideosGalleryCollapsible({
                           {isVideoRegen ? "Генерация видео (~2 мин)..." : "Регенерировать видео"}
                         </button>
                       )}
+
+                      {projectId && manualUrlFrame !== i && (
+                        <button
+                          onClick={() => { setManualUrlFrame(i); setManualUrlInput(""); }}
+                          className="flex items-center gap-1.5 text-xs px-3 py-1.5 rounded-md bg-orange-500/15 hover:bg-orange-500/25 text-orange-400 transition-colors font-medium border border-orange-500/20"
+                          data-testid={`button-paste-url-${i}`}
+                        >
+                          <Link2 className="h-3.5 w-3.5" />
+                          Вставить URL
+                        </button>
+                      )}
+
+                      {manualUrlFrame === i && (
+                        <div className="flex gap-2 w-full mt-1">
+                          <input
+                            autoFocus
+                            type="url"
+                            value={manualUrlInput}
+                            onChange={(e) => setManualUrlInput(e.target.value)}
+                            onKeyDown={(e) => { if (e.key === "Enter") handleSetVideoUrl(i); if (e.key === "Escape") { setManualUrlFrame(null); setManualUrlInput(""); } }}
+                            placeholder="Вставьте URL видео из Kie.ai..."
+                            className="flex-1 text-xs px-2 py-1.5 rounded-md bg-background border border-border text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-1 focus:ring-primary"
+                            data-testid={`input-manual-url-${i}`}
+                          />
+                          <button
+                            onClick={() => handleSetVideoUrl(i)}
+                            disabled={manualUrlSaving || !manualUrlInput.trim()}
+                            className="text-xs px-2 py-1.5 rounded-md bg-green-500/20 hover:bg-green-500/30 text-green-400 border border-green-500/30 disabled:opacity-50"
+                            data-testid={`button-save-url-${i}`}
+                          >
+                            {manualUrlSaving ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Check className="h-3.5 w-3.5" />}
+                          </button>
+                          <button
+                            onClick={() => { setManualUrlFrame(null); setManualUrlInput(""); }}
+                            className="text-xs px-2 py-1.5 rounded-md bg-muted hover:bg-muted/70 text-muted-foreground border border-border"
+                          >
+                            <X className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                      )}
                     </div>
                   </div>
                 );
@@ -2592,15 +2652,45 @@ function VideosGalleryCollapsible({
                     )}
                     <video src={url} controls className={`w-full h-full object-cover ${isRegenerating ? "opacity-30" : ""}`} preload="metadata" />
                     {projectId && (
-                      <button
-                        onClick={() => handleRegenerateVideo(i)}
-                        disabled={isRegenerating}
-                        className="absolute top-1 right-1 p-1 rounded-full bg-black/60 text-white opacity-0 group-hover:opacity-100 transition-opacity hover:bg-black/80 disabled:opacity-50 z-10"
-                        title="Перегенерировать видео"
-                        data-testid={`button-regen-video-valid-${i}`}
-                      >
-                        <RefreshCw className={`h-3.5 w-3.5 ${isRegenerating ? "animate-spin" : ""}`} />
-                      </button>
+                      <div className="absolute top-1 right-1 flex flex-col gap-1 opacity-0 group-hover:opacity-100 transition-opacity z-10">
+                        <button
+                          onClick={() => handleRegenerateVideo(i)}
+                          disabled={isRegenerating}
+                          className="p-1 rounded-full bg-black/60 text-white hover:bg-black/80 disabled:opacity-50"
+                          title="Перегенерировать видео"
+                          data-testid={`button-regen-video-valid-${i}`}
+                        >
+                          <RefreshCw className={`h-3.5 w-3.5 ${isRegenerating ? "animate-spin" : ""}`} />
+                        </button>
+                        <button
+                          onClick={() => { setManualUrlFrame(i); setManualUrlInput(""); setOpen(true); }}
+                          className="p-1 rounded-full bg-orange-600/80 text-white hover:bg-orange-600"
+                          title="Вставить URL вручную"
+                          data-testid={`button-paste-url-valid-${i}`}
+                        >
+                          <Link2 className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    )}
+                    {manualUrlFrame === i && (
+                      <div className="absolute inset-x-0 bottom-0 p-2 bg-black/80 z-20 flex flex-col gap-1.5">
+                        <input
+                          autoFocus
+                          type="url"
+                          value={manualUrlInput}
+                          onChange={(e) => setManualUrlInput(e.target.value)}
+                          onKeyDown={(e) => { if (e.key === "Enter") handleSetVideoUrl(i); if (e.key === "Escape") { setManualUrlFrame(null); setManualUrlInput(""); } }}
+                          placeholder="URL видео..."
+                          className="w-full text-xs px-2 py-1 rounded bg-background/90 border border-border text-foreground placeholder:text-muted-foreground focus:outline-none"
+                          data-testid={`input-manual-url-valid-${i}`}
+                        />
+                        <div className="flex gap-1.5">
+                          <button onClick={() => handleSetVideoUrl(i)} disabled={manualUrlSaving || !manualUrlInput.trim()} className="flex-1 text-xs py-1 rounded bg-green-600/80 hover:bg-green-600 text-white disabled:opacity-50">
+                            {manualUrlSaving ? <Loader2 className="h-3 w-3 animate-spin mx-auto" /> : "Сохранить"}
+                          </button>
+                          <button onClick={() => { setManualUrlFrame(null); setManualUrlInput(""); }} className="text-xs px-2 py-1 rounded bg-muted text-muted-foreground">Отмена</button>
+                        </div>
+                      </div>
                     )}
                     <span className="absolute bottom-1 left-1 text-[10px] bg-black/60 text-white px-1 rounded z-10">{i + 1}</span>
                   </div>
