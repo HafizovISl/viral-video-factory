@@ -4775,6 +4775,7 @@ ${presetsText}
       const projectId = Number(req.params.id);
       const project = await storage.getStroykaProject(projectId);
       if (!project) return res.status(404).json({ message: "Проект не найден" });
+      await storage.updateStroykaProject(projectId, { status: "prompts_generating" });
       res.json({ success: true, message: "Генерация промтов запущена" });
       (async () => {
         try {
@@ -6493,9 +6494,11 @@ async function stroykaGenerateImagesProcess(projectId: number) {
     const mjSpeed = (project.mjSpeed || "turbo") as "relaxed" | "fast" | "turbo";
     const images: string[] = new Array(total).fill("");
     let done = 0;
+    console.log(`[StroykaImages] Start: ${total} images, generator=${imageGenerator}`);
 
     const generateOne = async (prompt: any, index: number) => {
       try {
+        console.log(`[StroykaImages] Generating image ${index + 1}/${total}...`);
         let url: string;
         if (imageGenerator === "midjourney") {
           const result = await generateImageMidjourneyAll(`${prompt.prompt} --ar 9:16`, mjSpeed);
@@ -6503,6 +6506,7 @@ async function stroykaGenerateImagesProcess(projectId: number) {
         } else {
           url = await generateImage(prompt.prompt);
         }
+        console.log(`[StroykaImages] Image ${index + 1} done: ${url.substring(0, 60)}...`);
         images[index] = url;
         done++;
         await storage.updateStroykaProject(projectId, { images: [...images] });
@@ -6520,7 +6524,9 @@ async function stroykaGenerateImagesProcess(projectId: number) {
     const tasks = imagePrompts.map((prompt, i) => () => generateOne(prompt, i));
     await runConcurrent(tasks, imageGenerator === "midjourney" ? 2 : 3, imageGenerator === "midjourney" ? 5000 : 2000);
 
+    console.log(`[StroykaImages] All done. Images: ${images.filter(Boolean).length}/${total}. Saving to DB...`);
     await storage.updateStroykaProject(projectId, { status: "images_ready", images });
+    console.log(`[StroykaImages] DB saved, status=images_ready`);
     await storage.updateStroykaProductionStatus(projectId, {
       status: "done", progress: 100, imagesDone: true,
       imagesGenerated: images.filter(Boolean).length,
