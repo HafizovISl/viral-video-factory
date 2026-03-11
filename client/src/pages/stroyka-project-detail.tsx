@@ -349,6 +349,7 @@ export default function StroykaProjectDetail() {
                         <video
                           src={videos[i]}
                           controls
+                          preload="metadata"
                           className="w-full aspect-[9/16] object-cover rounded-md border border-border/60"
                           data-testid={`video-stroyka-${i}`}
                         />

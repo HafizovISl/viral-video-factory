@@ -633,6 +633,7 @@ export async function registerRoutes(
   });
 
   app.get("/api/projects/:id", async (req, res) => {
+    res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate");
     try {
       const id = parseInt(req.params.id);
       if (isNaN(id)) {
@@ -4761,6 +4762,7 @@ ${presetsText}
   });
 
   app.get("/api/stroyka/projects/:id", async (req, res) => {
+    res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate");
     try {
       const project = await storage.getStroykaProject(Number(req.params.id));
       if (!project) return res.status(404).json({ message: "Проект не найден" });
@@ -6716,26 +6718,41 @@ async function stroykaAssembleProcess(projectId: number) {
       fs.copyFileSync(localClips[0], finalPath);
     } else {
       // Build xfade filter chain for N clips
+      // Correct offset formula: each merge output grows by (CLIP_DURATION - FADE)
+      // offset_i = i * (CLIP_DURATION - FADE) — time in the accumulated stream where next fade starts
       await new Promise<void>((resolve, reject) => {
         let cmd = ffmpegLib();
-        localClips.forEach(c => cmd = cmd.input(c));
+        localClips.forEach(c => cmd = cmd.input(c).inputOptions(["-r", "30"]));
 
-        // Build filter_complex for xfade transitions
         let filterParts: string[] = [];
         let prevLabel = "[0:v]";
         for (let i = 1; i < localClips.length; i++) {
-          const offset = (CLIP_DURATION - FADE) * i - FADE * (i - 1);
+          const offset = (CLIP_DURATION - FADE) * i;  // correct accumulated offset
           const outLabel = i === localClips.length - 1 ? "[vout]" : `[v${i}]`;
           filterParts.push(`${prevLabel}[${i}:v]xfade=transition=fade:duration=${FADE}:offset=${offset.toFixed(2)}${outLabel}`);
           prevLabel = `[v${i}]`;
         }
 
+        const FFMPEG_TIMEOUT_MS = 10 * 60 * 1000; // 10 minutes
+        let resolved = false;
+        const timer = setTimeout(() => {
+          if (!resolved) {
+            resolved = true;
+            reject(new Error("FFmpeg assembly timed out after 10 minutes"));
+          }
+        }, FFMPEG_TIMEOUT_MS);
+
         cmd
           .complexFilter(filterParts.join(";"))
           .outputOptions(["-map", "[vout]", "-c:v", "libx264", "-preset", "fast", "-crf", "23", "-pix_fmt", "yuv420p"])
           .output(finalPath)
-          .on("end", resolve)
-          .on("error", reject)
+          .on("stderr", (line: string) => {
+            if (line.includes("time=") || line.includes("Error") || line.includes("error")) {
+              console.log(`[StroykaAssemble FFmpeg] ${line.trim().slice(0, 120)}`);
+            }
+          })
+          .on("end", () => { if (!resolved) { resolved = true; clearTimeout(timer); resolve(); } })
+          .on("error", (err: Error) => { if (!resolved) { resolved = true; clearTimeout(timer); reject(err); } })
           .run();
       });
     }
