@@ -107,6 +107,30 @@ export function getProjectImagePublicGcsUrl(imageUrl: string): string | null {
   return buildPublicGcsUrl(bucketName, `${basePath}/project-images/${filename}`);
 }
 
+// Make a stored project image publicly accessible and return its GCS URL
+// Call this before passing image URLs to external APIs like Seedance/Kie.ai
+export async function ensureProjectImagePublic(imageUrl: string): Promise<string> {
+  // Already a full public URL — return as-is
+  if (imageUrl.startsWith("https://storage.googleapis.com/")) return imageUrl;
+  if (imageUrl.startsWith("http://") || imageUrl.startsWith("https://")) return imageUrl;
+
+  const filename = imageUrl.replace(/^\/api\/project-images\//, "");
+  if (!filename || filename === imageUrl) return imageUrl; // not our format
+
+  const { bucketName, basePath } = getPublicBucketAndBase();
+  const objectName = `${basePath}/project-images/${filename}`;
+  const publicUrl = buildPublicGcsUrl(bucketName, objectName);
+
+  try {
+    await storageClient.bucket(bucketName).file(objectName).makePublic();
+    console.log(`[NbStorage] ensurePublic OK: ${filename}`);
+  } catch (e: any) {
+    console.warn(`[NbStorage] ensurePublic failed for ${filename}: ${e.message}`);
+  }
+
+  return publicUrl;
+}
+
 export async function uploadProjectImage(
   localFilePath: string,
   filename: string,
@@ -121,8 +145,14 @@ export async function uploadProjectImage(
     metadata: { contentType: mimeType },
   });
 
-  // Always return the server proxy path — Kie.ai accesses images via the deployed server URL.
-  // (Direct GCS access requires makePublic() but bucket-level ACL may prevent it.)
+  // Make publicly accessible so Seedance/Kie.ai can fetch directly via GCS URL
+  try {
+    await bucket.file(objectName).makePublic();
+    console.log(`[NbStorage] Project image made public: ${objectName}`);
+  } catch (e: any) {
+    console.warn(`[NbStorage] makePublic failed for project image (${e.message}) — serving via proxy`);
+  }
+
   console.log(`[NbStorage] Project image uploaded to GCS: ${bucketName}/${objectName}`);
   return `/api/project-images/${filename}`;
 }

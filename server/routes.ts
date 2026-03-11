@@ -30,7 +30,7 @@ import fs from "fs";
 import path from "path";
 import ffmpeg from "fluent-ffmpeg";
 import { uploadVideoToStorage, getSignedDownloadUrl, videoExistsInStorage } from "./video-storage";
-import { uploadNbStyleImage, deleteNbStyleImage, streamNbStyleImage, downloadNbStyleImageAsBuffer, downloadNbStyleImageAsDataUrl, getNbStylePublicGcsUrl, tryMakeNbStylePublic, uploadProjectImage, streamProjectImage, uploadProjectVideo, streamProjectVideo, getProjectImagePublicGcsUrl, uploadProjectAudio, downloadProjectAudio, streamProjectAudio } from "./nb-image-storage";
+import { uploadNbStyleImage, deleteNbStyleImage, streamNbStyleImage, downloadNbStyleImageAsBuffer, downloadNbStyleImageAsDataUrl, getNbStylePublicGcsUrl, tryMakeNbStylePublic, uploadProjectImage, streamProjectImage, uploadProjectVideo, streamProjectVideo, getProjectImagePublicGcsUrl, ensureProjectImagePublic, uploadProjectAudio, downloadProjectAudio, streamProjectAudio } from "./nb-image-storage";
 import os from "os";
 
 const cancelledProjects = new Set<number>();
@@ -6561,14 +6561,20 @@ async function stroykaGenerateVideosProcess(projectId: number) {
     if (!project) return;
     const images: string[] = (project.images as string[]) || [];
     const videoPrompts: any[] = (project.videoPrompts as any[]) || [];
-    // Build transitions: pair consecutive images [0→1, 1→2, 2→3]
+
+    // Resolve all image URLs to public GCS URLs (Seedance needs externally accessible URLs)
+    console.log(`[StroykaVideos] Resolving ${images.length} image URLs to public GCS...`);
+    const publicImages = await Promise.all(images.map(url => url ? ensureProjectImagePublic(url) : Promise.resolve("")));
+    console.log(`[StroykaVideos] Public URLs resolved:`, publicImages.map(u => u.substring(0, 60)));
+
+    // Build transitions: pair consecutive images [0→1, 1→2, 2→3, ...]
     const transitions: Array<{ fromUrl: string; toUrl: string; animPrompt: string; index: number }> = [];
-    for (let i = 0; i < images.length - 1; i++) {
-      if (images[i] && images[i + 1]) {
+    for (let i = 0; i < publicImages.length - 1; i++) {
+      if (publicImages[i] && publicImages[i + 1]) {
         const vp = videoPrompts.find(v => v.from_image === i + 1 && v.to_image === i + 2);
         transitions.push({
-          fromUrl: images[i],
-          toUrl: images[i + 1],
+          fromUrl: publicImages[i],
+          toUrl: publicImages[i + 1],
           animPrompt: vp?.animation_prompt || "Smooth cinematic time-lapse construction transition, atmospheric motion",
           index: i,
         });
