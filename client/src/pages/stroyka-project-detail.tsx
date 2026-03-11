@@ -290,7 +290,7 @@ export default function StroykaProjectDetail() {
                 {generateImagesMutation.isPending ? (
                   <><Loader2 className="h-4 w-4 mr-2 animate-spin" />Запуск...</>
                 ) : (
-                  <><ImageIcon className="h-4 w-4 mr-2" />Сгенерировать 4 изображения</>
+                  <><ImageIcon className="h-4 w-4 mr-2" />Сгенерировать {imagePrompts.length} изображений</>
                 )}
               </Button>
             )}
