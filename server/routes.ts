@@ -4769,10 +4769,14 @@ async function generateImagesProcess(projectId: number) {
 
     console.log(`[Images] Generating ${totalScenes} images via ${useMidjourney ? `Midjourney (${mjSpeed}${selectedSrefCode ? ", sref=" + selectedSrefCode : ""})` : "Nano Banana"} (source: ${hasFramePrompts ? "frame prompts" : "scenario scenes"}, ${frameCount} timing frames, ${allScenes.length} scenario scenes)`);
 
+    // MJ: ~3.5 min per batch of 3; NB: ~0.5 min per image
+    const estimatedMinutes = useMidjourney
+      ? Math.ceil(totalScenes / 3) * 4
+      : Math.ceil(totalScenes * 0.5);
     await storage.updateProductionStatus(projectId, {
       currentStep: `Генерация изображений (0/${totalScenes})...`,
       progress: 5,
-      estimatedTime: Math.ceil(totalScenes * 0.3),
+      estimatedTime: estimatedMinutes,
     });
 
     // Load existing images (partial run recovery — skip frames already done)
@@ -5025,9 +5029,9 @@ async function generateImagesProcess(projectId: number) {
       }
     });
 
-    // MJ: 1 concurrent (slow API), 15s delay; Nano Banana: 3 concurrent, 30s delay
-    const concurrency = useMidjourney ? 1 : 3;
-    const delay = useMidjourney ? 15000 : 30000;
+    // MJ: 3 concurrent (batches of 3 to balance speed vs API limits), 5s delay; Nano Banana: 3 concurrent, 30s delay
+    const concurrency = useMidjourney ? 3 : 3;
+    const delay = useMidjourney ? 5000 : 30000;
     await runConcurrent(tasks, concurrency, delay, isCancelled);
 
     // Build mjVariants object: { frameIndex: [url1, url2, url3, url4] }

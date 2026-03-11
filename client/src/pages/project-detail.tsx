@@ -341,6 +341,7 @@ export default function ProjectDetail() {
           currentStep={productionStatus.currentStep || productionStatus.current_step || "Подготовка..."}
           generated={productionStatus.imagesGenerated || productionStatus.images_generated || 0}
           total={timings?.frameCount || scenes.length}
+          estimatedTime={productionStatus.estimatedTime}
           onCancel={() => cancelGenerationMutation.mutate()}
           isCancelling={cancelGenerationMutation.isPending}
         />
@@ -1294,6 +1295,7 @@ function GeneratingSection({
   currentStep,
   generated,
   total,
+  estimatedTime,
   onCancel,
   isCancelling,
 }: {
@@ -1303,6 +1305,7 @@ function GeneratingSection({
   currentStep: string;
   generated: number;
   total: number;
+  estimatedTime?: number;
   onCancel?: () => void;
   isCancelling?: boolean;
 }) {
@@ -1321,6 +1324,11 @@ function GeneratingSection({
               {currentStep}
             </p>
           </div>
+          {estimatedTime && estimatedTime > 0 && progress < 95 && (
+            <div className="shrink-0 text-right">
+              <p className="text-xs text-muted-foreground">~{estimatedTime} мин</p>
+            </div>
+          )}
         </div>
 
         <div>
