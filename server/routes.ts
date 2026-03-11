@@ -5383,83 +5383,48 @@ async function assembleVideoProcess(
       });
     };
 
-    // Determine upfront if any clip needs slow-motion (affects trim strategy)
-    const anySlowMotion = processingPairs.some(p => p.segDur > SOURCE_VIDEO_DURATION);
-    console.log(`[Assembly] Strategy: ${anySlowMotion ? "re-encode (slow-motion needed)" : "stream copy (fast path)"} for ${processingPairs.length} clips`);
-
-    // Process single trim task
+    // Process single trim task — always re-encode for frame-accurate cuts (no fades, ultrafast)
     const processTrimTask = async (pair: ProcessedPair): Promise<void> => {
       const { segStart, segEnd, segDur: segmentDuration } = pair;
-      console.log(`[Assembly] Frame ${pair.index + 1}: ${segStart.toFixed(2)}s→${segEnd.toFixed(2)}s = ${segmentDuration.toFixed(2)}s${pair.looped ? " [looped]" : ""}`);
+      const needsSlowMo = segmentDuration > SOURCE_VIDEO_DURATION;
+      console.log(`[Assembly] Frame ${pair.index + 1}: ${segStart.toFixed(2)}s→${segEnd.toFixed(2)}s = ${segmentDuration.toFixed(2)}s${needsSlowMo ? ` [slow x${(segmentDuration / SOURCE_VIDEO_DURATION).toFixed(2)}]` : ""}${pair.looped ? " [looped]" : ""}`);
 
       const downloadPath = path.join(tempDir, `source_${pair.index}.mp4`);
       const trimmedPath = path.join(tempDir, `trimmed_${pair.index}.mp4`);
 
       const planEntry = assemblyPlan?.find(p => p.frameIndex === pair.index);
-      const startOffset = (segmentDuration <= SOURCE_VIDEO_DURATION && planEntry && planEntry.startOffset > 0)
+      const startOffset = (!needsSlowMo && planEntry && planEntry.startOffset > 0)
         ? Math.min(planEntry.startOffset, SOURCE_VIDEO_DURATION - segmentDuration - 0.1)
         : 0;
       if (startOffset > 0) {
         console.log(`[Assembly] Frame ${pair.index + 1}: startOffset=${startOffset.toFixed(2)}s (Claude plan)`);
       }
 
-      // Re-encode fallback (always safe, used when stream copy fails or slow-motion needed)
-      const reEncode = async (withSlowMo: boolean) => {
-        const slowFactor = withSlowMo ? (segmentDuration / SOURCE_VIDEO_DURATION).toFixed(6) : null;
-        const vFilter = slowFactor
-          ? `[0:v]setpts=${slowFactor}*PTS[outv]`
-          : `[0:v]setpts=PTS-STARTPTS[outv]`;
-        await new Promise<void>((resolve, reject) => {
-          const cmd = ffmpeg(downloadPath);
-          if (startOffset > 0 && !withSlowMo) cmd.inputOptions(["-ss", startOffset.toFixed(2)]);
-          cmd.input("anullsrc=r=44100:cl=stereo")
-            .inputOptions(["-f", "lavfi", "-t", segmentDuration.toFixed(2)])
-            .complexFilter([vFilter, `[1:a]aresample=44100[outa]`])
-            .outputOptions([
-              "-map", "[outv]", "-map", "[outa]",
-              "-c:v", "libx264", "-c:a", "aac",
-              "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-r", "30",
-              "-t", segmentDuration.toFixed(2),
-            ])
-            .output(trimmedPath)
-            .on("end", () => resolve())
-            .on("error", (err: any) => reject(err))
-            .run();
-        });
-      };
+      // Build video filter: slow-motion stretch OR simple pts reset
+      const vFilter = needsSlowMo
+        ? `[0:v]setpts=${(segmentDuration / SOURCE_VIDEO_DURATION).toFixed(6)}*PTS[outv]`
+        : `[0:v]setpts=PTS-STARTPTS[outv]`;
 
-      if (!anySlowMotion) {
-        // ═══ FAST PATH: stream copy — no re-encoding, near-instant ═══
-        // All clips are trimmed only (no slow-motion), so formats are identical → safe for concat.
-        try {
-          const opts = ["-c", "copy", "-t", segmentDuration.toFixed(2), "-avoid_negative_ts", "make_zero"];
-          const cmd = ffmpeg();
-          if (startOffset > 0) cmd.inputOptions(["-ss", startOffset.toFixed(2)]);
-          cmd.input(downloadPath).outputOptions(opts).output(trimmedPath);
-          await runFfmpegWithTimeout(cmd, 30000);
-          console.log(`[Assembly] Frame ${pair.index + 1}: stream copy ✓ (${segmentDuration.toFixed(1)}s)`);
-        } catch (err: any) {
-          console.warn(`[Assembly] Frame ${pair.index + 1}: stream copy failed (${err.message?.slice(0, 60)}), re-encoding`);
-          if (fs.existsSync(trimmedPath)) try { fs.unlinkSync(trimmedPath); } catch {}
-          await reEncode(false);
-        }
-      } else if (segmentDuration > SOURCE_VIDEO_DURATION) {
-        // ═══ SLOW-MOTION PATH: must re-encode, no fades ═══
-        console.log(`[Assembly] Frame ${pair.index + 1}: slow-motion x${(segmentDuration / SOURCE_VIDEO_DURATION).toFixed(2)}`);
-        try {
-          await reEncode(true);
-        } catch (err: any) {
-          console.warn(`[Assembly] Frame ${pair.index + 1}: slow-motion failed (${err.message?.slice(0, 60)})`);
-          throw err;
-        }
-      } else {
-        // ═══ NORMALIZE PATH: other clips need slow-motion → re-encode for format consistency, no fades ═══
-        try {
-          await reEncode(false);
-        } catch (err: any) {
-          console.warn(`[Assembly] Frame ${pair.index + 1}: normalize encode failed (${err.message?.slice(0, 60)})`);
-          throw err;
-        }
+      const cmd = ffmpeg(downloadPath);
+      // For non-slow-motion with startOffset: seek input before decoding
+      if (startOffset > 0) cmd.inputOptions(["-ss", startOffset.toFixed(2)]);
+      cmd
+        .input("anullsrc=r=44100:cl=stereo")
+        .inputOptions(["-f", "lavfi", "-t", segmentDuration.toFixed(2)])
+        .complexFilter([vFilter, `[1:a]aresample=44100[outa]`])
+        .outputOptions([
+          "-map", "[outv]", "-map", "[outa]",
+          "-c:v", "libx264", "-c:a", "aac",
+          "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-r", "30",
+          "-t", segmentDuration.toFixed(2),
+        ])
+        .output(trimmedPath);
+
+      try {
+        await runFfmpegWithTimeout(cmd, needsSlowMo ? 90000 : 60000);
+      } catch (err: any) {
+        console.warn(`[Assembly] Frame ${pair.index + 1}: encode failed (${err.message?.slice(0, 80)})`);
+        throw err;
       }
     };
 
