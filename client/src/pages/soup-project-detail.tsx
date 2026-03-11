@@ -119,7 +119,12 @@ export default function SoupProjectDetail() {
       queryClient.invalidateQueries({ queryKey: ["/api/soup/projects", projectId] });
       toast({ title: "Сборка запущена" });
     },
-    onError: (e: any) => toast({ title: e.message || "Ошибка", variant: "destructive" }),
+    onError: (e: any) => {
+      queryClient.invalidateQueries({ queryKey: ["/api/soup/projects", projectId] });
+      const msg = e.message || "Ошибка";
+      const clean = msg.includes("{") ? (() => { try { return JSON.parse(msg.slice(msg.indexOf("{"))).message; } catch { return msg; } })() : msg;
+      toast({ title: clean, variant: "destructive" });
+    },
   });
 
   const regenerateImageMutation = useMutation({
@@ -246,9 +251,13 @@ export default function SoupProjectDetail() {
       {isError && prodStatus?.error && (
         <Card className="mb-4 border-destructive/30 bg-destructive/5">
           <CardContent className="p-4">
-            <div className="flex items-center gap-2 text-destructive">
-              <AlertCircle className="h-4 w-4" />
-              <span className="text-sm">{prodStatus.error}</span>
+            <div className="flex items-center gap-2 text-destructive mb-1">
+              <AlertCircle className="h-4 w-4 flex-shrink-0" />
+              <span className="text-sm">
+                {prodStatus.error.includes("No such file") || prodStatus.error.includes("soup_audio")
+                  ? "Аудиофайл не найден на сервере (был потерян при перезапуске). Загрузите аудио заново — кнопка ниже в разделе «Аудио»."
+                  : prodStatus.error}
+              </span>
             </div>
           </CardContent>
         </Card>

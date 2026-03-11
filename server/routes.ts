@@ -4601,6 +4601,12 @@ ${presetsText}
       const project = await storage.getSoupProject(Number(projectId));
       if (!project) return res.status(404).json({ message: "Проект не найден" });
       if (!project.audio) return res.status(400).json({ message: "Сначала загрузите аудио" });
+      // Validate audio is accessible — legacy local paths get lost on server restart
+      const audioRef = project.audio as string;
+      if (!audioRef.startsWith("/api/project-audio/") && !fs.existsSync(audioRef)) {
+        await storage.updateSoupProject(project.id, { audio: null });
+        return res.status(400).json({ message: "Аудиофайл не найден на сервере. Загрузите аудио заново." });
+      }
       const options: any[] = (project.options as any[]) || [];
       const videosReady = options.filter(o => o.video_url);
       if (videosReady.length === 0) return res.status(400).json({ message: "Нет видео для сборки" });
