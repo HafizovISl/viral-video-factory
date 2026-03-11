@@ -1470,7 +1470,7 @@ atmosphere: "dark","mysterious","tense","inspiring","absurd","funny","triumphant
                 max_tokens: model.includes("haiku") ? 8000 : 16000,
                 temperature: 1.0,
                 messages: [{ role: "user", content: TOPIC_GENERATION_PROMPT }],
-              });
+              }, { timeout: 240000 }); // 4-minute timeout
               if (response.stop_reason === "max_tokens") {
                 console.warn(`[TopicGen] WARNING: response truncated by max_tokens! model=${model}`);
               }

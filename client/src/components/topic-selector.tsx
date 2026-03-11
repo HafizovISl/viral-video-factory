@@ -123,8 +123,9 @@ export function TopicSelector({ onSelect, onSelectBatch }: TopicSelectorProps) {
             if (pollData.status === "error") throw new Error(pollData.error || "Generation failed");
             return pollData;
           }
+          if (pollData.status === "not_found") throw new Error("Job not found — server may have restarted");
         }
-        throw new Error("Topic generation timed out");
+        throw new Error("Topic generation timed out — try again");
       }
       // Fallback: old-style direct response
       return startData;
