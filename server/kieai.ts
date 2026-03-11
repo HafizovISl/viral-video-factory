@@ -434,6 +434,28 @@ export async function createVideoTask(
   return taskId;
 }
 
+// Seedance with start+end frame images — used for Стройка transitions
+// Supports 1 image (start frame) or 2 images (start+end frame)
+export async function createSeedanceVideoTask(
+  imageUrls: string[],
+  prompt: string,
+  duration: number = 8
+): Promise<string> {
+  const model = "bytedance/seedance-1.5-pro";
+  const input: Record<string, any> = {
+    prompt,
+    input_urls: imageUrls.slice(0, 2), // Seedance: [startFrame] or [startFrame, endFrame]
+    aspect_ratio: "9:16",
+    resolution: "1080p",
+    duration: String(duration),
+    fixed_lens: true, // locked camera for timelapse effect
+    generate_audio: false,
+  };
+  const taskId = await createTask(model, input);
+  console.log(`[Kie.ai] Seedance video task created: ${taskId} (${imageUrls.length} image(s), ${duration}s)`);
+  return taskId;
+}
+
 export async function pollVideoTask(taskId: string, maxWaitMs = 600000): Promise<string> {
   const urls = await pollUntilDone(taskId, maxWaitMs);
   if (urls.length === 0) throw new Error("No video URL returned");

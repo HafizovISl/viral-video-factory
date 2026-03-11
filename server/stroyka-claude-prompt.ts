@@ -93,81 +93,90 @@ export async function generateStroykaPrompts(
 ЛОКАЦИЯ: ${location}
 АТМОСФЕРА: ${atmosphere}
 
-ЗАДАЧА: Создай промты для 5 изображений и 4 видео-переходов.
-Итоговое видео: ~30 секунд (4 клипа × 8с с кроссфейдами).
+ЗАДАЧА: Создай промты для 8 изображений и 7 видео-переходов.
+Итоговое видео: ~53 секунды (7 клипов × 8с с кроссфейдами 0.5с).
 
-СТРУКТУРА 5 ИЗОБРАЖЕНИЙ — нарративная дуга «снаружи + внутри»:
+СТРУКТУРА 8 ИЗОБРАЖЕНИЙ — подробная нарративная дуга:
 
-IMAGE 1 — «До»: Совершенно пустое, нетронутое место. Ни одного инструмента, ни одного человека.
-IMAGE 2 — «Стройка»: Активный строительный процесс снаружи. Грубые материалы, незавершённость.
-IMAGE 3 — «Снаружи готово»: Законченный внешний вид объекта. Чисто, финально, без людей.
-IMAGE 4 — «Внутри»: ПОЛНОСТЬЮ ДРУГОЙ ракурс — внутреннее пространство объекта. Обстановка, свет.
-IMAGE 5 — «Герой»: Человек стоит у входа снаружи рядом с готовым объектом. Гордая поза.
+ГРУППА А — СНАРУЖИ (изображения 1–5, SCENE LOCK — камера не двигается):
+  IMAGE 1 — «Нетронутое место»: Пустой участок ДО строительства. Природа, ни инструментов, ни людей.
+  IMAGE 2 — «Разметка и раскопка»: Колышки/верёвки разметки, свежая земля, начало котлована.
+  IMAGE 3 — «Сырая конструкция»: Фундамент готов или стены наполовину. Черновой материал, активные работы.
+  IMAGE 4 — «Основная структура»: Стены/форма объекта видны полностью, финишная отделка не закончена.
+  IMAGE 5 — «Снаружи завершено»: Идеально готовый внешний вид. Чисто, без людей, без инструментов.
 
-ПРАВИЛА ДЛЯ ИЗОБРАЖЕНИЙ 1–3 (SCENE LOCK — снаружи):
-Камера зафиксирована в ОДНОЙ точке все 3 кадра: один штатив, одна высота, один угол, одинаковый фон.
-Это создаёт таймлапс-эффект: только объект меняется, фон идентичен.
-Фотореалистичный стиль, съёмка на натуре.
+ГРУППА Б — ВНУТРИ (изображения 6–7, новые ракурсы):
+  IMAGE 6 — «Вход/порог»: Снято из дверного проёма — половина снаружи, половина внутри. Интрига.
+  IMAGE 7 — «Внутреннее пространство»: Полностью внутри — финальный интерьер с освещением и деталями.
 
-ПРАВИЛА ДЛЯ ИЗОБРАЖЕНИЯ 4 (INTERIOR):
-Полностью новый ракурс — съёмка ИЗНУТРИ объекта.
-Показывает внутреннее пространство построенного объекта: стены, потолок, пол, освещение.
-Тёплый свет, уютная атмосфера, детали интерьера.
+ФИНАЛ:
+  IMAGE 8 — «Герой»: Человек стоит у входа снаружи, гордая поза, завершённый объект за ним.
 
-ПРАВИЛА ДЛЯ ИЗОБРАЖЕНИЯ 5 (HERO):
-Человек стоит у входа снаружи с гордым видом.
-Готовый объект виден позади/рядом с ним.
-Широкий план, золотой час или мягкий свет.
+SCENE LOCK правило (изображения 1–5):
+Камера на штативе в ОДНОЙ точке. Один угол, одна высота, один фон — всё идентично.
+Только объект меняется между кадрами — это создаёт эффект настоящего таймлапса.
 
-ФОРМАТИРОВАНИЕ ПРОМТОВ (все на английском, фотореалистичный стиль):
-Для IMAGE 1–3: "SCENE LOCK: [точная позиция камеры — высота штатива, угол обзора, расстояние от объекта, ориентация, фоновые ориентиры которые должны быть идентичны во всех 3 кадрах]. STAGE: [что конкретно показывает этот кадр]. DETAILS: [конкретные детали — материалы, инструменты, состояние земли, освещение]. Style: photorealistic outdoor construction photography, natural lighting, no text, no logos"
-Для IMAGE 4: "INTERIOR VIEW of [название объекта]: [описание внутреннего пространства — стены, потолок, пол, мебель/оборудование]. LIGHTING: [источники света, атмосфера]. Style: photorealistic interior photography, warm inviting light, no text, no logos"
-Для IMAGE 5: "WIDE HERO SHOT: proud person standing at entrance of completed [название объекта], [поза, выражение лица]. Completed structure clearly visible. [Описание готового объекта рядом]. Style: photorealistic portrait photography, golden hour light, no text, no logos"
+ФОРМАТИРОВАНИЕ ПРОМТОВ (английский, фотореалистично):
+
+Для IMAGE 1–5 (SCENE LOCK):
+"SCENE LOCK: [точная позиция камеры — высота, угол, расстояние, ориентация, фоновые элементы одинаковые во всех 5 кадрах]. STAGE: [что конкретно в этом кадре]. DETAILS: [детали — материалы, инструменты, люди, состояние земли]. Style: photorealistic outdoor construction photography, natural ${atmosphere} lighting, no text, no logos, no watermarks"
+
+Для IMAGE 6 (порог):
+"THRESHOLD VIEW: standing in doorway of completed [объект], one foot inside one outside. Interior warmth contrasting with exterior light. [Детали дверного проёма, материалы]. Style: photorealistic architectural photography, no text, no logos"
+
+Для IMAGE 7 (интерьер):
+"INTERIOR VIEW of completed [объект]: [стены, потолок, пол, мебель/оборудование, освещение]. [Атмосфера и настроение]. Style: photorealistic interior photography, warm ambient light, no text, no logos"
+
+Для IMAGE 8 (герой):
+"WIDE HERO SHOT: proud person standing at entrance of completed [объект], relaxed confident pose, slight smile. [Описание готового объекта на заднем плане]. Golden hour light. Style: photorealistic portrait photography, no text, no logos"
 
 ВЕРНИ ТОЛЬКО JSON (без markdown, без комментариев):
 {
   "image_prompts": [
-    {"id": 1, "title": "Нетронутый участок", "emoji": "🌿", "prompt": "SCENE LOCK: [...]..."},
-    {"id": 2, "title": "Активная стройка", "emoji": "🏗️", "prompt": "SCENE LOCK: [...]..."},
-    {"id": 3, "title": "Снаружи готово", "emoji": "✅", "prompt": "SCENE LOCK: [...]..."},
-    {"id": 4, "title": "Внутри", "emoji": "💡", "prompt": "INTERIOR VIEW: [...]..."},
-    {"id": 5, "title": "Финальный кадр", "emoji": "🏆", "prompt": "WIDE HERO SHOT: [...]..."}
+    {"id": 1, "title": "Нетронутое место", "emoji": "🌿", "prompt": "..."},
+    {"id": 2, "title": "Разметка и раскопка", "emoji": "🚧", "prompt": "..."},
+    {"id": 3, "title": "Сырая конструкция", "emoji": "🏗️", "prompt": "..."},
+    {"id": 4, "title": "Основная структура", "emoji": "🧱", "prompt": "..."},
+    {"id": 5, "title": "Снаружи готово", "emoji": "✅", "prompt": "..."},
+    {"id": 6, "title": "Порог", "emoji": "🚪", "prompt": "..."},
+    {"id": 7, "title": "Интерьер", "emoji": "💡", "prompt": "..."},
+    {"id": 8, "title": "Финальный герой", "emoji": "🏆", "prompt": "..."}
   ],
   "video_prompts": [
     {
-      "id": 1,
-      "title": "Подготовка участка",
-      "from_image": 1,
-      "to_image": 2,
-      "animation_prompt": "Time-lapse construction begins: tools appearing, ground being marked and disturbed, first materials arriving. Static locked camera. Subtle natural movement — grass swaying, clouds drifting. Workers briefly visible mid-clip. Overcast natural daylight."
+      "id": 1, "title": "До начала", "from_image": 1, "to_image": 2,
+      "animation_prompt": "Time-lapse: empty site transforms, surveying stakes appear, ground markings drawn, first soil disturbed. Locked camera. Grass and weeds still visible. Natural ${atmosphere} light, clouds drifting overhead."
     },
     {
-      "id": 2,
-      "title": "Строительство",
-      "from_image": 2,
-      "to_image": 3,
-      "animation_prompt": "Time-lapse construction progress: structure taking shape rapidly, layers and materials being added, workers moving with purpose. Debris and tools gradually disappearing as structure nears completion. Same locked camera angle throughout."
+      "id": 2, "title": "Раскопка", "from_image": 2, "to_image": 3,
+      "animation_prompt": "Time-lapse excavation and foundation work: earth moving, hole deepening, forms being placed. Workers in hi-vis vests moving with purpose. Dirt mounds accumulating. Locked static camera throughout."
     },
     {
-      "id": 3,
-      "title": "Открытие изнутри",
-      "from_image": 3,
-      "to_image": 4,
-      "animation_prompt": "Slow cinematic push-in through entrance, transitioning from bright exterior daylight into the interior space. Warm interior light gradually reveals the finished inside. Dust particles floating in light beams."
+      "id": 3, "title": "Возведение", "from_image": 3, "to_image": 4,
+      "animation_prompt": "Time-lapse construction progress: walls and structure rising from foundation. Materials being stacked and assembled. Scaffolding appearing. Same locked camera angle, background unchanged."
     },
     {
-      "id": 4,
-      "title": "Выход хозяина",
-      "from_image": 4,
-      "to_image": 5,
-      "animation_prompt": "Cinematic pull-back from interior toward entrance, hero figure appears in doorway backlit by golden exterior light, steps forward with confident proud stance. Slow smooth camera movement."
+      "id": 4, "title": "Финишная отделка", "from_image": 4, "to_image": 5,
+      "animation_prompt": "Time-lapse finishing: cladding going on, roof completing, debris disappearing, site cleaning up. Structure becomes clean and finished. Workers doing final touches then leaving. Locked camera."
+    },
+    {
+      "id": 5, "title": "Первый шаг внутрь", "from_image": 5, "to_image": 6,
+      "animation_prompt": "Slow cinematic push forward toward the entrance door. Camera approaches from outside, door opens revealing threshold. Exterior to interior transition. Warm interior glow visible through doorway."
+    },
+    {
+      "id": 6, "title": "Изучение изнутри", "from_image": 6, "to_image": 7,
+      "animation_prompt": "Gentle interior exploration: camera moves from doorway threshold deeper into the space. Warm ambient light fills the room. Interior details reveal themselves — walls, ceiling, floor, fixtures."
+    },
+    {
+      "id": 7, "title": "Выход хозяина", "from_image": 7, "to_image": 8,
+      "animation_prompt": "Cinematic pull-back through entrance to exterior reveal. Hero figure appears at doorway, steps out into golden light with proud stance. Completed structure and landscape visible in background."
     }
   ]
 }`;
 
   const response = await anthropic.messages.create({
     model: "claude-sonnet-4-6",
-    max_tokens: 4000,
+    max_tokens: 6000,
     messages: [{ role: "user", content: prompt }],
   });
 

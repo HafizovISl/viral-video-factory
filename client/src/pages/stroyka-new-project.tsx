@@ -213,9 +213,9 @@ export default function StroykaNewProject() {
           <CardContent className="p-4">
             <h3 className="text-sm font-semibold mb-2">Что будет создано</h3>
             <ul className="text-sm text-muted-foreground space-y-1">
-              <li>🖼️ 5 изображений: до → стройка → снаружи готово → внутри → герой</li>
-              <li>🎬 4 видеоклипа Seedance по 8 секунд (переходы)</li>
-              <li>📹 Финальное видео ~30 секунд с кроссфейдами</li>
+              <li>🖼️ 8 изображений: 5 снаружи (таймлапс) + 2 внутри + 1 герой</li>
+              <li>🎬 7 видеоклипов Seedance по 8 секунд (с 2 кадрами переход)</li>
+              <li>📹 Финальное видео ~53 секунды с плавными кроссфейдами</li>
             </ul>
           </CardContent>
         </Card>

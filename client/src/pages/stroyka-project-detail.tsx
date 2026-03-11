@@ -251,7 +251,7 @@ export default function StroykaProjectDetail() {
               />
             ) : imagesReady > 0 ? (
               <div className="space-y-3">
-                <div className="grid grid-cols-3 sm:grid-cols-5 gap-2">
+                <div className="grid grid-cols-4 gap-2">
                   {imagePrompts.map((p, i) => (
                     <div key={p.id} className="space-y-1">
                       <div className="text-xs text-muted-foreground truncate leading-tight">{p.emoji} {p.title}</div>
@@ -312,11 +312,11 @@ export default function StroykaProjectDetail() {
               <AnimatedProgressBar
                 label={ps?.currentStep || "Анимирование..."}
                 progress={ps?.progress ?? undefined}
-                sub={`${ps?.videosGenerated ?? 0}/${videoPrompts.length} клипов готово · ~8 мин`}
+                sub={`${ps?.videosGenerated ?? 0}/${videoPrompts.length} клипов готово · ~20–30 мин`}
               />
             ) : videosReady > 0 ? (
               <div className="space-y-3">
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                   {videoPrompts.map((vp, i) => (
                     <div key={vp.id} className="space-y-1">
                       <div className="text-xs text-muted-foreground leading-tight">{vp.title}</div>

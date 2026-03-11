@@ -13,6 +13,7 @@ import {
   generateImageMidjourneyAll,
   generateVideo,
   createVideoTask,
+  createSeedanceVideoTask,
   pollVideoTask,
   generateVoiceover,
   checkCredits,
@@ -6583,8 +6584,11 @@ async function stroykaGenerateVideosProcess(projectId: number) {
 
     const animateOne = async (t: typeof transitions[0]) => {
       try {
-        const taskId = await createVideoTask([t.fromUrl, t.toUrl], t.animPrompt, 8);
-        const kieaiUrl = await pollVideoTask(taskId);
+        console.log(`[StroykaVideos] Starting clip ${t.index + 1}/${total}: ${t.fromUrl.substring(0,50)}... → ${t.toUrl.substring(0,50)}...`);
+        const taskId = await createSeedanceVideoTask([t.fromUrl, t.toUrl], t.animPrompt, 8);
+        console.log(`[StroykaVideos] Clip ${t.index + 1} task created: ${taskId}`);
+        const kieaiUrl = await pollVideoTask(taskId, 720000); // 12 min timeout for Seedance
+        console.log(`[StroykaVideos] Clip ${t.index + 1} generated: ${kieaiUrl.substring(0,60)}`);
         const videoUrl = await persistVideoToGcs(kieaiUrl, projectId, t.index);
         videos[t.index] = videoUrl;
         done++;
@@ -6592,11 +6596,14 @@ async function stroykaGenerateVideosProcess(projectId: number) {
         await storage.updateStroykaProductionStatus(projectId, {
           progress: Math.round((done / total) * 90) + 5,
           videosGenerated: done,
-          currentStep: `Видео ${done}/${total} готово`,
+          currentStep: `Клип ${done}/${total} готов`,
         });
       } catch (e: any) {
-        console.error(`[StroykaVideos] Transition ${t.index + 1} failed:`, e.message);
+        console.error(`[StroykaVideos] Clip ${t.index + 1} FAILED:`, e.message, e.stack?.split('\n')[1] || '');
         done++;
+        await storage.updateStroykaProductionStatus(projectId, {
+          currentStep: `Клип ${t.index + 1} ошибка: ${e.message.substring(0, 80)}`,
+        });
       }
     };
 
