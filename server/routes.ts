@@ -2839,6 +2839,29 @@ ${rawSentences.map((s, i) => `[${i + 1}] ${s.start.toFixed(1)}-${s.end.toFixed(1
     }
   });
 
+  app.post("/api/reset-to-images", async (req, res) => {
+    try {
+      const { projectId } = req.body;
+      if (!projectId) return res.status(400).json({ message: "projectId is required" });
+      const project = await storage.getProject(projectId);
+      if (!project) return res.status(404).json({ message: "Project not found" });
+      await storage.updateProject(projectId, {
+        status: "timings_ready",
+        images: null as any,
+        videos: null as any,
+        videoTaskIds: null as any,
+        mjVariants: null as any,
+        finalVideo: null as any,
+        subtitledVideo: null as any,
+      });
+      await storage.updateProductionStatus(projectId, { status: "idle", progress: 0, currentStep: null, error: null });
+      res.json({ success: true });
+    } catch (error: any) {
+      console.error("Error resetting to images:", error);
+      res.status(500).json({ message: error.message });
+    }
+  });
+
   app.post("/api/reset-to-assembly", async (req, res) => {
     try {
       const { projectId } = req.body;

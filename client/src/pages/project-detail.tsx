@@ -1504,10 +1504,26 @@ function AssemblySection({
   const [assembling, setAssembling] = useState(false);
   const [analyzing, setAnalyzing] = useState(false);
   const [assemblyPlan, setAssemblyPlan] = useState<AssemblyFramePlan[] | null>(null);
+  const [resettingToImages, setResettingToImages] = useState(false);
   const timings = project.timings as any;
   const validImages = (project.images || []).filter((u: string) => u && !u.startsWith("error:"));
   const validVideos = (project.videos || []).filter((u: string) => u && !u.startsWith("error:"));
   const hasAudio = !!project.audio;
+
+  const handleResetToImages = async () => {
+    if (!confirm("Сбросить все изображения и видео? Тайминги сохранятся, можно будет сгенерировать новый дизайн.")) return;
+    setResettingToImages(true);
+    try {
+      await apiRequest("POST", "/api/reset-to-images", { projectId });
+      queryClient.invalidateQueries({ queryKey: ["/api/projects", projectId] });
+      queryClient.invalidateQueries({ queryKey: ["/api/production-status", projectId] });
+      toast({ title: "Сброс выполнен", description: "Теперь можно сгенерировать новый дизайн" });
+    } catch (err: any) {
+      toast({ title: "Ошибка", description: err.message, variant: "destructive" });
+    } finally {
+      setResettingToImages(false);
+    }
+  };
 
   const handleAnalyze = async () => {
     setAnalyzing(true);
@@ -1563,6 +1579,19 @@ function AssemblySection({
     <div className="flex flex-col gap-4">
       <ImagesGalleryCollapsible images={project.images || []} projectId={projectId} timings={project.timings} scenario={project.scenario} mjVariants={(project.mjVariants as Record<string, string[]>) || undefined} videos={(project.videos as string[]) || []} />
       <VideosGalleryCollapsible videos={project.videos || []} projectId={projectId!} timings={project.timings} scenario={project.scenario} images={project.images as string[] || []} />
+
+      <div className="flex justify-end">
+        <button
+          onClick={handleResetToImages}
+          disabled={resettingToImages || assembling}
+          className="flex items-center gap-1.5 text-xs px-3 py-1.5 rounded-md border border-border hover:bg-muted text-muted-foreground disabled:opacity-50 transition-colors"
+          data-testid="button-reset-to-images-assembly"
+          title="Сбросить дизайн и сгенерировать изображения заново"
+        >
+          {resettingToImages ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Image className="h-3.5 w-3.5" />}
+          Новый дизайн
+        </button>
+      </div>
 
       <Card>
         <CardContent className="p-6 flex flex-col gap-4">
@@ -1764,6 +1793,22 @@ function CompletedSection({
   const [selectedStyle, setSelectedStyle] = useState("classic");
   const [addingSubtitles, setAddingSubtitles] = useState(false);
   const [resetting, setResetting] = useState(false);
+  const [resettingToImages, setResettingToImages] = useState(false);
+
+  const handleResetToImages = async () => {
+    if (!confirm("Сбросить все изображения и видео? Тайминги сохранятся, можно будет сгенерировать новый дизайн.")) return;
+    setResettingToImages(true);
+    try {
+      await apiRequest("POST", "/api/reset-to-images", { projectId });
+      queryClient.invalidateQueries({ queryKey: ["/api/projects", projectId] });
+      queryClient.invalidateQueries({ queryKey: ["/api/production-status", projectId] });
+      toast({ title: "Сброс выполнен", description: "Теперь можно сгенерировать новый дизайн" });
+    } catch (err: any) {
+      toast({ title: "Ошибка", description: err.message, variant: "destructive" });
+    } finally {
+      setResettingToImages(false);
+    }
+  };
 
   const handleReassemble = async () => {
     setResetting(true);
@@ -1841,16 +1886,28 @@ function CompletedSection({
                 {validImages.length} изображений, {validVideos.length} видео
               </p>
             </div>
-            <button
-              onClick={handleReassemble}
-              disabled={resetting}
-              className="flex items-center gap-1.5 text-xs px-3 py-1.5 rounded-md border border-border hover:bg-muted text-muted-foreground disabled:opacity-50 transition-colors"
-              data-testid="button-reassemble"
-              title="Пересобрать видео с текущими файлами"
-            >
-              {resetting ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RefreshCw className="h-3.5 w-3.5" />}
-              Пересобрать
-            </button>
+            <div className="flex gap-2">
+              <button
+                onClick={handleReassemble}
+                disabled={resetting || resettingToImages}
+                className="flex items-center gap-1.5 text-xs px-3 py-1.5 rounded-md border border-border hover:bg-muted text-muted-foreground disabled:opacity-50 transition-colors"
+                data-testid="button-reassemble"
+                title="Пересобрать видео с текущими файлами"
+              >
+                {resetting ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RefreshCw className="h-3.5 w-3.5" />}
+                Пересобрать
+              </button>
+              <button
+                onClick={handleResetToImages}
+                disabled={resetting || resettingToImages}
+                className="flex items-center gap-1.5 text-xs px-3 py-1.5 rounded-md border border-border hover:bg-muted text-muted-foreground disabled:opacity-50 transition-colors"
+                data-testid="button-reset-to-images"
+                title="Сбросить дизайн и сгенерировать изображения заново"
+              >
+                {resettingToImages ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Image className="h-3.5 w-3.5" />}
+                Новый дизайн
+              </button>
+            </div>
           </div>
         </CardContent>
       </Card>
