@@ -410,7 +410,12 @@ export default function ProjectDetail() {
           onRetryImages={() => generateImagesMutation.mutate()}
           onRetryVideos={() => generateVideosMutation.mutate()}
           onRecoverImages={() => recoverImagesMutation.mutate()}
+          onRetryAssembly={async () => {
+            await apiRequest("POST", "/api/reset-to-assembly", { projectId });
+            queryClient.invalidateQueries({ queryKey: ["/api/projects", projectId] });
+          }}
           hasImages={!!project.images && project.images.length > 0}
+          hasVideos={(project.videos as string[] || []).some(v => v && v.startsWith("http"))}
           isPending={generateImagesMutation.isPending || generateVideosMutation.isPending}
           isRecovering={recoverImagesMutation.isPending}
         />
@@ -2767,7 +2772,9 @@ function ErrorSection({
   onRetryImages,
   onRetryVideos,
   onRecoverImages,
+  onRetryAssembly,
   hasImages,
+  hasVideos,
   isPending,
   isRecovering,
 }: {
@@ -2775,7 +2782,9 @@ function ErrorSection({
   onRetryImages: () => void;
   onRetryVideos: () => void;
   onRecoverImages?: () => void;
+  onRetryAssembly?: () => void;
   hasImages: boolean;
+  hasVideos?: boolean;
   isPending: boolean;
   isRecovering?: boolean;
 }) {
@@ -2798,7 +2807,22 @@ function ErrorSection({
         </div>
 
         <div className="flex flex-col gap-2">
-          {hasImages ? (
+          {hasVideos && onRetryAssembly ? (
+            // Videos already exist → error happened during assembly, not video generation
+            <Button
+              onClick={onRetryAssembly}
+              disabled={isPending}
+              className="w-full"
+              data-testid="button-retry-assembly"
+            >
+              {isPending ? (
+                <Loader2 className="h-4 w-4 mr-2 animate-spin" />
+              ) : (
+                <Film className="h-4 w-4 mr-2" />
+              )}
+              Повторить склейку
+            </Button>
+          ) : hasImages ? (
             <Button
               onClick={onRetryVideos}
               disabled={isPending}

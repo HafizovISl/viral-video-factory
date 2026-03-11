@@ -2345,7 +2345,7 @@ Rules:
       await storage.updateProductionStatus(id, {
         status: "generating_videos",
         progress: 0,
-        currentStep: "Подготовка к анимации видео (Seedance 1.5)...",
+        currentStep: "Подготовка к анимации видео (Grok Imagine)...",
         videosGenerated: 0,
         videosDone: false,
         error: null,
@@ -5030,7 +5030,7 @@ async function generateVideosProcess(projectId: number) {
     console.log(`[Videos] Generating ${totalVideos} videos (source: ${hasFramePrompts ? "frame prompts" : "scenario"}, ${totalImages} images)`);
 
     await storage.updateProductionStatus(projectId, {
-      currentStep: `Анимация видео — Seedance 1.5 (0/${totalVideos})...`,
+      currentStep: `Анимация видео — Grok Imagine (0/${totalVideos})...`,
       progress: 5,
       estimatedTime: Math.ceil(totalVideos * 0.8),
     });
@@ -5065,7 +5065,6 @@ async function generateVideosProcess(projectId: number) {
       // Skip if this frame already has a valid GCS video URL (partial run recovery)
       if (videos[index] && videos[index].startsWith("http") && !videos[index].startsWith("error:")) {
         console.log(`[Video ${index + 1}/${totalVideos}] Already generated, skipping`);
-        completedCount++;
         return;
       }
 
@@ -5091,7 +5090,7 @@ async function generateVideosProcess(projectId: number) {
           videoTaskIds[index] = "";
           // Save video immediately to DB — prevents losing progress if server restarts
           await storage.updateProject(projectId, { videos: [...videos], videoTaskIds: [...videoTaskIds] });
-          console.log(`[Video ${index + 1}/${totalVideos}] Done${attempt > 0 ? ` (retry ${attempt})` : ""} (Seedance 1.5)`);
+          console.log(`[Video ${index + 1}/${totalVideos}] Done${attempt > 0 ? ` (retry ${attempt})` : ""} (Grok Imagine)`);
           return;
         } catch (err: any) {
           const isContentFlagged = err.message?.includes("CONTENT_FLAGGED") || err.message?.includes("E005") || err.message?.toLowerCase().includes("nsfw");
@@ -5135,7 +5134,7 @@ async function generateVideosProcess(projectId: number) {
         await storage.updateProductionStatus(projectId, {
           videosGenerated: completedCount,
           progress: pct,
-          currentStep: `Анимация видео — Seedance 1.5 (${completedCount}/${totalVideos})...`,
+          currentStep: `Анимация видео — Grok Imagine (${completedCount}/${totalVideos})...`,
         });
       }
     });
@@ -5445,7 +5444,7 @@ async function assembleVideoProcess(
         .output(trimmedPath);
 
       try {
-        await runFfmpegWithTimeout(cmd, needsSlowMo ? 90000 : 60000);
+        await runFfmpegWithTimeout(cmd, needsSlowMo ? 120000 : 90000);
       } catch (err: any) {
         console.warn(`[Assembly] Frame ${pair.index + 1}: encode failed (${err.message?.slice(0, 80)})`);
         throw err;
