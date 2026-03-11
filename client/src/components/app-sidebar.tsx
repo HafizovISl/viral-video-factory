@@ -1,4 +1,4 @@
-import { Film, FolderOpen, Plus, Settings, Zap, Palette, BookOpen, Soup } from "lucide-react";
+import { Film, FolderOpen, Plus, Settings, Zap, Palette, BookOpen, Soup, HardHat } from "lucide-react";
 import { useLocation, Link } from "wouter";
 import {
   Sidebar,
@@ -29,6 +29,11 @@ const soupItems = [
   { title: "Новый проект", url: "/soup/new", icon: Plus, testId: "nav-soup-new-project" },
   { title: "Проекты", url: "/soup", icon: FolderOpen, testId: "nav-soup-projects" },
   { title: "Стили MJ", url: "/soup/styles", icon: Palette, testId: "nav-soup-styles" },
+];
+
+const stroykaItems = [
+  { title: "Новый проект", url: "/stroyka/new", icon: Plus, testId: "nav-stroyka-new-project" },
+  { title: "Проекты", url: "/stroyka", icon: FolderOpen, testId: "nav-stroyka-projects" },
 ];
 
 export function AppSidebar() {
@@ -115,6 +120,30 @@ export function AppSidebar() {
             <SidebarMenu>
               {soupItems.map((item) => (
                 <SidebarMenuItem key={item.title + "-soup"}>
+                  <SidebarMenuButton
+                    asChild
+                    data-active={isActive(item.url)}
+                    data-testid={item.testId}
+                  >
+                    <Link href={item.url}>
+                      <item.icon className="h-4 w-4" />
+                      <span>{item.title}</span>
+                    </Link>
+                  </SidebarMenuButton>
+                </SidebarMenuItem>
+              ))}
+            </SidebarMenu>
+          </SidebarGroupContent>
+        </SidebarGroup>
+        <SidebarGroup>
+          <SidebarGroupLabel className="flex items-center gap-1.5">
+            <HardHat className="h-3 w-3" />
+            Стройка
+          </SidebarGroupLabel>
+          <SidebarGroupContent>
+            <SidebarMenu>
+              {stroykaItems.map((item) => (
+                <SidebarMenuItem key={item.title + "-stroyka"}>
                   <SidebarMenuButton
                     asChild
                     data-active={isActive(item.url)}

@@ -16,6 +16,9 @@ import StylesPage from "@/pages/styles-page";
 import SoupDashboard from "@/pages/soup-dashboard";
 import SoupNewProject from "@/pages/soup-new-project";
 import SoupProjectDetail from "@/pages/soup-project-detail";
+import StroykaDashboard from "@/pages/stroyka-dashboard";
+import StroykaNewProject from "@/pages/stroyka-new-project";
+import StroykaProjectDetail from "@/pages/stroyka-project-detail";
 
 function Router() {
   return (
@@ -29,6 +32,9 @@ function Router() {
       <Route path="/soup/new" component={SoupNewProject} />
       <Route path="/soup/project/:id" component={SoupProjectDetail} />
       <Route path="/soup/styles" component={StylesPage} />
+      <Route path="/stroyka" component={StroykaDashboard} />
+      <Route path="/stroyka/new" component={StroykaNewProject} />
+      <Route path="/stroyka/project/:id" component={StroykaProjectDetail} />
       <Route component={NotFound} />
     </Switch>
   );

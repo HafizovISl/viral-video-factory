@@ -22,6 +22,7 @@ import {
 } from "./kieai";
 import { insertSrefPresetSchema, insertNbStylePresetSchema } from "@shared/schema";
 import { generateSoupIdeas, generateSoupVoiceoverScript, SOUP_THEMES } from "./soup-claude-prompt";
+import { generateStroykaTopics, generateStroykaPrompts } from "./stroyka-claude-prompt";
 import multer from "multer";
 import OpenAI from "openai";
 import fs from "fs";
@@ -4726,6 +4727,161 @@ ${presetsText}
     res.json(themes);
   });
 
+  // ============================================================
+  // СТРОЙКА ROUTES
+  // ============================================================
+
+  app.get("/api/stroyka/topics", async (req, res) => {
+    try {
+      const previous = (req.query.previous as string || "").split("|").filter(Boolean);
+      const topics = await generateStroykaTopics(previous);
+      res.json(topics);
+    } catch (e: any) { res.status(500).json({ message: e.message }); }
+  });
+
+  app.get("/api/stroyka/projects", async (_req, res) => {
+    try {
+      const projects = await storage.getStroykaProjects();
+      res.json(projects);
+    } catch (e: any) { res.status(500).json({ message: e.message }); }
+  });
+
+  app.post("/api/stroyka/projects", async (req, res) => {
+    try {
+      const { topic, topicDescription, imageGenerator, mjSpeed } = req.body;
+      if (!topic) return res.status(400).json({ message: "topic обязателен" });
+      const project = await storage.createStroykaProject({ topic, topicDescription, imageGenerator, mjSpeed });
+      res.json(project);
+    } catch (e: any) { res.status(500).json({ message: e.message }); }
+  });
+
+  app.get("/api/stroyka/projects/:id", async (req, res) => {
+    try {
+      const project = await storage.getStroykaProject(Number(req.params.id));
+      if (!project) return res.status(404).json({ message: "Проект не найден" });
+      res.json(project);
+    } catch (e: any) { res.status(500).json({ message: e.message }); }
+  });
+
+  app.delete("/api/stroyka/projects/:id", async (req, res) => {
+    try {
+      await storage.deleteStroykaProject(Number(req.params.id));
+      res.json({ success: true });
+    } catch (e: any) { res.status(500).json({ message: e.message }); }
+  });
+
+  app.post("/api/stroyka/projects/:id/generate-prompts", async (req, res) => {
+    try {
+      const projectId = Number(req.params.id);
+      const project = await storage.getStroykaProject(projectId);
+      if (!project) return res.status(404).json({ message: "Проект не найден" });
+      res.json({ success: true, message: "Генерация промтов запущена" });
+      (async () => {
+        try {
+          const { imagePrompts, videoPrompts } = await generateStroykaPrompts(
+            project.topic,
+            project.topicDescription || project.topic,
+            "",
+            ""
+          );
+          await storage.updateStroykaProject(projectId, {
+            imagePrompts,
+            videoPrompts,
+            status: "prompts_ready",
+          });
+        } catch (e: any) {
+          console.error("[Stroyka] Prompt gen error:", e.message);
+          await storage.updateStroykaProject(projectId, { status: "error" });
+        }
+      })();
+    } catch (e: any) { res.status(500).json({ message: e.message }); }
+  });
+
+  app.post("/api/stroyka/projects/:id/generate-images", async (req, res) => {
+    try {
+      const projectId = Number(req.params.id);
+      const project = await storage.getStroykaProject(projectId);
+      if (!project) return res.status(404).json({ message: "Проект не найден" });
+      const imagePrompts: any[] = (project.imagePrompts as any[]) || [];
+      if (imagePrompts.length === 0) return res.status(400).json({ message: "Сначала сгенерируйте промты" });
+
+      const useMidjourney = project.imageGenerator === "midjourney";
+      const mjSpeed = (project.mjSpeed || "turbo") as "relaxed" | "fast" | "turbo";
+      await storage.updateStroykaProject(projectId, { status: "images_generating", images: [] });
+      let ps = await storage.getStroykaProductionStatus(projectId);
+      if (!ps) ps = await storage.createStroykaProductionStatus({ projectId, status: "generating" });
+      await storage.updateStroykaProductionStatus(projectId, {
+        status: "generating", progress: 5, currentStep: `Генерация изображений (0/${imagePrompts.length})...`,
+        imagesGenerated: 0, imagesDone: false, error: null,
+        estimatedTime: useMidjourney ? Math.ceil(imagePrompts.length / 3) * 4 : Math.ceil(imagePrompts.length * 0.5),
+      });
+      res.json({ success: true, message: "Генерация изображений запущена" });
+      stroykaGenerateImagesProcess(projectId).catch(e => console.error("[StroykaImages] Error:", e));
+    } catch (e: any) { res.status(500).json({ message: e.message }); }
+  });
+
+  app.post("/api/stroyka/projects/:id/generate-videos", async (req, res) => {
+    try {
+      const projectId = Number(req.params.id);
+      const project = await storage.getStroykaProject(projectId);
+      if (!project) return res.status(404).json({ message: "Проект не найден" });
+      const images: string[] = (project.images as string[]) || [];
+      if (images.filter(Boolean).length < 2) return res.status(400).json({ message: "Нужно минимум 2 изображения" });
+      await storage.updateStroykaProject(projectId, { status: "videos_generating", videos: [] });
+      let ps = await storage.getStroykaProductionStatus(projectId);
+      if (!ps) ps = await storage.createStroykaProductionStatus({ projectId, status: "generating" });
+      await storage.updateStroykaProductionStatus(projectId, {
+        status: "generating", progress: 0, currentStep: "Анимирование...",
+        videosGenerated: 0, videosDone: false, error: null,
+      });
+      res.json({ success: true, message: "Анимирование запущено" });
+      stroykaGenerateVideosProcess(projectId).catch(e => console.error("[StroykaVideos] Error:", e));
+    } catch (e: any) { res.status(500).json({ message: e.message }); }
+  });
+
+  app.post("/api/stroyka/projects/:id/assemble", async (req, res) => {
+    try {
+      const projectId = Number(req.params.id);
+      const project = await storage.getStroykaProject(projectId);
+      if (!project) return res.status(404).json({ message: "Проект не найден" });
+      const videos: string[] = (project.videos as string[]) || [];
+      if (videos.filter(Boolean).length === 0) return res.status(400).json({ message: "Нет видео для сборки" });
+      await storage.updateStroykaProject(projectId, { status: "assembling" });
+      let ps = await storage.getStroykaProductionStatus(projectId);
+      if (!ps) ps = await storage.createStroykaProductionStatus({ projectId, status: "assembling" });
+      await storage.updateStroykaProductionStatus(projectId, {
+        status: "assembling", progress: 0, currentStep: "Сборка видео...", error: null,
+      });
+      res.json({ success: true, message: "Сборка запущена" });
+      stroykaAssembleProcess(projectId).catch(e => console.error("[StroykaAssemble] Error:", e));
+    } catch (e: any) { res.status(500).json({ message: e.message }); }
+  });
+
+  app.get("/api/stroyka/production-status/:id", async (req, res) => {
+    try {
+      const status = await storage.getStroykaProductionStatus(Number(req.params.id));
+      if (!status) return res.json({ status: "idle", progress: 0 });
+      res.json(status);
+    } catch (e: any) { res.status(500).json({ message: e.message }); }
+  });
+
+  app.get("/api/stroyka/download/:id/final", async (req, res) => {
+    try {
+      const project = await storage.getStroykaProject(Number(req.params.id));
+      if (!project || !project.finalVideo) return res.status(404).json({ message: "Видео не найдено" });
+      const videoRef = project.finalVideo;
+      if (videoRef.startsWith("/api/project-videos/")) {
+        const filename = videoRef.replace("/api/project-videos/", "");
+        res.set("Content-Disposition", `attachment; filename="stroyka_${project.id}_final.mp4"`);
+        await streamProjectVideo(filename, res);
+      } else if (fs.existsSync(videoRef)) {
+        res.download(videoRef, `stroyka_${project.id}_final.mp4`);
+      } else {
+        res.status(404).json({ message: "Файл не найден" });
+      }
+    } catch (e: any) { res.status(500).json({ message: e.message }); }
+  });
+
   return httpServer;
 }
 
@@ -6319,6 +6475,214 @@ async function soupAssembleProcess(projectId: number) {
     console.error("[SoupAssemble] Error:", e);
     await storage.updateSoupProject(projectId, { status: "error" });
     await storage.updateSoupProductionStatus(projectId, { status: "failed", error: e.message, currentStep: "Ошибка сборки" });
+    try { fs.rmSync(tempDir, { recursive: true }); } catch {}
+  }
+}
+
+// ============================================================
+// СТРОЙКА BACKGROUND PROCESSES
+// ============================================================
+
+async function stroykaGenerateImagesProcess(projectId: number) {
+  try {
+    const project = await storage.getStroykaProject(projectId);
+    if (!project) return;
+    const imagePrompts: any[] = (project.imagePrompts as any[]) || [];
+    const total = imagePrompts.length;
+    const imageGenerator = project.imageGenerator || "nano_banana";
+    const mjSpeed = (project.mjSpeed || "turbo") as "relaxed" | "fast" | "turbo";
+    const images: string[] = new Array(total).fill("");
+    let done = 0;
+
+    const generateOne = async (prompt: any, index: number) => {
+      try {
+        let url: string;
+        if (imageGenerator === "midjourney") {
+          const result = await generateImageMidjourneyAll(`${prompt.prompt} --ar 9:16`, mjSpeed);
+          url = result.images[0];
+        } else {
+          url = await generateImage(prompt.prompt);
+        }
+        images[index] = url;
+        done++;
+        await storage.updateStroykaProject(projectId, { images: [...images] });
+        await storage.updateStroykaProductionStatus(projectId, {
+          progress: Math.round((done / total) * 90) + 5,
+          imagesGenerated: done,
+          currentStep: `Изображение ${done}/${total} готово`,
+        });
+      } catch (e: any) {
+        console.error(`[StroykaImages] Prompt ${index + 1} failed:`, e.message);
+        done++;
+      }
+    };
+
+    const tasks = imagePrompts.map((prompt, i) => () => generateOne(prompt, i));
+    await runConcurrent(tasks, imageGenerator === "midjourney" ? 2 : 3, imageGenerator === "midjourney" ? 5000 : 2000);
+
+    await storage.updateStroykaProject(projectId, { status: "images_ready", images });
+    await storage.updateStroykaProductionStatus(projectId, {
+      status: "done", progress: 100, imagesDone: true,
+      imagesGenerated: images.filter(Boolean).length,
+      currentStep: `Готово! ${images.filter(Boolean).length}/${total} изображений`,
+    });
+  } catch (e: any) {
+    console.error("[StroykaImages] Process error:", e);
+    await storage.updateStroykaProject(projectId, { status: "error" });
+    await storage.updateStroykaProductionStatus(projectId, { status: "failed", error: e.message, currentStep: "Ошибка генерации изображений" });
+  }
+}
+
+async function stroykaGenerateVideosProcess(projectId: number) {
+  try {
+    const project = await storage.getStroykaProject(projectId);
+    if (!project) return;
+    const images: string[] = (project.images as string[]) || [];
+    const videoPrompts: any[] = (project.videoPrompts as any[]) || [];
+    // Build transitions: pair consecutive images [0→1, 1→2, 2→3]
+    const transitions: Array<{ fromUrl: string; toUrl: string; animPrompt: string; index: number }> = [];
+    for (let i = 0; i < images.length - 1; i++) {
+      if (images[i] && images[i + 1]) {
+        const vp = videoPrompts.find(v => v.from_image === i + 1 && v.to_image === i + 2);
+        transitions.push({
+          fromUrl: images[i],
+          toUrl: images[i + 1],
+          animPrompt: vp?.animation_prompt || "Smooth cinematic time-lapse construction transition, atmospheric motion",
+          index: i,
+        });
+      }
+    }
+    const total = transitions.length;
+    const videos: string[] = new Array(images.length - 1).fill("");
+    let done = 0;
+
+    await storage.updateStroykaProductionStatus(projectId, {
+      progress: 5, currentStep: `Анимирование (0/${total})...`, videosGenerated: 0,
+    });
+
+    const animateOne = async (t: typeof transitions[0]) => {
+      try {
+        const taskId = await createVideoTask([t.fromUrl, t.toUrl], t.animPrompt, 8);
+        const kieaiUrl = await pollVideoTask(taskId);
+        const videoUrl = await persistVideoToGcs(kieaiUrl, projectId, t.index);
+        videos[t.index] = videoUrl;
+        done++;
+        await storage.updateStroykaProject(projectId, { videos: [...videos] });
+        await storage.updateStroykaProductionStatus(projectId, {
+          progress: Math.round((done / total) * 90) + 5,
+          videosGenerated: done,
+          currentStep: `Видео ${done}/${total} готово`,
+        });
+      } catch (e: any) {
+        console.error(`[StroykaVideos] Transition ${t.index + 1} failed:`, e.message);
+        done++;
+      }
+    };
+
+    const tasks = transitions.map(t => () => animateOne(t));
+    await runConcurrent(tasks, 2, 5000);
+
+    await storage.updateStroykaProject(projectId, { status: "videos_ready", videos });
+    await storage.updateStroykaProductionStatus(projectId, {
+      status: "done", progress: 100, videosDone: true,
+      videosGenerated: videos.filter(Boolean).length,
+      currentStep: `Анимировано ${videos.filter(Boolean).length}/${total} клипов`,
+    });
+  } catch (e: any) {
+    console.error("[StroykaVideos] Process error:", e);
+    await storage.updateStroykaProject(projectId, { status: "error" });
+    await storage.updateStroykaProductionStatus(projectId, { status: "failed", error: e.message, currentStep: "Ошибка анимации" });
+  }
+}
+
+async function stroykaAssembleProcess(projectId: number) {
+  const tempDir = path.join(process.cwd(), "uploads", "stroyka", `assemble_${projectId}_${Date.now()}`);
+  try {
+    fs.mkdirSync(tempDir, { recursive: true });
+    const ffmpegLib = (await import("fluent-ffmpeg")).default;
+
+    const project = await storage.getStroykaProject(projectId);
+    if (!project) throw new Error("Проект не найден");
+    const videos: string[] = ((project.videos as string[]) || []).filter(Boolean);
+    if (videos.length === 0) throw new Error("Нет видео для сборки");
+
+    await storage.updateStroykaProductionStatus(projectId, { progress: 10, currentStep: "Загрузка клипов..." });
+
+    // Download all video clips to local temp files
+    const localClips: string[] = [];
+    for (let i = 0; i < videos.length; i++) {
+      const clipPath = path.join(tempDir, `clip_${i}.mp4`);
+      const videoRef = videos[i];
+      if (videoRef.startsWith("/api/project-videos/")) {
+        const filename = videoRef.replace("/api/project-videos/", "");
+        const signedUrl = await getSignedDownloadUrl(filename);
+        const resp = await fetch(signedUrl);
+        const arrBuf = await resp.arrayBuffer();
+        fs.writeFileSync(clipPath, Buffer.from(arrBuf));
+      } else {
+        const resp = await fetch(videoRef);
+        const arrBuf = await resp.arrayBuffer();
+        fs.writeFileSync(clipPath, Buffer.from(arrBuf));
+      }
+      localClips.push(clipPath);
+      await storage.updateStroykaProductionStatus(projectId, {
+        progress: 10 + Math.round(((i + 1) / videos.length) * 40),
+        currentStep: `Загрузка клипа ${i + 1}/${videos.length}...`,
+      });
+    }
+
+    await storage.updateStroykaProductionStatus(projectId, { progress: 55, currentStep: "Склейка видео..." });
+
+    const finalPath = path.join(tempDir, `stroyka_${projectId}_final.mp4`);
+    const CLIP_DURATION = 8; // seconds per clip
+    const FADE = 0.5; // crossfade duration
+
+    if (localClips.length === 1) {
+      // Only one clip — just use it directly
+      fs.copyFileSync(localClips[0], finalPath);
+    } else {
+      // Build xfade filter chain for N clips
+      await new Promise<void>((resolve, reject) => {
+        let cmd = ffmpegLib();
+        localClips.forEach(c => cmd = cmd.input(c));
+
+        // Build filter_complex for xfade transitions
+        let filterParts: string[] = [];
+        let prevLabel = "[0:v]";
+        for (let i = 1; i < localClips.length; i++) {
+          const offset = (CLIP_DURATION - FADE) * i - FADE * (i - 1);
+          const outLabel = i === localClips.length - 1 ? "[vout]" : `[v${i}]`;
+          filterParts.push(`${prevLabel}[${i}:v]xfade=transition=fade:duration=${FADE}:offset=${offset.toFixed(2)}${outLabel}`);
+          prevLabel = `[v${i}]`;
+        }
+
+        cmd
+          .complexFilter(filterParts.join(";"))
+          .outputOptions(["-map", "[vout]", "-c:v", "libx264", "-preset", "fast", "-crf", "23", "-pix_fmt", "yuv420p"])
+          .output(finalPath)
+          .on("end", resolve)
+          .on("error", reject)
+          .run();
+      });
+    }
+
+    await storage.updateStroykaProductionStatus(projectId, { progress: 85, currentStep: "Загрузка в облако..." });
+
+    const fileSizeMB = (fs.statSync(finalPath).size / (1024 * 1024)).toFixed(1);
+    const finalFilename = `stroyka_${projectId}_${Date.now()}_final.mp4`;
+    const gcsVideoUrl = await uploadProjectVideo(finalPath, finalFilename);
+    try { fs.unlinkSync(finalPath); } catch {}
+
+    await storage.updateStroykaProject(projectId, { status: "completed", finalVideo: gcsVideoUrl });
+    await storage.updateStroykaProductionStatus(projectId, {
+      status: "done", progress: 100,
+      currentStep: `Готово! ${fileSizeMB} MB`,
+    });
+    try { fs.rmSync(tempDir, { recursive: true }); } catch {}
+  } catch (e: any) {
+    console.error("[StroykaAssemble] Error:", e);
+    await storage.updateStroykaProject(projectId, { status: "error" });
+    await storage.updateStroykaProductionStatus(projectId, { status: "failed", error: e.message, currentStep: "Ошибка сборки" });
     try { fs.rmSync(tempDir, { recursive: true }); } catch {}
   }
 }

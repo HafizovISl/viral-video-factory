@@ -207,6 +207,59 @@ export const insertSoupProductionStatusSchema = createInsertSchema(soupProductio
 export type InsertSoupProductionStatus = z.infer<typeof insertSoupProductionStatusSchema>;
 export type SoupProductionStatus = typeof soupProductionStatus.$inferSelect;
 
+// Стройка factory — construction timelapse videos
+export const stroykaProjects = pgTable("stroyka_projects", {
+  id: serial("id").primaryKey(),
+  topic: text("topic").notNull(),
+  topicDescription: text("topic_description"),
+  status: text("status").notNull().default("draft"),
+  imagePrompts: jsonb("image_prompts"),
+  videoPrompts: jsonb("video_prompts"),
+  images: text("images").array(),
+  videos: text("videos").array(),
+  videoTaskIds: text("video_task_ids").array(),
+  finalVideo: text("final_video"),
+  imageGenerator: text("image_generator").default("nano_banana"),
+  mjSpeed: text("mj_speed").default("turbo"),
+  selectedSrefCode: text("selected_sref_code"),
+  createdAt: timestamp("created_at").default(sql`CURRENT_TIMESTAMP`).notNull(),
+  updatedAt: timestamp("updated_at").default(sql`CURRENT_TIMESTAMP`).notNull(),
+});
+
+export const insertStroykaProjectSchema = createInsertSchema(stroykaProjects).omit({
+  id: true,
+  createdAt: true,
+  updatedAt: true,
+});
+
+export type InsertStroykaProject = z.infer<typeof insertStroykaProjectSchema>;
+export type StroykaProject = typeof stroykaProjects.$inferSelect;
+
+export const stroykaProductionStatus = pgTable("stroyka_production_status", {
+  id: serial("id").primaryKey(),
+  projectId: integer("project_id").notNull(),
+  status: text("status").notNull().default("pending"),
+  progress: integer("progress").default(0),
+  currentStep: text("current_step"),
+  imagesGenerated: integer("images_generated").default(0),
+  imagesDone: boolean("images_done").default(false),
+  videosGenerated: integer("videos_generated").default(0),
+  videosDone: boolean("videos_done").default(false),
+  estimatedTime: integer("estimated_time"),
+  error: text("error"),
+  createdAt: timestamp("created_at").default(sql`CURRENT_TIMESTAMP`).notNull(),
+  updatedAt: timestamp("updated_at").default(sql`CURRENT_TIMESTAMP`).notNull(),
+});
+
+export const insertStroykaProductionStatusSchema = createInsertSchema(stroykaProductionStatus).omit({
+  id: true,
+  createdAt: true,
+  updatedAt: true,
+});
+
+export type InsertStroykaProductionStatus = z.infer<typeof insertStroykaProductionStatusSchema>;
+export type StroykaProductionStatus = typeof stroykaProductionStatus.$inferSelect;
+
 // Topic history — server-side storage of all shown topics (replaces localStorage)
 export const topicHistory = pgTable("topic_history", {
   id: serial("id").primaryKey(),

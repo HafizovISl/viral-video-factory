@@ -1,5 +1,5 @@
 import { db, withDbRetry } from "./db";
-import { projects, productionStatus, srefPresets, nbStylePresets, nbStyleImages, topicHistory, soupProjects, soupProductionStatus, type Project, type ProductionStatus, type SrefPreset, type InsertSrefPreset, type NbStylePreset, type InsertNbStylePreset, type NbStyleImage, type InsertNbStyleImage, type TopicHistory, type InsertTopicHistory, type SoupProject, type SoupProductionStatus } from "@shared/schema";
+import { projects, productionStatus, srefPresets, nbStylePresets, nbStyleImages, topicHistory, soupProjects, soupProductionStatus, stroykaProjects, stroykaProductionStatus, type Project, type ProductionStatus, type SrefPreset, type InsertSrefPreset, type NbStylePreset, type InsertNbStylePreset, type NbStyleImage, type InsertNbStyleImage, type TopicHistory, type InsertTopicHistory, type SoupProject, type SoupProductionStatus, type StroykaProject, type StroykaProductionStatus } from "@shared/schema";
 import { eq, desc, asc } from "drizzle-orm";
 
 export interface IStorage {
@@ -35,6 +35,14 @@ export interface IStorage {
   getSoupProductionStatus(projectId: number): Promise<SoupProductionStatus | undefined>;
   createSoupProductionStatus(data: { projectId: number; status: string }): Promise<SoupProductionStatus>;
   updateSoupProductionStatus(projectId: number, data: Record<string, any>): Promise<SoupProductionStatus | undefined>;
+  getStroykaProjects(): Promise<StroykaProject[]>;
+  getStroykaProject(id: number): Promise<StroykaProject | undefined>;
+  createStroykaProject(data: { topic: string; topicDescription?: string; imageGenerator?: string; mjSpeed?: string }): Promise<StroykaProject>;
+  updateStroykaProject(id: number, data: Record<string, any>): Promise<StroykaProject | undefined>;
+  deleteStroykaProject(id: number): Promise<void>;
+  getStroykaProductionStatus(projectId: number): Promise<StroykaProductionStatus | undefined>;
+  createStroykaProductionStatus(data: { projectId: number; status: string }): Promise<StroykaProductionStatus>;
+  updateStroykaProductionStatus(projectId: number, data: Record<string, any>): Promise<StroykaProductionStatus | undefined>;
 }
 
 export class DatabaseStorage implements IStorage {
@@ -255,6 +263,76 @@ export class DatabaseStorage implements IStorage {
         .update(soupProductionStatus)
         .set({ ...data, updatedAt: new Date() })
         .where(eq(soupProductionStatus.projectId, projectId))
+        .returning();
+      return updated;
+    });
+  }
+
+  async getStroykaProjects(): Promise<StroykaProject[]> {
+    return db.select().from(stroykaProjects).orderBy(desc(stroykaProjects.createdAt));
+  }
+
+  async getStroykaProject(id: number): Promise<StroykaProject | undefined> {
+    const [project] = await db.select().from(stroykaProjects).where(eq(stroykaProjects.id, id));
+    return project;
+  }
+
+  async createStroykaProject(data: { topic: string; topicDescription?: string; imageGenerator?: string; mjSpeed?: string }): Promise<StroykaProject> {
+    return withDbRetry(async () => {
+      const [created] = await db.insert(stroykaProjects).values({
+        topic: data.topic,
+        topicDescription: data.topicDescription,
+        imageGenerator: data.imageGenerator || "nano_banana",
+        mjSpeed: data.mjSpeed || "turbo",
+        status: "draft",
+      }).returning();
+      return created;
+    });
+  }
+
+  async updateStroykaProject(id: number, data: Record<string, any>): Promise<StroykaProject | undefined> {
+    return withDbRetry(async () => {
+      const [updated] = await db
+        .update(stroykaProjects)
+        .set({ ...data, updatedAt: new Date() })
+        .where(eq(stroykaProjects.id, id))
+        .returning();
+      return updated;
+    });
+  }
+
+  async deleteStroykaProject(id: number): Promise<void> {
+    return withDbRetry(() => db.delete(stroykaProjects).where(eq(stroykaProjects.id, id)));
+  }
+
+  async getStroykaProductionStatus(projectId: number): Promise<StroykaProductionStatus | undefined> {
+    return withDbRetry(async () => {
+      const [status] = await db.select().from(stroykaProductionStatus).where(eq(stroykaProductionStatus.projectId, projectId));
+      return status;
+    });
+  }
+
+  async createStroykaProductionStatus(data: { projectId: number; status: string }): Promise<StroykaProductionStatus> {
+    return withDbRetry(async () => {
+      const [created] = await db.insert(stroykaProductionStatus).values({
+        projectId: data.projectId,
+        status: data.status,
+        progress: 0,
+        imagesGenerated: 0,
+        imagesDone: false,
+        videosGenerated: 0,
+        videosDone: false,
+      }).returning();
+      return created;
+    });
+  }
+
+  async updateStroykaProductionStatus(projectId: number, data: Record<string, any>): Promise<StroykaProductionStatus | undefined> {
+    return withDbRetry(async () => {
+      const [updated] = await db
+        .update(stroykaProductionStatus)
+        .set({ ...data, updatedAt: new Date() })
+        .where(eq(stroykaProductionStatus.projectId, projectId))
         .returning();
       return updated;
     });

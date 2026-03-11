@@ -1,0 +1,407 @@
+import { useQuery, useMutation } from "@tanstack/react-query";
+import { useParams } from "wouter";
+import { HardHat, Sparkles, Image as ImageIcon, Film, Download, Loader2, RefreshCw, CheckCircle, ChevronRight, Play } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Badge } from "@/components/ui/badge";
+import { useToast } from "@/hooks/use-toast";
+import { queryClient, apiRequest } from "@/lib/queryClient";
+import type { StroykaProject, StroykaProductionStatus } from "@shared/schema";
+
+const STEP_ORDER = ["draft", "prompts_ready", "images_generating", "images_ready", "videos_generating", "videos_ready", "assembling", "completed"];
+
+function stepIndex(status: string) {
+  const idx = STEP_ORDER.indexOf(status);
+  return idx === -1 ? 0 : idx;
+}
+
+interface ImagePrompt { id: number; title: string; emoji: string; prompt: string; }
+interface VideoPrompt { id: number; title: string; from_image: number; to_image: number; animation_prompt: string; }
+
+export default function StroykaProjectDetail() {
+  const { id } = useParams<{ id: string }>();
+  const projectId = Number(id);
+  const { toast } = useToast();
+
+  const { data: project, isLoading } = useQuery<StroykaProject>({
+    queryKey: ["/api/stroyka/projects", projectId],
+    queryFn: () => fetch(`/api/stroyka/projects/${projectId}`).then(r => r.json()),
+    refetchInterval: (q) => {
+      const status = q.state.data?.status;
+      return status && ["images_generating", "videos_generating", "assembling", "draft"].includes(status) ? 3000 : false;
+    },
+    refetchIntervalInBackground: true,
+  });
+
+  const { data: productionStatus } = useQuery<StroykaProductionStatus>({
+    queryKey: ["/api/stroyka/production-status", projectId],
+    queryFn: () => fetch(`/api/stroyka/production-status/${projectId}`).then(r => r.json()),
+    refetchInterval: (q) => {
+      const ps = q.state.data as any;
+      return ps && ["generating", "assembling"].includes(ps.status) ? 2000 : false;
+    },
+    refetchIntervalInBackground: true,
+  });
+
+  const generatePromptsMutation = useMutation({
+    mutationFn: () => apiRequest("POST", `/api/stroyka/projects/${projectId}/generate-prompts`),
+    onSuccess: () => {
+      toast({ title: "Генерация промтов запущена..." });
+      queryClient.invalidateQueries({ queryKey: ["/api/stroyka/projects", projectId] });
+      setTimeout(() => queryClient.invalidateQueries({ queryKey: ["/api/stroyka/projects", projectId] }), 3000);
+    },
+    onError: (e: any) => toast({ title: "Ошибка", description: e.message, variant: "destructive" }),
+  });
+
+  const generateImagesMutation = useMutation({
+    mutationFn: () => apiRequest("POST", `/api/stroyka/projects/${projectId}/generate-images`),
+    onSuccess: () => {
+      toast({ title: "Генерация изображений запущена" });
+      queryClient.invalidateQueries({ queryKey: ["/api/stroyka/projects", projectId] });
+    },
+    onError: (e: any) => toast({ title: "Ошибка", description: e.message, variant: "destructive" }),
+  });
+
+  const generateVideosMutation = useMutation({
+    mutationFn: () => apiRequest("POST", `/api/stroyka/projects/${projectId}/generate-videos`),
+    onSuccess: () => {
+      toast({ title: "Анимирование запущено" });
+      queryClient.invalidateQueries({ queryKey: ["/api/stroyka/projects", projectId] });
+    },
+    onError: (e: any) => toast({ title: "Ошибка", description: e.message, variant: "destructive" }),
+  });
+
+  const assembleMutation = useMutation({
+    mutationFn: () => apiRequest("POST", `/api/stroyka/projects/${projectId}/assemble`),
+    onSuccess: () => {
+      toast({ title: "Сборка видео запущена" });
+      queryClient.invalidateQueries({ queryKey: ["/api/stroyka/projects", projectId] });
+    },
+    onError: (e: any) => toast({ title: "Ошибка", description: e.message, variant: "destructive" }),
+  });
+
+  if (isLoading) {
+    return (
+      <div className="flex items-center justify-center h-full min-h-[60vh]">
+        <Loader2 className="h-8 w-8 animate-spin text-primary/50" />
+      </div>
+    );
+  }
+
+  if (!project) {
+    return <div className="p-6 text-center text-muted-foreground">Проект не найден</div>;
+  }
+
+  const status = project.status;
+  const imagePrompts: ImagePrompt[] = (project.imagePrompts as any[]) || [];
+  const videoPrompts: VideoPrompt[] = (project.videoPrompts as any[]) || [];
+  const images: string[] = (project.images as string[]) || [];
+  const videos: string[] = (project.videos as string[]) || [];
+  const isGeneratingImages = status === "images_generating";
+  const isGeneratingVideos = status === "videos_generating";
+  const isAssembling = status === "assembling";
+  const ps = productionStatus as any;
+
+  const stepIdx = stepIndex(status);
+
+  return (
+    <div className="p-6 max-w-4xl mx-auto space-y-6">
+      {/* Header */}
+      <div className="flex items-start justify-between gap-4">
+        <div className="flex items-center gap-3">
+          <div className="flex h-10 w-10 items-center justify-center rounded-full bg-primary/20">
+            <HardHat className="h-5 w-5 text-primary" />
+          </div>
+          <div>
+            <h1 className="text-xl font-bold">{project.topic}</h1>
+            {project.topicDescription && (
+              <p className="text-sm text-muted-foreground mt-0.5">{project.topicDescription}</p>
+            )}
+          </div>
+        </div>
+        <Badge variant={status === "completed" ? "default" : status === "error" ? "destructive" : "secondary"}>
+          {status}
+        </Badge>
+      </div>
+
+      {/* Step 1: Generate Prompts */}
+      <Card className={stepIdx >= 1 ? "border-primary/30" : ""}>
+        <CardHeader className="pb-3">
+          <CardTitle className="text-base flex items-center gap-2">
+            <div className={`flex h-6 w-6 items-center justify-center rounded-full text-xs font-bold ${stepIdx >= 1 ? "bg-primary text-primary-foreground" : "bg-muted text-muted-foreground"}`}>
+              {stepIdx >= 1 ? <CheckCircle className="h-4 w-4" /> : "1"}
+            </div>
+            Генерация промтов
+          </CardTitle>
+        </CardHeader>
+        <CardContent>
+          {imagePrompts.length === 0 ? (
+            <Button
+              onClick={() => generatePromptsMutation.mutate()}
+              disabled={generatePromptsMutation.isPending}
+              data-testid="button-generate-prompts"
+            >
+              {generatePromptsMutation.isPending ? (
+                <><Loader2 className="h-4 w-4 mr-2 animate-spin" />Генерирую...</>
+              ) : (
+                <><Sparkles className="h-4 w-4 mr-2" />Сгенерировать промты</>
+              )}
+            </Button>
+          ) : (
+            <div className="space-y-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                {imagePrompts.map((p) => (
+                  <div key={p.id} className="rounded-lg border border-border/60 p-3">
+                    <div className="text-sm font-medium mb-1">{p.emoji} {p.title}</div>
+                    <p className="text-xs text-muted-foreground line-clamp-3 whitespace-pre-line">{p.prompt}</p>
+                  </div>
+                ))}
+              </div>
+              {videoPrompts.length > 0 && (
+                <div className="text-xs text-muted-foreground">
+                  + {videoPrompts.length} видео-перехода: {videoPrompts.map(v => v.title).join(" → ")}
+                </div>
+              )}
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => generatePromptsMutation.mutate()}
+                disabled={generatePromptsMutation.isPending}
+                data-testid="button-regenerate-prompts"
+              >
+                <RefreshCw className={`h-3.5 w-3.5 mr-1 ${generatePromptsMutation.isPending ? "animate-spin" : ""}`} />
+                Перегенерировать
+              </Button>
+            </div>
+          )}
+        </CardContent>
+      </Card>
+
+      {/* Step 2: Generate Images */}
+      {stepIdx >= 1 && (
+        <Card className={stepIdx >= 2 ? "border-primary/30" : ""}>
+          <CardHeader className="pb-3">
+            <CardTitle className="text-base flex items-center gap-2">
+              <div className={`flex h-6 w-6 items-center justify-center rounded-full text-xs font-bold ${stepIdx >= 3 ? "bg-primary text-primary-foreground" : "bg-muted text-muted-foreground"}`}>
+                {stepIdx >= 3 ? <CheckCircle className="h-4 w-4" /> : "2"}
+              </div>
+              Генерация изображений
+              <Badge variant="outline" className="text-xs ml-auto">{project.imageGenerator === "midjourney" ? `MJ ${project.mjSpeed}` : "Nano Banana"}</Badge>
+            </CardTitle>
+          </CardHeader>
+          <CardContent>
+            {isGeneratingImages ? (
+              <div className="space-y-3">
+                <div className="flex items-center gap-2 text-sm text-muted-foreground">
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                  {ps?.currentStep || "Генерация..."}
+                  {ps?.estimatedTime && ps.progress < 95 && (
+                    <span className="ml-auto text-xs">~{ps.estimatedTime} мин</span>
+                  )}
+                </div>
+                <div className="h-2 rounded-full bg-muted overflow-hidden">
+                  <div
+                    className="h-full bg-primary rounded-full transition-all duration-500"
+                    style={{ width: `${ps?.progress || 0}%` }}
+                  />
+                </div>
+                <p className="text-xs text-muted-foreground">{ps?.imagesGenerated || 0}/{imagePrompts.length} изображений</p>
+              </div>
+            ) : images.filter(Boolean).length > 0 ? (
+              <div className="space-y-3">
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                  {imagePrompts.map((p, i) => (
+                    <div key={p.id} className="space-y-1">
+                      <div className="text-xs text-muted-foreground truncate">{p.emoji} {p.title}</div>
+                      {images[i] ? (
+                        <img
+                          src={images[i]}
+                          alt={p.title}
+                          className="w-full aspect-[9/16] object-cover rounded-md border border-border/60"
+                          data-testid={`img-stroyka-${i}`}
+                        />
+                      ) : (
+                        <div className="w-full aspect-[9/16] rounded-md bg-muted flex items-center justify-center">
+                          <ImageIcon className="h-6 w-6 text-muted-foreground/40" />
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                </div>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => generateImagesMutation.mutate()}
+                  disabled={generateImagesMutation.isPending}
+                  data-testid="button-regenerate-images"
+                >
+                  <RefreshCw className={`h-3.5 w-3.5 mr-1 ${generateImagesMutation.isPending ? "animate-spin" : ""}`} />
+                  Перегенерировать
+                </Button>
+              </div>
+            ) : (
+              <Button
+                onClick={() => generateImagesMutation.mutate()}
+                disabled={generateImagesMutation.isPending || imagePrompts.length === 0}
+                data-testid="button-generate-images"
+              >
+                {generateImagesMutation.isPending ? (
+                  <><Loader2 className="h-4 w-4 mr-2 animate-spin" />Запуск...</>
+                ) : (
+                  <><ImageIcon className="h-4 w-4 mr-2" />Сгенерировать 4 изображения</>
+                )}
+              </Button>
+            )}
+          </CardContent>
+        </Card>
+      )}
+
+      {/* Step 3: Animate */}
+      {stepIdx >= 3 && (
+        <Card className={stepIdx >= 5 ? "border-primary/30" : ""}>
+          <CardHeader className="pb-3">
+            <CardTitle className="text-base flex items-center gap-2">
+              <div className={`flex h-6 w-6 items-center justify-center rounded-full text-xs font-bold ${stepIdx >= 5 ? "bg-primary text-primary-foreground" : "bg-muted text-muted-foreground"}`}>
+                {stepIdx >= 5 ? <CheckCircle className="h-4 w-4" /> : "3"}
+              </div>
+              Анимирование (Seedance 8с)
+            </CardTitle>
+          </CardHeader>
+          <CardContent>
+            {isGeneratingVideos ? (
+              <div className="space-y-3">
+                <div className="flex items-center gap-2 text-sm text-muted-foreground">
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                  {ps?.currentStep || "Анимирование..."}
+                </div>
+                <div className="h-2 rounded-full bg-muted overflow-hidden">
+                  <div
+                    className="h-full bg-primary rounded-full transition-all duration-500"
+                    style={{ width: `${ps?.progress || 0}%` }}
+                  />
+                </div>
+                <p className="text-xs text-muted-foreground">{ps?.videosGenerated || 0}/{Math.max(images.filter(Boolean).length - 1, 0)} клипов</p>
+              </div>
+            ) : videos.filter(Boolean).length > 0 ? (
+              <div className="space-y-3">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  {videoPrompts.map((vp, i) => (
+                    <div key={vp.id} className="space-y-1">
+                      <div className="text-xs text-muted-foreground">{vp.title}</div>
+                      {videos[i] ? (
+                        <video
+                          src={videos[i]}
+                          controls
+                          className="w-full aspect-[9/16] object-cover rounded-md border border-border/60"
+                          data-testid={`video-stroyka-${i}`}
+                        />
+                      ) : (
+                        <div className="w-full aspect-[9/16] rounded-md bg-muted flex items-center justify-center">
+                          <Film className="h-6 w-6 text-muted-foreground/40" />
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                </div>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => generateVideosMutation.mutate()}
+                  disabled={generateVideosMutation.isPending}
+                  data-testid="button-regenerate-videos"
+                >
+                  <RefreshCw className={`h-3.5 w-3.5 mr-1 ${generateVideosMutation.isPending ? "animate-spin" : ""}`} />
+                  Перегенерировать
+                </Button>
+              </div>
+            ) : (
+              <Button
+                onClick={() => generateVideosMutation.mutate()}
+                disabled={generateVideosMutation.isPending}
+                data-testid="button-generate-videos"
+              >
+                {generateVideosMutation.isPending ? (
+                  <><Loader2 className="h-4 w-4 mr-2 animate-spin" />Запуск...</>
+                ) : (
+                  <><Play className="h-4 w-4 mr-2" />Анимировать (Seedance)</>
+                )}
+              </Button>
+            )}
+          </CardContent>
+        </Card>
+      )}
+
+      {/* Step 4: Assemble */}
+      {stepIdx >= 5 && (
+        <Card className={status === "completed" ? "border-primary/30" : ""}>
+          <CardHeader className="pb-3">
+            <CardTitle className="text-base flex items-center gap-2">
+              <div className={`flex h-6 w-6 items-center justify-center rounded-full text-xs font-bold ${status === "completed" ? "bg-primary text-primary-foreground" : "bg-muted text-muted-foreground"}`}>
+                {status === "completed" ? <CheckCircle className="h-4 w-4" /> : "4"}
+              </div>
+              Сборка финального видео
+            </CardTitle>
+          </CardHeader>
+          <CardContent>
+            {isAssembling ? (
+              <div className="space-y-3">
+                <div className="flex items-center gap-2 text-sm text-muted-foreground">
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                  {ps?.currentStep || "Сборка..."}
+                </div>
+                <div className="h-2 rounded-full bg-muted overflow-hidden">
+                  <div
+                    className="h-full bg-primary rounded-full transition-all duration-500"
+                    style={{ width: `${ps?.progress || 0}%` }}
+                  />
+                </div>
+              </div>
+            ) : status === "completed" && project.finalVideo ? (
+              <div className="space-y-4">
+                <div className="text-sm font-medium text-green-600 dark:text-green-400 flex items-center gap-2">
+                  <CheckCircle className="h-4 w-4" />
+                  Видео готово!
+                </div>
+                <video
+                  src={project.finalVideo}
+                  controls
+                  className="max-w-xs aspect-[9/16] object-cover rounded-lg border border-border"
+                  data-testid="video-stroyka-final"
+                />
+                <div className="flex gap-2">
+                  <a href={`/api/stroyka/download/${projectId}/final`} download>
+                    <Button data-testid="button-download-final">
+                      <Download className="h-4 w-4 mr-2" />
+                      Скачать видео
+                    </Button>
+                  </a>
+                  <Button
+                    variant="outline"
+                    onClick={() => assembleMutation.mutate()}
+                    disabled={assembleMutation.isPending}
+                    data-testid="button-reassemble"
+                  >
+                    <RefreshCw className={`h-3.5 w-3.5 mr-1 ${assembleMutation.isPending ? "animate-spin" : ""}`} />
+                    Пересобрать
+                  </Button>
+                </div>
+              </div>
+            ) : (
+              <Button
+                onClick={() => assembleMutation.mutate()}
+                disabled={assembleMutation.isPending || videos.filter(Boolean).length === 0}
+                data-testid="button-assemble"
+              >
+                {assembleMutation.isPending ? (
+                  <><Loader2 className="h-4 w-4 mr-2 animate-spin" />Запуск...</>
+                ) : (
+                  <><Film className="h-4 w-4 mr-2" />Собрать финальное видео</>
+                )}
+              </Button>
+            )}
+          </CardContent>
+        </Card>
+      )}
+    </div>
+  );
+}
