@@ -34,6 +34,7 @@ import { uploadNbStyleImage, deleteNbStyleImage, streamNbStyleImage, downloadNbS
 import os from "os";
 
 const cancelledProjects = new Set<number>();
+const runningStroykaAssembles = new Map<number, any>(); // projectId → fluent-ffmpeg command
 
 // In-memory job store for async topic generation (avoids proxy timeout)
 interface TopicJob {
@@ -4883,6 +4884,22 @@ ${presetsText}
     } catch (e: any) { res.status(500).json({ message: e.message }); }
   });
 
+  app.post("/api/stroyka/projects/:id/cancel-assemble", async (req, res) => {
+    const projectId = Number(req.params.id);
+    try {
+      const existing = runningStroykaAssembles.get(projectId);
+      if (existing && existing !== "cancelled") {
+        try { existing.kill("SIGKILL"); } catch {}
+      }
+      runningStroykaAssembles.set(projectId, "cancelled");
+      await storage.updateStroykaProject(projectId, { status: "videos_ready" });
+      await storage.updateStroykaProductionStatus(projectId, {
+        status: "cancelled", progress: 0, currentStep: "Сборка отменена", error: null,
+      });
+      res.json({ success: true });
+    } catch (e: any) { res.status(500).json({ message: e.message }); }
+  });
+
   app.get("/api/stroyka/production-status/:id", async (req, res) => {
     res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate");
     try {
@@ -6678,6 +6695,7 @@ async function stroykaGenerateVideosProcess(projectId: number) {
 
 async function stroykaAssembleProcess(projectId: number) {
   const tempDir = path.join(process.cwd(), "uploads", "stroyka", `assemble_${projectId}_${Date.now()}`);
+  const isCancelled = () => runningStroykaAssembles.get(projectId) === "cancelled";
   try {
     fs.mkdirSync(tempDir, { recursive: true });
     const ffmpegLib = (await import("fluent-ffmpeg")).default;
@@ -6692,6 +6710,7 @@ async function stroykaAssembleProcess(projectId: number) {
     // Download all video clips to local temp files
     const localClips: string[] = [];
     for (let i = 0; i < videos.length; i++) {
+      if (isCancelled()) throw new Error("CANCELLED");
       const clipPath = path.join(tempDir, `clip_${i}.mp4`);
       const videoRef = videos[i];
       const absoluteUrl = videoRef.startsWith("http") ? videoRef : `${getServerBaseUrl()}${videoRef}`;
@@ -6707,6 +6726,7 @@ async function stroykaAssembleProcess(projectId: number) {
       });
     }
 
+    if (isCancelled()) throw new Error("CANCELLED");
     await storage.updateStroykaProductionStatus(projectId, { progress: 55, currentStep: "Склейка видео..." });
 
     const finalPath = path.join(tempDir, `stroyka_${projectId}_final.mp4`);
@@ -6742,6 +6762,9 @@ async function stroykaAssembleProcess(projectId: number) {
           }
         }, FFMPEG_TIMEOUT_MS);
 
+        // Store cmd so cancel endpoint can kill it
+        runningStroykaAssembles.set(projectId, cmd);
+
         cmd
           .complexFilter(filterParts.join(";"))
           .outputOptions(["-map", "[vout]", "-c:v", "libx264", "-preset", "fast", "-crf", "23", "-pix_fmt", "yuv420p"])
@@ -6757,6 +6780,7 @@ async function stroykaAssembleProcess(projectId: number) {
       });
     }
 
+    if (isCancelled()) throw new Error("CANCELLED");
     await storage.updateStroykaProductionStatus(projectId, { progress: 85, currentStep: "Загрузка в облако..." });
 
     const fileSizeMB = (fs.statSync(finalPath).size / (1024 * 1024)).toFixed(1);
@@ -6764,6 +6788,7 @@ async function stroykaAssembleProcess(projectId: number) {
     const gcsVideoUrl = await uploadProjectVideo(finalPath, finalFilename);
     try { fs.unlinkSync(finalPath); } catch {}
 
+    runningStroykaAssembles.delete(projectId);
     await storage.updateStroykaProject(projectId, { status: "completed", finalVideo: gcsVideoUrl });
     await storage.updateStroykaProductionStatus(projectId, {
       status: "done", progress: 100,
@@ -6771,9 +6796,17 @@ async function stroykaAssembleProcess(projectId: number) {
     });
     try { fs.rmSync(tempDir, { recursive: true }); } catch {}
   } catch (e: any) {
-    console.error("[StroykaAssemble] Error:", e);
-    await storage.updateStroykaProject(projectId, { status: "error" });
-    await storage.updateStroykaProductionStatus(projectId, { status: "failed", error: e.message, currentStep: "Ошибка сборки" });
+    const cancelled = e.message === "CANCELLED";
+    runningStroykaAssembles.delete(projectId);
     try { fs.rmSync(tempDir, { recursive: true }); } catch {}
+    if (cancelled) {
+      console.log(`[StroykaAssemble] Cancelled by user for project ${projectId}`);
+      await storage.updateStroykaProject(projectId, { status: "videos_ready" });
+      await storage.updateStroykaProductionStatus(projectId, { status: "cancelled", progress: 0, currentStep: "Сборка отменена", error: null });
+    } else {
+      console.error("[StroykaAssemble] Error:", e);
+      await storage.updateStroykaProject(projectId, { status: "error" });
+      await storage.updateStroykaProductionStatus(projectId, { status: "failed", error: e.message, currentStep: "Ошибка сборки" });
+    }
   }
 }

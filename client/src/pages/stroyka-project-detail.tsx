@@ -114,6 +114,16 @@ export default function StroykaProjectDetail() {
     onError: (e: any) => toast({ title: "Ошибка", description: e.message, variant: "destructive" }),
   });
 
+  const cancelAssembleMutation = useMutation({
+    mutationFn: () => apiRequest("POST", `/api/stroyka/projects/${projectId}/cancel-assemble`),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/stroyka/projects", projectId] });
+      queryClient.invalidateQueries({ queryKey: ["/api/stroyka/production-status", projectId] });
+      toast({ title: "Отменено", description: "Сборка остановлена." });
+    },
+    onError: (e: any) => toast({ title: "Ошибка", description: e.message, variant: "destructive" }),
+  });
+
   const cancelVideosMutation = useMutation({
     mutationFn: () => apiRequest("POST", `/api/stroyka/projects/${projectId}/cancel-videos`),
     onSuccess: () => {
@@ -400,10 +410,27 @@ export default function StroykaProjectDetail() {
           </CardHeader>
           <CardContent>
             {isAssembling ? (
-              <AnimatedProgressBar
-                label={ps?.currentStep || "Сборка с кроссфейдами..."}
-                progress={ps?.progress ?? undefined}
-              />
+              <div className="space-y-3">
+                <AnimatedProgressBar
+                  label={ps?.currentStep || "Сборка с кроссфейдами..."}
+                  progress={ps?.progress ?? undefined}
+                />
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => cancelAssembleMutation.mutate()}
+                  disabled={cancelAssembleMutation.isPending}
+                  data-testid="button-cancel-assemble"
+                  className="border-red-500/40 text-red-400 hover:bg-red-500/10 hover:text-red-300"
+                >
+                  {cancelAssembleMutation.isPending ? (
+                    <Loader2 className="h-3.5 w-3.5 mr-1 animate-spin" />
+                  ) : (
+                    <X className="h-3.5 w-3.5 mr-1" />
+                  )}
+                  Отменить сборку
+                </Button>
+              </div>
             ) : status === "completed" && project.finalVideo ? (
               <div className="space-y-4">
                 <div className="text-sm font-medium text-green-600 dark:text-green-400 flex items-center gap-2">
