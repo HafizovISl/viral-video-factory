@@ -6582,10 +6582,18 @@ async function stroykaGenerateVideosProcess(projectId: number) {
     const images: string[] = (project.images as string[]) || [];
     const videoPrompts: any[] = (project.videoPrompts as any[]) || [];
 
-    // Resolve all image URLs to public GCS URLs (Seedance needs externally accessible URLs)
-    console.log(`[StroykaVideos] Resolving ${images.length} image URLs to public GCS...`);
-    const publicImages = await Promise.all(images.map(url => url ? ensureProjectImagePublic(url) : Promise.resolve("")));
-    console.log(`[StroykaVideos] Public URLs resolved:`, publicImages.map(u => u.substring(0, 60)));
+    // Resolve all image URLs to absolute public URLs for Seedance
+    // GCS public access is blocked by org policy — use our deployed server URL instead
+    const baseUrl = getServerBaseUrl();
+    const resolveImageUrl = (url: string): string => {
+      if (!url) return url;
+      if (url.startsWith("http://") || url.startsWith("https://")) return url;
+      // /api/project-images/... → https://ourapp.replit.app/api/project-images/...
+      return `${baseUrl}${url}`;
+    };
+    console.log(`[StroykaVideos] Resolving ${images.length} image URLs via server: ${baseUrl}`);
+    const publicImages = images.map(resolveImageUrl);
+    console.log(`[StroykaVideos] Resolved URLs:`, publicImages.map(u => u.substring(0, 80)));
 
     // Build transitions: pair consecutive images [0→1, 1→2, 2→3, ...]
     const transitions: Array<{ fromUrl: string; toUrl: string; animPrompt: string; index: number }> = [];
