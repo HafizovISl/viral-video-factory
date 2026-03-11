@@ -52,12 +52,14 @@ export default function SoupProjectDetail() {
     queryKey: ["/api/soup/projects", projectId],
     queryFn: () => fetch(`/api/soup/projects/${projectId}`).then(r => r.json()),
     refetchInterval: polling ? 5000 : false,
+    refetchIntervalInBackground: true,
   });
 
   const { data: prodStatus } = useQuery<ProductionStatus>({
     queryKey: ["/api/soup/production-status", projectId],
     queryFn: () => fetch(`/api/soup/production-status/${projectId}`).then(r => r.json()),
     refetchInterval: polling ? 3000 : false,
+    refetchIntervalInBackground: true,
   });
 
   useEffect(() => {

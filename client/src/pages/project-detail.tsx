@@ -87,6 +87,7 @@ export default function ProjectDetail() {
       }
       return false;
     },
+    refetchIntervalInBackground: true,
   });
 
   const { data: productionStatus } = useQuery<any>({
@@ -109,6 +110,7 @@ export default function ProjectDetail() {
       }
       return false;
     },
+    refetchIntervalInBackground: true,
   });
 
   const generateImagesMutation = useMutation({
