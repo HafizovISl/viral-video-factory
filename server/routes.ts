@@ -908,6 +908,8 @@ export async function registerRoutes(
   });
 
   app.get("/api/topics/poll/:jobId", (req, res) => {
+    res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate");
+    res.setHeader("Pragma", "no-cache");
     const job = topicJobs.get(req.params.jobId);
     if (!job) return res.status(404).json({ status: "not_found" });
     if (job.status === "pending") return res.json({ status: "pending" });
@@ -2365,6 +2367,7 @@ Rules:
   });
 
   app.get("/api/production-status/:id", async (req, res) => {
+    res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate");
     try {
       const id = parseInt(req.params.id);
       if (isNaN(id)) {
@@ -4698,6 +4701,7 @@ ${presetsText}
   });
 
   app.get("/api/soup/production-status/:id", async (req, res) => {
+    res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate");
     try {
       const status = await storage.getSoupProductionStatus(Number(req.params.id));
       if (!status) return res.json({ status: "idle", progress: 0 });
@@ -4878,6 +4882,7 @@ ${presetsText}
   });
 
   app.get("/api/stroyka/production-status/:id", async (req, res) => {
+    res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate");
     try {
       const status = await storage.getStroykaProductionStatus(Number(req.params.id));
       if (!status) return res.json({ status: "idle", progress: 0 });
