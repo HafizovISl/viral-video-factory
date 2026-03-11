@@ -4841,6 +4841,24 @@ ${presetsText}
     } catch (e: any) { res.status(500).json({ message: e.message }); }
   });
 
+  app.post("/api/stroyka/projects/:id/cancel-videos", async (req, res) => {
+    try {
+      const projectId = Number(req.params.id);
+      const project = await storage.getStroykaProject(projectId);
+      if (!project) return res.status(404).json({ message: "Проект не найден" });
+      cancelledProjects.add(projectId);
+      const hasAnyVideos = ((project.videos as string[]) || []).some(Boolean);
+      await storage.updateStroykaProject(projectId, {
+        status: hasAnyVideos ? "videos_ready" : "images_ready",
+      });
+      await storage.updateStroykaProductionStatus(projectId, {
+        status: "cancelled", progress: 0, currentStep: "Генерация видео отменена", error: null,
+      });
+      console.log(`[StroykaVideos] Cancel requested for project ${projectId}`);
+      res.json({ success: true });
+    } catch (e: any) { res.status(500).json({ message: e.message }); }
+  });
+
   app.post("/api/stroyka/projects/:id/assemble", async (req, res) => {
     try {
       const projectId = Number(req.params.id);
@@ -6556,6 +6574,8 @@ async function stroykaGenerateImagesProcess(projectId: number) {
 }
 
 async function stroykaGenerateVideosProcess(projectId: number) {
+  cancelledProjects.delete(projectId); // clear any stale cancel flag
+  const isCancelled = () => cancelledProjects.has(projectId);
   try {
     const project = await storage.getStroykaProject(projectId);
     if (!project) return;
@@ -6614,7 +6634,18 @@ async function stroykaGenerateVideosProcess(projectId: number) {
     };
 
     const tasks = transitions.map(t => () => animateOne(t));
-    await runConcurrent(tasks, 2, 5000);
+    await runConcurrent(tasks, 2, 5000, isCancelled);
+
+    if (isCancelled()) {
+      cancelledProjects.delete(projectId);
+      const partialCount = videos.filter(Boolean).length;
+      console.log(`[StroykaVideos] Cancelled. Saved ${partialCount}/${total} clips.`);
+      await storage.updateStroykaProject(projectId, {
+        status: partialCount > 0 ? "videos_ready" : "images_ready",
+        videos,
+      });
+      return;
+    }
 
     await storage.updateStroykaProject(projectId, { status: "videos_ready", videos });
     await storage.updateStroykaProductionStatus(projectId, {
@@ -6622,6 +6653,7 @@ async function stroykaGenerateVideosProcess(projectId: number) {
       videosGenerated: videos.filter(Boolean).length,
       currentStep: `Анимировано ${videos.filter(Boolean).length}/${total} клипов`,
     });
+    cancelledProjects.delete(projectId);
   } catch (e: any) {
     console.error("[StroykaVideos] Process error:", e);
     await storage.updateStroykaProject(projectId, { status: "error" });

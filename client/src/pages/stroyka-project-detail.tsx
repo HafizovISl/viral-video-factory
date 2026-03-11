@@ -1,6 +1,6 @@
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { useParams } from "wouter";
-import { HardHat, Sparkles, Image as ImageIcon, Film, Download, Loader2, RefreshCw, CheckCircle, Play } from "lucide-react";
+import { HardHat, Sparkles, Image as ImageIcon, Film, Download, Loader2, RefreshCw, CheckCircle, Play, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -110,6 +110,16 @@ export default function StroykaProjectDetail() {
     mutationFn: () => apiRequest("POST", `/api/stroyka/projects/${projectId}/assemble`),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["/api/stroyka/projects", projectId] });
+    },
+    onError: (e: any) => toast({ title: "Ошибка", description: e.message, variant: "destructive" }),
+  });
+
+  const cancelVideosMutation = useMutation({
+    mutationFn: () => apiRequest("POST", `/api/stroyka/projects/${projectId}/cancel-videos`),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/stroyka/projects", projectId] });
+      queryClient.invalidateQueries({ queryKey: ["/api/stroyka/production-status", projectId] });
+      toast({ title: "Отменено", description: "Генерация видео остановлена. Уже готовые клипы сохранены." });
     },
     onError: (e: any) => toast({ title: "Ошибка", description: e.message, variant: "destructive" }),
   });
@@ -309,11 +319,26 @@ export default function StroykaProjectDetail() {
           </CardHeader>
           <CardContent>
             {isGeneratingVideos ? (
-              <AnimatedProgressBar
-                label={ps?.currentStep || "Анимирование..."}
-                progress={ps?.progress ?? undefined}
-                sub={`${ps?.videosGenerated ?? 0}/${videoPrompts.length} клипов готово · ~20–30 мин`}
-              />
+              <div className="space-y-3">
+                <AnimatedProgressBar
+                  label={ps?.currentStep || "Анимирование..."}
+                  progress={ps?.progress ?? undefined}
+                  sub={`${ps?.videosGenerated ?? 0}/${videoPrompts.length} клипов готово · ~20–30 мин`}
+                />
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => cancelVideosMutation.mutate()}
+                  disabled={cancelVideosMutation.isPending}
+                  data-testid="button-cancel-videos"
+                  className="text-destructive border-destructive/40 hover:bg-destructive/10"
+                >
+                  {cancelVideosMutation.isPending
+                    ? <><Loader2 className="h-3 w-3 mr-2 animate-spin" />Отмена...</>
+                    : <><X className="h-3 w-3 mr-2" />Остановить генерацию</>
+                  }
+                </Button>
+              </div>
             ) : videosReady > 0 ? (
               <div className="space-y-3">
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
