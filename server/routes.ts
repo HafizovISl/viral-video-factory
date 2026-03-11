@@ -5333,7 +5333,20 @@ async function assembleVideoProcess(
     }
     console.log(`[Assembly] All videos downloaded`);
 
-    // Pre-processing: apply anticipatory cut and merge segments shorter than MERGE_THRESHOLD
+    // Pre-processing: calculate per-clip segment durations
+    //
+    // ANTICIPATORY CUT: each image appears ANTICIPATORY seconds BEFORE its audio line.
+    // Correct formula:
+    //   segStart[k] = max(0, frame[k].start - ANTICIPATORY)
+    //   segEnd[k]   = nextFrame[k+1].start - ANTICIPATORY   (non-last)
+    //   segEnd[last]= totalDuration
+    //
+    // This makes frame k appear in the video at video-time frame[k].start - ANTICIPATORY,
+    // which is exactly ANTICIPATORY seconds before that frame's audio line. No cumulative drift.
+    //
+    // MERGE rule: if a segment is very short we absorb it into the PREVIOUS segment
+    // (extend the previous clip to cover its timeline). We NEVER absorb the LAST frame
+    // so that the last image is always visible.
     type ProcessedPair = typeof validPairs[0] & { segStart: number; segEnd: number; segDur: number };
     const processingPairs: ProcessedPair[] = [];
     {
@@ -5343,16 +5356,27 @@ async function assembleVideoProcess(
         const frame = frames[pair.index];
         const nextPair = j + 1 < validPairs.length ? validPairs[j + 1] : null;
         const nextFrame = nextPair ? frames[nextPair.index] : null;
+        const isLastPair = !nextPair;
+        const nextIsLastPair = nextPair && (j + 2 >= validPairs.length);
 
         const segStart = Math.max(0, frame.start - ANTICIPATORY);
-        const segEnd = nextFrame ? nextFrame.start : Math.max(frame.end, totalDuration);
+        // KEY FIX: segEnd uses nextFrame.start - ANTICIPATORY (not nextFrame.start)
+        // This prevents cumulative timing drift across many frames.
+        const segEnd = nextFrame
+          ? Math.max(segStart + MIN_SEGMENT, nextFrame.start - ANTICIPATORY)
+          : Math.max(frame.end, totalDuration);
         const rawDur = segEnd - segStart;
 
-        if (rawDur < MERGE_THRESHOLD && nextPair) {
-          // Merge: extend this segment to cover next frame's timeline too
+        // Only merge if NEITHER the current nor the next frame is the last one.
+        // Merging the last frame would silently drop its video from the assembly.
+        const canMerge = rawDur < MERGE_THRESHOLD && nextPair && !isLastPair && !nextIsLastPair;
+        if (canMerge) {
+          // Merge: use this frame's video but extend its clip to also cover the next frame's slot
           const nextNextPair = j + 2 < validPairs.length ? validPairs[j + 2] : null;
           const nextNextFrame = nextNextPair ? frames[nextNextPair.index] : null;
-          const mergedEnd = nextNextFrame ? nextNextFrame.start : Math.max(frames[nextPair.index].end, totalDuration);
+          const mergedEnd = nextNextFrame
+            ? Math.max(segStart + MIN_SEGMENT, nextNextFrame.start - ANTICIPATORY)
+            : Math.max(frames[nextPair.index].end, totalDuration);
           const mergedDur = Math.max(MIN_SEGMENT, mergedEnd - segStart);
           console.log(`[Assembly] Merging frame ${pair.frameNumber} (${rawDur.toFixed(1)}s < ${MERGE_THRESHOLD}s) with frame ${nextPair.frameNumber} → ${mergedDur.toFixed(1)}s`);
           processingPairs.push({ ...pair, segStart, segEnd: mergedEnd, segDur: mergedDur });
