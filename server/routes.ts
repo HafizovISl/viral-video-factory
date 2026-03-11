@@ -5571,15 +5571,15 @@ async function assembleVideoProcess(
         .output(trimmedPath);
 
       try {
-        await runFfmpegWithTimeout(cmd, needsSlowMo ? 120000 : 90000);
+        await runFfmpegWithTimeout(cmd, needsSlowMo ? 600000 : 300000);
       } catch (err: any) {
         console.warn(`[Assembly] Frame ${pair.index + 1}: encode failed (${err.message?.slice(0, 80)})`);
         throw err;
       }
     };
 
-    // Run trims in parallel batches of 6 (parallelism without overwhelming CPU/disk)
-    const TRIM_CONCURRENCY = 6;
+    // Run trims in parallel batches of 3 (balance speed vs CPU on shared hosting)
+    const TRIM_CONCURRENCY = 3;
     let trimDone = 0;
     for (let batchStart = 0; batchStart < processingPairs.length; batchStart += TRIM_CONCURRENCY) {
       const batch = processingPairs.slice(batchStart, batchStart + TRIM_CONCURRENCY);
