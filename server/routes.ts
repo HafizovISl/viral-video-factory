@@ -28,7 +28,7 @@ import fs from "fs";
 import path from "path";
 import ffmpeg from "fluent-ffmpeg";
 import { uploadVideoToStorage, getSignedDownloadUrl, videoExistsInStorage } from "./video-storage";
-import { uploadNbStyleImage, deleteNbStyleImage, streamNbStyleImage, downloadNbStyleImageAsBuffer, downloadNbStyleImageAsDataUrl, getNbStylePublicGcsUrl, tryMakeNbStylePublic, uploadProjectImage, streamProjectImage, uploadProjectVideo, streamProjectVideo, getProjectImagePublicGcsUrl } from "./nb-image-storage";
+import { uploadNbStyleImage, deleteNbStyleImage, streamNbStyleImage, downloadNbStyleImageAsBuffer, downloadNbStyleImageAsDataUrl, getNbStylePublicGcsUrl, tryMakeNbStylePublic, uploadProjectImage, streamProjectImage, uploadProjectVideo, streamProjectVideo, getProjectImagePublicGcsUrl, uploadProjectAudio, downloadProjectAudio, streamProjectAudio } from "./nb-image-storage";
 import os from "os";
 
 const cancelledProjects = new Set<number>();
@@ -3794,6 +3794,14 @@ Rules:
     }
   });
 
+  app.get("/api/project-audio/:filename", async (req, res) => {
+    try {
+      await streamProjectAudio(req.params.filename, res);
+    } catch (error: any) {
+      if (!res.headersSent) res.status(500).json({ message: error.message });
+    }
+  });
+
   app.post("/api/rotate-image", async (req, res) => {
     try {
       const { projectId, frameIndex, direction = "cw" } = req.body;
@@ -4389,12 +4397,15 @@ ${presetsText}
       const project = await storage.getSoupProject(projectId);
       if (!project) return res.status(404).json({ message: "Проект не найден" });
       if (!req.file) return res.status(400).json({ message: "Файл не получен" });
-      const uploadDir = path.join(process.cwd(), "uploads", "soup");
-      fs.mkdirSync(uploadDir, { recursive: true });
-      const audioPath = path.join(uploadDir, `soup_audio_${projectId}_${Date.now()}.mp3`);
-      fs.writeFileSync(audioPath, req.file.buffer);
-      await storage.updateSoupProject(projectId, { audio: audioPath });
-      res.json({ success: true, audioPath });
+      const tmpDir = path.join(process.cwd(), "uploads", "soup");
+      fs.mkdirSync(tmpDir, { recursive: true });
+      const filename = `soup_audio_${projectId}_${Date.now()}.mp3`;
+      const tmpPath = path.join(tmpDir, filename);
+      fs.writeFileSync(tmpPath, req.file.buffer);
+      const gcsUrl = await uploadProjectAudio(tmpPath, filename);
+      try { fs.unlinkSync(tmpPath); } catch {}
+      await storage.updateSoupProject(projectId, { audio: gcsUrl });
+      res.json({ success: true, audioPath: gcsUrl });
     } catch (e: any) { res.status(500).json({ message: e.message }); }
   });
 
@@ -4406,7 +4417,21 @@ ${presetsText}
       if (!project) return res.status(404).json({ message: "Проект не найден" });
       if (!project.audio) return res.status(400).json({ message: "Аудио не загружено" });
 
-      const audioBuffer = fs.readFileSync(project.audio as string);
+      let audioBuffer: Buffer;
+      const audioRef = project.audio as string;
+      if (audioRef.startsWith("/api/project-audio/")) {
+        const audioFilename = audioRef.replace("/api/project-audio/", "");
+        const tmpPath = path.join(process.cwd(), "uploads", "soup", `whisper_tmp_${Date.now()}.mp3`);
+        fs.mkdirSync(path.dirname(tmpPath), { recursive: true });
+        await downloadProjectAudio(audioFilename, tmpPath);
+        audioBuffer = fs.readFileSync(tmpPath);
+        try { fs.unlinkSync(tmpPath); } catch {}
+      } else if (fs.existsSync(audioRef)) {
+        audioBuffer = fs.readFileSync(audioRef);
+      } else {
+        await storage.updateSoupProject(Number(projectId), { audio: null });
+        return res.status(400).json({ message: "Аудиофайл не найден. Загрузите аудио заново." });
+      }
       const audioFile = new File([audioBuffer], "audio.mp3", { type: "audio/mpeg" });
 
       const transcript = await openai.audio.transcriptions.create({
@@ -4600,8 +4625,17 @@ ${presetsText}
     try {
       const project = await storage.getSoupProject(Number(req.params.id));
       if (!project || !project.finalVideo) return res.status(404).json({ message: "Видео не найдено" });
-      if (!fs.existsSync(project.finalVideo)) return res.status(404).json({ message: "Файл не найден" });
-      res.download(project.finalVideo, `soup_${project.id}_final.mp4`);
+      const videoRef = project.finalVideo;
+      if (videoRef.startsWith("/api/project-videos/")) {
+        const filename = videoRef.replace("/api/project-videos/", "");
+        res.set("Content-Disposition", `attachment; filename="soup_${project.id}_final.mp4"`);
+        await streamProjectVideo(filename, res);
+      } else if (fs.existsSync(videoRef)) {
+        res.download(videoRef, `soup_${project.id}_final.mp4`);
+      } else {
+        await storage.updateSoupProject(project.id, { status: "videos_ready", finalVideo: null });
+        res.status(404).json({ message: "Файл не найден. Запустите сборку заново." });
+      }
     } catch (e: any) { res.status(500).json({ message: e.message }); }
   });
 
@@ -6042,6 +6076,22 @@ async function soupAssembleProcess(projectId: number) {
     const readyOptions = options.filter(o => o.video_url);
     if (readyOptions.length === 0) throw new Error("Нет видео");
 
+    // Resolve audio to a local temp file (supports both GCS URL and legacy local path)
+    let localAudioPath: string;
+    const audioRef = project.audio as string;
+    if (audioRef.startsWith("/api/project-audio/")) {
+      const audioFilename = audioRef.replace("/api/project-audio/", "");
+      localAudioPath = path.join(tempDir, "audio.mp3");
+      await downloadProjectAudio(audioFilename, localAudioPath);
+      console.log(`[SoupAssemble] Downloaded audio from GCS: ${audioFilename}`);
+    } else if (fs.existsSync(audioRef)) {
+      localAudioPath = audioRef;
+    } else {
+      // Legacy local path no longer exists — clear it and ask user to re-upload
+      await storage.updateSoupProject(projectId, { status: "videos_ready", audio: null });
+      throw new Error("Аудиофайл не найден. Пожалуйста, загрузите аудио заново.");
+    }
+
     await storage.updateSoupProductionStatus(projectId, { progress: 5, currentStep: "Скачиваю видео..." });
 
     const FADE = 0.3;
@@ -6156,7 +6206,7 @@ async function soupAssembleProcess(projectId: number) {
     await new Promise<void>((resolve, reject) => {
       ffmpeg()
         .input(concatPath)
-        .input(project.audio!)
+        .input(localAudioPath)
         .outputOption("-c:v", "copy")
         .outputOption("-c:a", "aac")
         .outputOption("-shortest")
@@ -6169,7 +6219,10 @@ async function soupAssembleProcess(projectId: number) {
     });
 
     const fileSizeMB = (fs.statSync(finalPath).size / (1024 * 1024)).toFixed(1);
-    await storage.updateSoupProject(projectId, { status: "completed", finalVideo: finalPath });
+    const finalFilename = path.basename(finalPath);
+    const gcsVideoUrl = await uploadProjectVideo(finalPath, finalFilename);
+    try { fs.unlinkSync(finalPath); } catch {}
+    await storage.updateSoupProject(projectId, { status: "completed", finalVideo: gcsVideoUrl });
     await storage.updateSoupProductionStatus(projectId, {
       status: "done",
       progress: 100,

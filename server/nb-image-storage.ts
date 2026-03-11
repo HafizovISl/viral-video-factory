@@ -144,6 +144,60 @@ export async function uploadProjectVideo(
   return `/api/project-videos/${filename}`;
 }
 
+export async function uploadProjectAudio(
+  localFilePath: string,
+  filename: string
+): Promise<string> {
+  const { bucketName, basePath } = getPublicBucketAndBase();
+  const objectName = `${basePath}/project-audio/${filename}`;
+
+  const bucket = storageClient.bucket(bucketName);
+  await bucket.upload(localFilePath, {
+    destination: objectName,
+    metadata: { contentType: "audio/mpeg" },
+  });
+
+  console.log(`[NbStorage] Uploaded project audio to GCS: ${bucketName}/${objectName}`);
+  return `/api/project-audio/${filename}`;
+}
+
+export async function downloadProjectAudio(
+  filename: string,
+  destPath: string
+): Promise<void> {
+  const { bucketName, basePath } = getPublicBucketAndBase();
+  const objectName = `${basePath}/project-audio/${filename}`;
+  const bucket = storageClient.bucket(bucketName);
+  const file = bucket.file(objectName);
+  const [exists] = await file.exists();
+  if (!exists) throw new Error(`Audio not found in GCS: ${filename}`);
+  await file.download({ destination: destPath });
+}
+
+export async function streamProjectAudio(
+  filename: string,
+  res: Response
+): Promise<void> {
+  const { bucketName, basePath } = getPublicBucketAndBase();
+  const objectName = `${basePath}/project-audio/${filename}`;
+
+  const bucket = storageClient.bucket(bucketName);
+  const file = bucket.file(objectName);
+
+  const [exists] = await file.exists();
+  if (!exists) {
+    res.status(404).json({ message: "Audio not found" });
+    return;
+  }
+
+  res.set({
+    "Content-Type": "audio/mpeg",
+    "Cache-Control": "public, max-age=31536000",
+  });
+
+  file.createReadStream().pipe(res);
+}
+
 export async function streamProjectVideo(
   filename: string,
   res: Response
