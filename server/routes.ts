@@ -4559,6 +4559,17 @@ ${presetsText}
     } catch (e: any) { res.status(500).json({ message: e.message }); }
   });
 
+  app.post("/api/soup/reset-assembly", async (req, res) => {
+    try {
+      const { projectId } = req.body;
+      const project = await storage.getSoupProject(Number(projectId));
+      if (!project) return res.status(404).json({ message: "Проект не найден" });
+      await storage.updateSoupProject(project.id, { status: "videos_ready" });
+      await storage.updateSoupProductionStatus(project.id, { status: "idle", progress: 0, currentStep: null, error: null });
+      res.json({ success: true });
+    } catch (e: any) { res.status(500).json({ message: e.message }); }
+  });
+
   app.post("/api/soup/assemble-video", async (req, res) => {
     try {
       const { projectId } = req.body;

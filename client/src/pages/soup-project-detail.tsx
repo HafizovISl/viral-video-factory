@@ -223,6 +223,22 @@ export default function SoupProjectDetail() {
               <span className="ml-auto text-sm font-bold text-primary">{prodStatus.progress || 0}%</span>
             </div>
             <Progress value={prodStatus.progress || 0} className="h-2" />
+            {isAssembling && (
+              <Button
+                variant="outline"
+                size="sm"
+                className="mt-3 w-full border-destructive/40 text-destructive hover:bg-destructive/10"
+                data-testid="button-reset-soup-assembly"
+                onClick={async () => {
+                  await apiRequest("POST", "/api/soup/reset-assembly", { projectId: project.id });
+                  queryClient.invalidateQueries({ queryKey: ["/api/soup/projects", String(project.id)] });
+                  queryClient.invalidateQueries({ queryKey: ["/api/soup/production-status", String(project.id)] });
+                }}
+              >
+                <RefreshCw className="h-3 w-3 mr-2" />
+                Сбросить склейку
+              </Button>
+            )}
           </CardContent>
         </Card>
       )}
