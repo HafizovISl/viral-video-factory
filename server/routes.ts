@@ -6506,7 +6506,22 @@ async function stroykaGenerateImagesProcess(projectId: number) {
         } else {
           url = await generateImage(prompt.prompt);
         }
-        console.log(`[StroykaImages] Image ${index + 1} done: ${url.substring(0, 60)}...`);
+        console.log(`[StroykaImages] Image ${index + 1} kieai URL: ${url.substring(0, 60)}...`);
+        // Persist to GCS so URL doesn't expire
+        try {
+          const resp = await fetch(url, { signal: AbortSignal.timeout(60000) });
+          if (resp.ok) {
+            const imgBuffer = Buffer.from(await resp.arrayBuffer());
+            const imgFilename = `stroyka_${projectId}_img_${index + 1}_${Date.now()}.jpg`;
+            const imgTmp = `/tmp/${imgFilename}`;
+            fs.writeFileSync(imgTmp, imgBuffer);
+            url = await uploadProjectImage(imgTmp, imgFilename, "image/jpeg");
+            try { fs.unlinkSync(imgTmp); } catch {}
+            console.log(`[StroykaImages] Image ${index + 1} persisted to GCS: ${url}`);
+          }
+        } catch (persErr: any) {
+          console.warn(`[StroykaImages] GCS persist failed for image ${index + 1}: ${persErr.message}. Using temp URL.`);
+        }
         images[index] = url;
         done++;
         await storage.updateStroykaProject(projectId, { images: [...images] });
@@ -6619,17 +6634,12 @@ async function stroykaAssembleProcess(projectId: number) {
     for (let i = 0; i < videos.length; i++) {
       const clipPath = path.join(tempDir, `clip_${i}.mp4`);
       const videoRef = videos[i];
-      if (videoRef.startsWith("/api/project-videos/")) {
-        const filename = videoRef.replace("/api/project-videos/", "");
-        const signedUrl = await getSignedDownloadUrl(filename);
-        const resp = await fetch(signedUrl);
-        const arrBuf = await resp.arrayBuffer();
-        fs.writeFileSync(clipPath, Buffer.from(arrBuf));
-      } else {
-        const resp = await fetch(videoRef);
-        const arrBuf = await resp.arrayBuffer();
-        fs.writeFileSync(clipPath, Buffer.from(arrBuf));
-      }
+      const absoluteUrl = videoRef.startsWith("http") ? videoRef : `${getServerBaseUrl()}${videoRef}`;
+      const resp = await fetch(absoluteUrl, { signal: AbortSignal.timeout(120000) });
+      if (!resp.ok) throw new Error(`Failed to download clip ${i + 1}: HTTP ${resp.status}`);
+      const arrBuf = await resp.arrayBuffer();
+      fs.writeFileSync(clipPath, Buffer.from(arrBuf));
+      console.log(`[StroykaAssemble] Downloaded clip ${i + 1}: ${clipPath} (${(arrBuf.byteLength / 1024).toFixed(0)}KB)`);
       localClips.push(clipPath);
       await storage.updateStroykaProductionStatus(projectId, {
         progress: 10 + Math.round(((i + 1) / videos.length) * 40),

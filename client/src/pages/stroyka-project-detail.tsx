@@ -133,7 +133,18 @@ export default function StroykaProjectDetail() {
   const videos: string[] = (project.videos as string[]) || [];
   const ps = productionStatus as any;
 
-  const stepIdx = stepIndex(status);
+  // When status is "error", compute effective step from what data exists
+  function effectiveStepIndex(): number {
+    if (status === "error" || status === "prompts_generating") {
+      if (project.finalVideo) return stepIndex("completed");
+      if (videos.filter(Boolean).length > 0) return stepIndex("videos_ready");
+      if (images.filter(Boolean).length > 0) return stepIndex("images_ready");
+      if (imagePrompts.length > 0) return stepIndex("prompts_ready");
+      return 0;
+    }
+    return stepIndex(status);
+  }
+  const stepIdx = effectiveStepIndex();
   const isGeneratingPrompts = status === "prompts_generating";
   const isGeneratingImages = status === "images_generating";
   const isGeneratingVideos = status === "videos_generating";
