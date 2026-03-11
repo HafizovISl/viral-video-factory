@@ -34,7 +34,7 @@ export async function generateStroykaTopics(previousTopics: string[] = []): Prom
   const prompt = `Ты — эксперт по вирусному TikTok/Reels контенту формата «строительный таймлапс».
 
 Сгенерируй 10 разных идей для вирусного строительного таймлапс-видео.
-Каждая идея — это проект «с нуля до финала», который снимается с одной точки камеры.
+Каждая идея — это проект «с нуля до финала», который снимается с одной точки камеры снаружи + один ракурс изнутри.
 
 КАТЕГОРИИ (используй разные):
 - Выживание/препперство: бункеры, убежища, схроны
@@ -93,57 +93,45 @@ export async function generateStroykaPrompts(
 ЛОКАЦИЯ: ${location}
 АТМОСФЕРА: ${atmosphere}
 
-ЗАДАЧА: Создай промты для 4 изображений и 3 видео-переходов.
+ЗАДАЧА: Создай промты для 5 изображений и 4 видео-переходов.
+Итоговое видео: ~30 секунд (4 клипа × 8с с кроссфейдами).
 
-СТРУКТУРА 4 ИЗОБРАЖЕНИЙ:
-- IMAGE 1: Нетронутое место — пустой участок ДО начала строительства
-- IMAGE 2: Активная стройка — рабочий процесс, инструменты, незавершённость
-- IMAGE 3: Готовая постройка — чистый финальный результат, никого нет
-- IMAGE 4: Героический финальный кадр — человек стоит рядом с готовой постройкой
+СТРУКТУРА 5 ИЗОБРАЖЕНИЙ — нарративная дуга «снаружи + внутри»:
 
-ВАЖНО ДЛЯ SCENE LOCK:
-Камера НЕ ДВИЖЕТСЯ между кадрами. Один штатив, одно место, одна высота.
-Это создаёт эффект таймлапса — только объект меняется, фон тот же.
+IMAGE 1 — «До»: Совершенно пустое, нетронутое место. Ни одного инструмента, ни одного человека.
+IMAGE 2 — «Стройка»: Активный строительный процесс снаружи. Грубые материалы, незавершённость.
+IMAGE 3 — «Снаружи готово»: Законченный внешний вид объекта. Чисто, финально, без людей.
+IMAGE 4 — «Внутри»: ПОЛНОСТЬЮ ДРУГОЙ ракурс — внутреннее пространство объекта. Обстановка, свет.
+IMAGE 5 — «Герой»: Человек стоит у входа снаружи рядом с готовым объектом. Гордая поза.
 
-ФОРМАТ КАЖДОГО ПРОМТА (на английском):
-SCENE LOCK: [описание позиции камеры, которая не меняется во всех 4 кадрах — штатив, угол, высота, освещение, фон]
-STAGE: [что происходит в этом конкретном кадре]
-DETAILS: [конкретные детали — инструменты, материалы, люди, состояние земли]
-NEGATIVE: no text, logos, watermarks, no warped geometry, no floating objects, no impossible lighting
+ПРАВИЛА ДЛЯ ИЗОБРАЖЕНИЙ 1–3 (SCENE LOCK — снаружи):
+Камера зафиксирована в ОДНОЙ точке все 3 кадра: один штатив, одна высота, один угол, одинаковый фон.
+Это создаёт таймлапс-эффект: только объект меняется, фон идентичен.
+Фотореалистичный стиль, съёмка на натуре.
 
-ФОРМАТ 3 ВИДЕО-ПРОМТОВ:
-Каждый видеопромт описывает анимацию таймлапса между двумя кадрами для Seedance AI.
-Один промт = 1-2 предложения на английском: что происходит при переходе от кадра N к кадру N+1.
-Пример: "Time-lapse construction sequence: workers arrive and excavate the site, soil piles grow, temporary supports appear, rapid building activity with breathing condensation in cold air, seamless transition to active build phase"
+ПРАВИЛА ДЛЯ ИЗОБРАЖЕНИЯ 4 (INTERIOR):
+Полностью новый ракурс — съёмка ИЗНУТРИ объекта.
+Показывает внутреннее пространство построенного объекта: стены, потолок, пол, освещение.
+Тёплый свет, уютная атмосфера, детали интерьера.
 
-Верни ТОЛЬКО JSON (без markdown):
+ПРАВИЛА ДЛЯ ИЗОБРАЖЕНИЯ 5 (HERO):
+Человек стоит у входа снаружи с гордым видом.
+Готовый объект виден позади/рядом с ним.
+Широкий план, золотой час или мягкий свет.
+
+ФОРМАТИРОВАНИЕ ПРОМТОВ (все на английском, фотореалистичный стиль):
+Для IMAGE 1–3: "SCENE LOCK: [точная позиция камеры — высота штатива, угол обзора, расстояние от объекта, ориентация, фоновые ориентиры которые должны быть идентичны во всех 3 кадрах]. STAGE: [что конкретно показывает этот кадр]. DETAILS: [конкретные детали — материалы, инструменты, состояние земли, освещение]. Style: photorealistic outdoor construction photography, natural lighting, no text, no logos"
+Для IMAGE 4: "INTERIOR VIEW of [название объекта]: [описание внутреннего пространства — стены, потолок, пол, мебель/оборудование]. LIGHTING: [источники света, атмосфера]. Style: photorealistic interior photography, warm inviting light, no text, no logos"
+Для IMAGE 5: "WIDE HERO SHOT: proud person standing at entrance of completed [название объекта], [поза, выражение лица]. Completed structure clearly visible. [Описание готового объекта рядом]. Style: photorealistic portrait photography, golden hour light, no text, no logos"
+
+ВЕРНИ ТОЛЬКО JSON (без markdown, без комментариев):
 {
-  "scene_lock_base": "Static tripod camera locked at [позиция], [высота], [фон], [освещение] — preserved across all 4 images",
   "image_prompts": [
-    {
-      "id": 1,
-      "title": "Нетронутый участок",
-      "emoji": "🌲",
-      "prompt": "SCENE LOCK: ...\\nSTAGE: ...\\nDETAILS: ...\\nNEGATIVE: no text, logos, watermarks, no warped geometry, no floating objects"
-    },
-    {
-      "id": 2,
-      "title": "Активная стройка",
-      "emoji": "🏗️",
-      "prompt": "SCENE LOCK: ...\\nSTAGE: ...\\nDETAILS: ...\\nNEGATIVE: no text, logos, watermarks, no warped geometry, no floating objects"
-    },
-    {
-      "id": 3,
-      "title": "Готовая постройка",
-      "emoji": "✅",
-      "prompt": "SCENE LOCK: ...\\nSTAGE: ...\\nDETAILS: ...\\nNEGATIVE: no text, logos, watermarks, no warped geometry, no floating objects"
-    },
-    {
-      "id": 4,
-      "title": "Финальный кадр с героем",
-      "emoji": "🎬",
-      "prompt": "SCENE LOCK: ...\\nSTAGE: ...\\nDETAILS: ...\\nNEGATIVE: no text, logos, watermarks, no warped geometry, no floating objects"
-    }
+    {"id": 1, "title": "Нетронутый участок", "emoji": "🌿", "prompt": "SCENE LOCK: [...]..."},
+    {"id": 2, "title": "Активная стройка", "emoji": "🏗️", "prompt": "SCENE LOCK: [...]..."},
+    {"id": 3, "title": "Снаружи готово", "emoji": "✅", "prompt": "SCENE LOCK: [...]..."},
+    {"id": 4, "title": "Внутри", "emoji": "💡", "prompt": "INTERIOR VIEW: [...]..."},
+    {"id": 5, "title": "Финальный кадр", "emoji": "🏆", "prompt": "WIDE HERO SHOT: [...]..."}
   ],
   "video_prompts": [
     {
@@ -151,21 +139,28 @@ NEGATIVE: no text, logos, watermarks, no warped geometry, no floating objects, n
       "title": "Подготовка участка",
       "from_image": 1,
       "to_image": 2,
-      "animation_prompt": "Time-lapse transition: [описание 1-2 предложения]"
+      "animation_prompt": "Time-lapse construction begins: tools appearing, ground being marked and disturbed, first materials arriving. Static locked camera. Subtle natural movement — grass swaying, clouds drifting. Workers briefly visible mid-clip. Overcast natural daylight."
     },
     {
       "id": 2,
-      "title": "Строительство и отделка",
+      "title": "Строительство",
       "from_image": 2,
       "to_image": 3,
-      "animation_prompt": "Time-lapse transition: [описание 1-2 предложения]"
+      "animation_prompt": "Time-lapse construction progress: structure taking shape rapidly, layers and materials being added, workers moving with purpose. Debris and tools gradually disappearing as structure nears completion. Same locked camera angle throughout."
     },
     {
       "id": 3,
-      "title": "Финальный выход",
+      "title": "Открытие изнутри",
       "from_image": 3,
       "to_image": 4,
-      "animation_prompt": "Cinematic reveal: [описание 1-2 предложения]"
+      "animation_prompt": "Slow cinematic push-in through entrance, transitioning from bright exterior daylight into the interior space. Warm interior light gradually reveals the finished inside. Dust particles floating in light beams."
+    },
+    {
+      "id": 4,
+      "title": "Выход хозяина",
+      "from_image": 4,
+      "to_image": 5,
+      "animation_prompt": "Cinematic pull-back from interior toward entrance, hero figure appears in doorway backlit by golden exterior light, steps forward with confident proud stance. Slow smooth camera movement."
     }
   ]
 }`;
@@ -194,7 +189,7 @@ NEGATIVE: no text, logos, watermarks, no warped geometry, no floating objects, n
     title: String(v.title || `Переход ${v.id}`),
     from_image: Number(v.from_image),
     to_image: Number(v.to_image),
-    animation_prompt: String(v.animation_prompt || "Smooth cinematic time-lapse transition, atmospheric motion"),
+    animation_prompt: String(v.animation_prompt || "Smooth cinematic time-lapse construction transition, atmospheric motion"),
   }));
 
   return { imagePrompts, videoPrompts };
