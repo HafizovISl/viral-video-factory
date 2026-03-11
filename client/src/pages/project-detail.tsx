@@ -1407,7 +1407,7 @@ function ImagesReadySection({
             <div className="flex-1">
               <p className="text-sm font-semibold text-blue-300">Анализ фото через Claude Vision</p>
               <p className="text-xs text-muted-foreground mt-1">
-                Claude посмотрит на каждое готовое изображение и напишет точный промт для Seedance — учитывая реальный контент: фонари, руки рядом с объектами, открытые рты. Это снижает вероятность артефактов анимации.
+                Claude посмотрит на каждое готовое изображение и напишет точный промт для Grok Imagine — учитывая реальный контент: фонари, руки рядом с объектами, открытые рты. Это снижает вероятность артефактов анимации.
               </p>
               {visionDone && (
                 <p className="text-xs text-green-400 mt-1 flex items-center gap-1">
@@ -1447,10 +1447,10 @@ function ImagesReadySection({
         <CardContent className="p-4 flex flex-col gap-2">
           <p className="text-sm font-medium">Генерация видео</p>
           <div className="text-sm text-muted-foreground flex flex-col gap-1">
-            <span>Модель: Seedance 1.5 (720p)</span>
-            <span>Длительность: 4 сек на кадр</span>
+            <span>Модель: Grok Imagine (720p)</span>
+            <span>Длительность: 6 сек на кадр</span>
             <span>Количество кадров: {validImages.length}</span>
-            <span>Стоимость: ~$0.07 × {validImages.length} = ~${(0.07 * validImages.length).toFixed(2)}</span>
+            <span>Стоимость: ~$0.02 × {validImages.length} = ~${(0.02 * validImages.length).toFixed(2)}</span>
           </div>
         </CardContent>
       </Card>
@@ -1481,7 +1481,7 @@ function ImagesReadySection({
         ) : (
           <PlayCircle className="h-4 w-4 mr-2" />
         )}
-        Сгенерировать видео (Seedance 1.5)
+        Сгенерировать видео (Grok Imagine)
       </Button>
     </div>
   );

@@ -140,7 +140,7 @@ export default function Settings() {
                   className="inline-flex items-center gap-1 text-primary hover:underline"
                   data-testid="link-kieai-keys"
                 >
-                  Kie.ai (Nano Banana + Seedance)
+                  Kie.ai (Nano Banana + Grok Imagine)
                   <ExternalLink className="h-3 w-3" />
                 </a>
               </div>

@@ -514,7 +514,7 @@ export default function SoupProjectDetail() {
           <CardTitle className="flex items-center justify-between text-base">
             <div className="flex items-center gap-2">
               <Film className="h-4 w-4 text-primary" />
-              <span>Анимация (Seedance)</span>
+              <span>Анимация (Grok Imagine)</span>
               <span className="text-sm font-normal text-muted-foreground">{videosReady}/{totalOptions}</span>
               {videosReady === totalOptions && totalOptions > 0 && <CheckCircle className="h-4 w-4 text-green-500" />}
             </div>
@@ -535,7 +535,7 @@ export default function SoupProjectDetail() {
                   <><Zap className="h-4 w-4 mr-2" />Анимировать изображения</>
                 )}
               </Button>
-              <p className="text-xs text-muted-foreground">Seedance создаёт переход до→после</p>
+              <p className="text-xs text-muted-foreground">Grok Imagine создаёт переход до→после</p>
             </div>
 
             {isGeneratingVideos && prodStatus && (
