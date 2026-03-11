@@ -2839,6 +2839,59 @@ ${rawSentences.map((s, i) => `[${i + 1}] ${s.start.toFixed(1)}-${s.end.toFixed(1
     }
   });
 
+  app.post("/api/generate-review", async (req, res) => {
+    try {
+      const { projectId } = req.body;
+      if (!projectId) return res.status(400).json({ message: "projectId is required" });
+      const project = await storage.getProject(projectId);
+      if (!project) return res.status(404).json({ message: "Project not found" });
+      const scenario = project.scenario as any;
+      if (!scenario?.scenes?.length) return res.status(400).json({ message: "Сначала сгенерируй сценарий" });
+
+      const voiceoverLines = scenario.scenes
+        .map((s: any, i: number) => `${i + 1}. ${s.voiceover_text}`)
+        .join("\n");
+
+      const prompt = `Ты — автор вирусного контента для Instagram Reels и TikTok. Напиши рецензию-описание для короткого видео на основе его текста озвучки.
+
+ТЕКСТ ОЗВУЧКИ ВИДЕО:
+${voiceoverLines}
+
+ТРЕБОВАНИЯ К РЕЦЕНЗИИ:
+1. ЗАГОЛОВОК: яркий, с 1-2 emoji, передаёт суть и интригу. Пример: "24 кролика против целого континента 🐇🇦🇺"
+2. АБЗАЦ: один сплошной текст, 4-6 предложений, 80-120 слов. Структура:
+   - Начало: контекст (кто, где, когда, что сделал)
+   - Середина: самый шокирующий/драматичный факт или поворот
+   - Конец: масштаб последствий или универсальный вывод
+3. СТИЛЬ: язык живой и захватывающий, без штампов, без восклицаний в тексте (только в заголовке через emoji). Читатель должен хотеть посмотреть видео.
+4. ЯЗЫК: русский, разговорный но грамотный.
+
+ФОРМАТ ОТВЕТА (только JSON, без markdown):
+{
+  "title": "...",
+  "text": "..."
+}`;
+
+      const response = await anthropic.messages.create({
+        model: "claude-opus-4-5",
+        max_tokens: 500,
+        messages: [{ role: "user", content: prompt }],
+      });
+
+      const raw = (response.content[0] as any).text?.trim() || "";
+      const jsonMatch = raw.match(/\{[\s\S]*\}/);
+      if (!jsonMatch) throw new Error("Claude не вернул JSON");
+      const parsed = JSON.parse(jsonMatch[0]);
+      const reviewText = `${parsed.title}\n\n${parsed.text}`;
+
+      await storage.updateProject(projectId, { review: reviewText });
+      res.json({ review: reviewText });
+    } catch (error: any) {
+      console.error("Error generating review:", error);
+      res.status(500).json({ message: error.message });
+    }
+  });
+
   app.post("/api/reset-to-images", async (req, res) => {
     try {
       const { projectId } = req.body;

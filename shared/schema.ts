@@ -22,6 +22,7 @@ export const projects = pgTable("projects", {
   selectedNbStyleId: integer("selected_nb_style_id"),
   videoTaskIds: text("video_task_ids").array(),
   mjVariants: jsonb("mj_variants"),
+  review: text("review"),
   createdAt: timestamp("created_at").default(sql`CURRENT_TIMESTAMP`).notNull(),
   updatedAt: timestamp("updated_at").default(sql`CURRENT_TIMESTAMP`).notNull(),
 });

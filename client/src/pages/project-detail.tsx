@@ -35,12 +35,16 @@ import {
   Sliders,
   ChevronRight,
   Link2,
+  Copy,
+  Newspaper,
+  Clapperboard,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
 import type { Project, Scenario, SrefPreset, NbStylePreset } from "@shared/schema";
@@ -297,7 +301,20 @@ export default function ProjectDetail() {
         )}
       </div>
 
-      <StepProgress status={status} />
+      <Tabs defaultValue="production">
+        <TabsList>
+          <TabsTrigger value="production" data-testid="tab-production">
+            <Clapperboard className="h-4 w-4 mr-1.5" />
+            Производство
+          </TabsTrigger>
+          <TabsTrigger value="review" data-testid="tab-review">
+            <Newspaper className="h-4 w-4 mr-1.5" />
+            Рецензия
+          </TabsTrigger>
+        </TabsList>
+
+        <TabsContent value="production" className="flex flex-col gap-4 mt-4">
+          <StepProgress status={status} />
 
       {status === "scenario_ready" && (
         <WhisperUploadSection projectId={projectId!} />
@@ -421,9 +438,15 @@ export default function ProjectDetail() {
         />
       )}
 
-      {scenes.length > 0 && (
-        <ScenarioDetailsCollapsible scenes={scenes} projectId={projectId!} />
-      )}
+          {scenes.length > 0 && (
+            <ScenarioDetailsCollapsible scenes={scenes} projectId={projectId!} />
+          )}
+        </TabsContent>
+
+        <TabsContent value="review" className="mt-4">
+          <ReviewTab project={project} projectId={projectId!} />
+        </TabsContent>
+      </Tabs>
     </div>
   );
 }
@@ -3065,6 +3088,113 @@ function ScenarioDetailsCollapsible({ scenes, projectId }: { scenes: any[]; proj
             ))}
           </CardContent>
         </Card>
+      )}
+    </div>
+  );
+}
+
+function ReviewTab({ project, projectId }: { project: Project; projectId: number }) {
+  const { toast } = useToast();
+  const [generating, setGenerating] = useState(false);
+  const scenario = project.scenario as any;
+  const hasScenario = !!scenario?.scenes?.length;
+  const review = project.review || "";
+
+  const handleGenerate = async () => {
+    setGenerating(true);
+    try {
+      const res = await apiRequest("POST", "/api/generate-review", { projectId });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.message);
+      queryClient.invalidateQueries({ queryKey: ["/api/projects", projectId] });
+      toast({ title: "Рецензия готова!" });
+    } catch (err: any) {
+      toast({ title: "Ошибка", description: err.message, variant: "destructive" });
+    } finally {
+      setGenerating(false);
+    }
+  };
+
+  const handleCopy = () => {
+    navigator.clipboard.writeText(review);
+    toast({ title: "Скопировано!" });
+  };
+
+  const lines = review.split("\n");
+  const title = lines[0] || "";
+  const body = lines.slice(2).join("\n");
+
+  return (
+    <div className="flex flex-col gap-4">
+      {!hasScenario ? (
+        <Card>
+          <CardContent className="p-6 text-center text-muted-foreground">
+            <Newspaper className="h-8 w-8 mx-auto mb-3 opacity-40" />
+            <p className="text-sm">Сначала сгенерируй сценарий, потом можно будет написать рецензию</p>
+          </CardContent>
+        </Card>
+      ) : (
+        <>
+          {review ? (
+            <Card className="border-primary/20">
+              <CardContent className="p-6 flex flex-col gap-4">
+                <div className="flex items-start justify-between gap-3">
+                  <div className="flex flex-col gap-2 flex-1">
+                    <h3 className="text-base font-bold leading-snug" data-testid="text-review-title">{title}</h3>
+                    <p className="text-sm text-muted-foreground leading-relaxed" data-testid="text-review-body">{body}</p>
+                  </div>
+                  <button
+                    onClick={handleCopy}
+                    className="shrink-0 flex items-center gap-1.5 text-xs px-3 py-1.5 rounded-md border border-border hover:bg-muted text-muted-foreground transition-colors"
+                    data-testid="button-copy-review"
+                    title="Скопировать в буфер обмена"
+                  >
+                    <Copy className="h-3.5 w-3.5" />
+                    Копировать
+                  </button>
+                </div>
+
+                <div className="border-t border-border pt-3 flex justify-between items-center">
+                  <p className="text-xs text-muted-foreground">Готово для публикации в Instagram, TikTok, YouTube</p>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={handleGenerate}
+                    disabled={generating}
+                    data-testid="button-regenerate-review"
+                  >
+                    {generating ? <Loader2 className="h-4 w-4 mr-2 animate-spin" /> : <RefreshCw className="h-4 w-4 mr-2" />}
+                    Перегенерировать
+                  </Button>
+                </div>
+              </CardContent>
+            </Card>
+          ) : (
+            <Card className="border-dashed border-border">
+              <CardContent className="p-8 text-center flex flex-col items-center gap-4">
+                <Newspaper className="h-10 w-10 text-muted-foreground opacity-40" />
+                <div>
+                  <h3 className="font-semibold mb-1">Рецензия ещё не написана</h3>
+                  <p className="text-sm text-muted-foreground">
+                    Claude напишет яркое описание для Instagram и TikTok на основе текста озвучки
+                  </p>
+                </div>
+                <Button
+                  onClick={handleGenerate}
+                  disabled={generating}
+                  data-testid="button-generate-review"
+                >
+                  {generating ? (
+                    <Loader2 className="h-4 w-4 mr-2 animate-spin" />
+                  ) : (
+                    <Sparkles className="h-4 w-4 mr-2" />
+                  )}
+                  {generating ? "Claude пишет..." : "Написать рецензию"}
+                </Button>
+              </CardContent>
+            </Card>
+          )}
+        </>
       )}
     </div>
   );
