@@ -5055,11 +5055,14 @@ ${celebritySlug ? `Wikipedia: ${celebritySlug}` : ""}
 
 ТРЕБОВАНИЯ:
 1. Только РЕАЛЬНЫЕ задокументированные факты. Если не уверен — не пиши.
-2. В каждом image_prompt обязательно указывай: "${celeb}, [описание сцены]" — для сохранения лица.
+2. image_prompt: НИКОГДА не упоминай имя знаменитости. Опиши ВНЕШНОСТЬ: цвет волос, глаз, возраст, характерные черты, одежду для данного периода. Фото лица передаётся как reference. Стиль промпта: "cinematic photography, realistic, 4K HDR, dramatic lighting" — НЕ рисовка!
 3. Первые 5 слов voiceover_text первого кадра = крюк-парадокс (не начинай с имени/даты).
 4. Верни ТОЛЬКО чистый JSON без markdown. Начни с {.
 5. ⚠️ ЛИМИТ: СУММА ВСЕХ voiceover_text = МАКСИМУМ 200 СЛОВ (примерно 20-22 слова на сцену при 80-90 секундах).
 6. Каждая сцена должна иметь ЗАКОНЧЕННОЕ предложение — не обрывай текст на середине мысли.
+
+ПРИМЕР image_prompt (вместо "Lindsay Lohan at courthouse"):
+"Young redhead woman with green eyes, freckles, mid-20s, orange prison jumpsuit, courthouse entrance, distressed expression, cinematic photography, realistic, 4K HDR, dramatic natural lighting, 9:16 vertical portrait"
 
 Формат JSON — точно как в системном промпте.`;
 
@@ -5283,11 +5286,14 @@ ${project!.celebritySlug ? `Wikipedia: ${project!.celebritySlug}` : ""}
 
 ТРЕБОВАНИЯ:
 1. Только РЕАЛЬНЫЕ задокументированные факты. Если не уверен — не пиши.
-2. В каждом image_prompt обязательно указывай: "${celeb}, [описание сцены]" — для сохранения лица.
+2. image_prompt: НИКОГДА не упоминай имя знаменитости. Опиши ВНЕШНОСТЬ: цвет волос, глаз, возраст, характерные черты, одежду для данного периода. Фото лица передаётся как reference. Стиль промпта: "cinematic photography, realistic, 4K HDR, dramatic lighting" — НЕ рисовка!
 3. Первые 5 слов voiceover_text первого кадра = крюк-парадокс (не начинай с имени/даты).
 4. Верни ТОЛЬКО чистый JSON без markdown. Начни с {.
 5. ⚠️ ЛИМИТ: СУММА ВСЕХ voiceover_text = МАКСИМУМ 200 СЛОВ (примерно 20-22 слова на сцену при 80-90 секундах).
 6. Каждая сцена должна иметь ЗАКОНЧЕННОЕ предложение — не обрывай текст на середине мысли.
+
+ПРИМЕР image_prompt (вместо "Lindsay Lohan at courthouse"):
+"Young redhead woman with green eyes, freckles, mid-20s, orange prison jumpsuit, courthouse entrance, distressed expression, cinematic photography, realistic, 4K HDR, dramatic natural lighting, 9:16 vertical portrait"
 
 Формат JSON — точно как в системном промпте.`;
 
@@ -7440,20 +7446,13 @@ async function generateZvezdyImagesProcess(projectId: number) {
     const selectedSrefCode = project.selectedSrefCode || undefined;
     const useMidjourney = imageGenerator === "midjourney";
 
-    // Celebrity reference photo — fetch and convert to base64 for NB image_input
+    // Celebrity reference photo — pass URL directly to NB image_input
+    // Kie.ai NB accepts https:// URL directly (no need to convert to base64)
     let celebrityRefImages: string[] = [];
     if (!useMidjourney && project.celebrityPhotoUrl) {
-      try {
-        const photoResp = await fetch(project.celebrityPhotoUrl);
-        if (photoResp.ok) {
-          const buffer = Buffer.from(await photoResp.arrayBuffer());
-          const base64 = `data:image/jpeg;base64,${buffer.toString("base64")}`;
-          celebrityRefImages = [base64];
-          console.log(`[ZvezdyImages] Celebrity photo loaded for face reference: ${project.celebrityPhotoUrl.slice(0, 80)}`);
-        }
-      } catch (photoErr: any) {
-        console.warn(`[ZvezdyImages] Could not load celebrity photo: ${photoErr.message}`);
-      }
+      const photoUrl = project.celebrityPhotoUrl;
+      console.log(`[ZvezdyImages] Celebrity photo URL for face reference: ${photoUrl.slice(0, 100)}`);
+      celebrityRefImages = [photoUrl];
     }
 
     // NB style reference (optional, lower priority than celebrity face)
@@ -7506,6 +7505,7 @@ async function generateZvezdyImagesProcess(projectId: number) {
     const isCancelled = () => cancelledProjects.has(projectId);
 
     const enforcePromptRules = (prompt: string): string => {
+      // Zvezdy uses REALISTIC CINEMATIC style — NOT graphic novel/illustration
       prompt = prompt
         .replace(/\boverhead\s+(view|shot|perspective|angle)\b/gi, "dramatic close-up view")
         .replace(/\bbird['']?s[-\s]?eye\s+(view|shot|perspective)\b/gi, "dramatic eye-level view")
@@ -7513,16 +7513,20 @@ async function generateZvezdyImagesProcess(projectId: number) {
         .replace(/\btop[-\s]?(view|angle|shot)\b/gi, "eye-level view")
         .replace(/\barial\s+(view|shot|perspective)\b/gi, "ground-level view")
         .replace(/\bfrom\s+above\b/gi, "from eye level")
-        .replace(/\bphotorealistic\b/gi, "stylized illustration")
-        .replace(/\bultra-detailed photography\b/gi, "graphic novel illustration")
-        .replace(/\bhyperrealistic\b/gi, "dramatic illustrated");
+        // Remove any illustration/cartoon/anime style keywords
+        .replace(/\bgraphic novel\b/gi, "cinematic photography")
+        .replace(/\bink outlines?\b/gi, "fine detail")
+        .replace(/\bstylized illustration\b/gi, "realistic photography")
+        .replace(/\bchiaroscuro\b/gi, "dramatic lighting")
+        .replace(/\bcomic\s+book\b/gi, "cinematic");
       if (!prompt.toLowerCase().includes("vertical")) prompt += ", STRICTLY 9:16 VERTICAL portrait orientation, taller than wide";
-      if (!prompt.toLowerCase().includes("no english")) prompt += ", NO caption text overlays, NO subtitle text overlaid on the image";
+      if (!prompt.toLowerCase().includes("no english") && !prompt.toLowerCase().includes("no caption")) prompt += ", NO caption text overlays, NO subtitle text overlaid on the image";
       if (!prompt.toLowerCase().includes("eye-level") && !prompt.toLowerCase().includes("eye level")) {
         prompt += ", eye-level or low-angle camera perspective, NEVER bird's-eye view";
       }
-      if (!prompt.toLowerCase().includes("ink outline") && !prompt.toLowerCase().includes("graphic novel")) {
-        prompt += ", bold ink outlines, near-black deep shadows, maximum contrast chiaroscuro, graphic novel illustration style";
+      // Enforce REALISTIC cinematic style for Zvezdy
+      if (!prompt.toLowerCase().includes("cinematic") && !prompt.toLowerCase().includes("photography") && !prompt.toLowerCase().includes("realistic")) {
+        prompt += ", cinematic photography, realistic, 4K HDR, dramatic lighting";
       }
       return prompt;
     };
@@ -7531,11 +7535,11 @@ async function generateZvezdyImagesProcess(projectId: number) {
       if (hasFramePrompts && timingFrames[i]?.image_prompt) return enforcePromptRules(timingFrames[i].image_prompt);
       if (i < allScenes.length && allScenes[i]?.image_prompt) return enforcePromptRules(allScenes[i].image_prompt);
       if (timingFrames[i]?.text) {
-        return enforcePromptRules(`${scenario.visual_style || "dark graphic novel illustration, noir cinematography"}, STRICTLY 9:16 VERTICAL: cinematic scene — ${timingFrames[i].text}`);
+        return enforcePromptRules(`cinematic photography, realistic, 4K HDR, dramatic lighting, STRICTLY 9:16 VERTICAL: cinematic scene — ${timingFrames[i].text}`);
       }
       const lastScene = allScenes[allScenes.length - 1];
       if (lastScene?.image_prompt) return enforcePromptRules(lastScene.image_prompt);
-      return "dark graphic novel illustration, cinematic noir, 9:16 VERTICAL portrait orientation, NO caption overlays";
+      return "cinematic photography, realistic, 4K HDR, dramatic lighting, noir atmosphere, 9:16 VERTICAL portrait orientation, NO caption overlays";
     };
 
     const generateWithRetry = async (i: number) => {
