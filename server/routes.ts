@@ -173,7 +173,10 @@ function preFilterPrompt(prompt: string): string {
 // Handles violence/gore/occult AND religious/political sensitive content.
 // Preserves visual composition, lighting, characters and cinematic quality.
 async function rewritePromptForSafety(originalPrompt: string, context: "mj" | "nb" = "nb"): Promise<string> {
-  const anthropic = new Anthropic({ apiKey: process.env.CLAUDE_API_KEY });
+  const anthropic = new Anthropic({
+    apiKey: process.env.AI_INTEGRATIONS_ANTHROPIC_API_KEY || process.env.CLAUDE_API_KEY,
+    baseURL: process.env.AI_INTEGRATIONS_ANTHROPIC_BASE_URL || undefined,
+  });
   const resp = await anthropic.messages.create({
     model: "claude-haiku-4-5",
     max_tokens: 500,
@@ -388,7 +391,8 @@ const projectIdSchema = z.object({
 });
 
 const anthropic = new Anthropic({
-  apiKey: process.env.CLAUDE_API_KEY,
+  apiKey: process.env.AI_INTEGRATIONS_ANTHROPIC_API_KEY || process.env.CLAUDE_API_KEY,
+  baseURL: process.env.AI_INTEGRATIONS_ANTHROPIC_BASE_URL || undefined,
 });
 
 function countScenarioWords(scenarioData: any): number {
@@ -2315,7 +2319,10 @@ russia_dark=4, russia_hero=4, sacred=4, dark_system=3, dark_everyday=3, conspira
       const { prompt, frameText } = req.body;
       if (!prompt) return res.status(400).json({ message: "prompt is required" });
 
-      const client = new Anthropic({ apiKey: process.env.CLAUDE_API_KEY });
+      const client = new Anthropic({
+        apiKey: process.env.AI_INTEGRATIONS_ANTHROPIC_API_KEY || process.env.CLAUDE_API_KEY,
+        baseURL: process.env.AI_INTEGRATIONS_ANTHROPIC_BASE_URL || undefined,
+      });
 
       const systemPrompt = `You rewrite Kie.ai animation prompts that were flagged as sensitive content (E005 policy violation).
 
@@ -2354,7 +2361,10 @@ Rules:
       const { prompt, frameText } = req.body;
       if (!prompt) return res.status(400).json({ message: "prompt is required" });
 
-      const client = new Anthropic({ apiKey: process.env.CLAUDE_API_KEY });
+      const client = new Anthropic({
+        apiKey: process.env.AI_INTEGRATIONS_ANTHROPIC_API_KEY || process.env.CLAUDE_API_KEY,
+        baseURL: process.env.AI_INTEGRATIONS_ANTHROPIC_BASE_URL || undefined,
+      });
 
       const systemPrompt = `You rewrite image generation prompts for Kie.ai that were flagged as sensitive content (E005) when used as input for video animation.
 
@@ -3739,7 +3749,10 @@ Output: ONE paragraph, 2-4 sentences, English only. Be SPECIFIC — name the act
         return res.json({ code: null, message: "Нет доступных стилей — добавьте пресеты на странице Стили" });
       }
 
-      const anthropic = new Anthropic({ apiKey: process.env.CLAUDE_API_KEY });
+      const anthropic = new Anthropic({
+        apiKey: process.env.AI_INTEGRATIONS_ANTHROPIC_API_KEY || process.env.CLAUDE_API_KEY,
+        baseURL: process.env.AI_INTEGRATIONS_ANTHROPIC_BASE_URL || undefined,
+      });
       const presetsText = presets.map(p =>
         `Code: ${p.code}\nDescription: ${p.description}\nTags: ${(p.tags || []).join(", ")}`
       ).join("\n\n");
