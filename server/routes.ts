@@ -1463,7 +1463,7 @@ atmosphere: "dark","mysterious","tense","inspiring","absurd","funny","triumphant
         }
         let response: any;
         let claudeFailed = false;
-        const modelsToTry = ["claude-sonnet-4-6", "claude-haiku-4-5"];
+        const modelsToTry = ["claude-haiku-4-5", "claude-sonnet-4-6"];
         let modelUsed = modelsToTry[0];
         outerLoop:
         for (const model of modelsToTry) {
