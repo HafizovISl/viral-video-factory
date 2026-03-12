@@ -19,6 +19,9 @@ import SoupProjectDetail from "@/pages/soup-project-detail";
 import StroykaDashboard from "@/pages/stroyka-dashboard";
 import StroykaNewProject from "@/pages/stroyka-new-project";
 import StroykaProjectDetail from "@/pages/stroyka-project-detail";
+import ZvezdyDashboard from "@/pages/zvezdy-dashboard";
+import ZvezdyNewProject from "@/pages/zvezdy-new-project";
+import ZvezdyProjectDetail from "@/pages/zvezdy-project-detail";
 
 function Router() {
   return (
@@ -35,6 +38,9 @@ function Router() {
       <Route path="/stroyka" component={StroykaDashboard} />
       <Route path="/stroyka/new" component={StroykaNewProject} />
       <Route path="/stroyka/project/:id" component={StroykaProjectDetail} />
+      <Route path="/zvezdy" component={ZvezdyDashboard} />
+      <Route path="/zvezdy/new" component={ZvezdyNewProject} />
+      <Route path="/zvezdy/project/:id" component={ZvezdyProjectDetail} />
       <Route component={NotFound} />
     </Switch>
   );

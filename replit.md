@@ -8,6 +8,8 @@ The Viral Video Factory is an AI-powered platform designed to create viral short
 
 3.  **"Стройка" Factory**: Focuses on construction timelapse videos. AI generates 10 viral topics (Claude), user picks one, Claude generates 8 image prompts (SCENE LOCK for exterior × 5, interior × 2, hero × 1) + 7 video transition prompts. Nano Banana or Midjourney generate 8 images; Seedance 1.5 Pro animates 7 transitions (8s each, start+end frame, 2-image input); FFmpeg assembles ~53s final video with xfade crossfades (no audio).
 
+4.  **"Звёзды" Factory**: Hollywood celebrity documentary stories. Perplexity searches for viral Hollywood scandals + Claude formats into 10 topics with `celebrity_slug`. Wikipedia REST API fetches celebrity thumbnail → passed as `image_input` reference to Nano Banana for every scene (face consistency). Same production pipeline as Stories (scenario → images → videos → assemble with audio). DB tables: `zvezdy_projects`, `zvezdy_production_status`. Routes: `/api/zvezdy/*`.
+
 The project aims to simplify and automate the creation of engaging, high-quality short-form video content with a strong focus on viral patterns and aesthetic consistency.
 
 ## User Preferences

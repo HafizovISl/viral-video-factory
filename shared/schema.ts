@@ -260,6 +260,70 @@ export const insertStroykaProductionStatusSchema = createInsertSchema(stroykaPro
 export type InsertStroykaProductionStatus = z.infer<typeof insertStroykaProductionStatusSchema>;
 export type StroykaProductionStatus = typeof stroykaProductionStatus.$inferSelect;
 
+// Звёзды factory — Hollywood celebrity stories
+export const zvezdyProjects = pgTable("zvezdy_projects", {
+  id: serial("id").primaryKey(),
+  topic: text("topic").notNull(),
+  status: text("status").notNull().default("draft"),
+  scenario: jsonb("scenario"),
+  timings: jsonb("timings"),
+  images: text("images").array(),
+  videos: text("videos").array(),
+  audio: text("audio"),
+  finalVideo: text("final_video"),
+  subtitledVideo: text("subtitled_video"),
+  totalScenes: integer("total_scenes").default(0),
+  totalDuration: integer("total_duration").default(0),
+  imageGenerator: text("image_generator").default("nano_banana"),
+  mjSpeed: text("mj_speed").default("relaxed"),
+  selectedSrefCode: text("selected_sref_code"),
+  selectedNbStyleId: integer("selected_nb_style_id"),
+  videoTaskIds: text("video_task_ids").array(),
+  mjVariants: jsonb("mj_variants"),
+  review: text("review"),
+  // Celebrity-specific fields
+  celebritySlug: text("celebrity_slug"),       // Wikipedia slug e.g. "Will_Smith"
+  celebrityName: text("celebrity_name"),        // Display name e.g. "Уилл Смит"
+  celebrityPhotoUrl: text("celebrity_photo_url"), // Wikipedia thumbnail URL
+  createdAt: timestamp("created_at").default(sql`CURRENT_TIMESTAMP`).notNull(),
+  updatedAt: timestamp("updated_at").default(sql`CURRENT_TIMESTAMP`).notNull(),
+});
+
+export const insertZvezdyProjectSchema = createInsertSchema(zvezdyProjects).omit({
+  id: true,
+  createdAt: true,
+  updatedAt: true,
+});
+
+export type InsertZvezdyProject = z.infer<typeof insertZvezdyProjectSchema>;
+export type ZvezdyProject = typeof zvezdyProjects.$inferSelect;
+
+export const zvezdyProductionStatus = pgTable("zvezdy_production_status", {
+  id: serial("id").primaryKey(),
+  projectId: integer("project_id").notNull(),
+  status: text("status").notNull().default("pending"),
+  progress: integer("progress").default(0),
+  currentStep: text("current_step"),
+  imagesGenerated: integer("images_generated").default(0),
+  imagesDone: boolean("images_done").default(false),
+  videosGenerated: integer("videos_generated").default(0),
+  videosDone: boolean("videos_done").default(false),
+  voiceDone: boolean("voice_done").default(false),
+  estimatedTime: integer("estimated_time"),
+  error: text("error"),
+  createdAt: timestamp("created_at").default(sql`CURRENT_TIMESTAMP`).notNull(),
+  updatedAt: timestamp("updated_at").default(sql`CURRENT_TIMESTAMP`).notNull(),
+});
+
+export const insertZvezdyProductionStatusSchema = createInsertSchema(zvezdyProductionStatus).omit({
+  id: true,
+  createdAt: true,
+  updatedAt: true,
+});
+
+export type InsertZvezdyProductionStatus = z.infer<typeof insertZvezdyProductionStatusSchema>;
+export type ZvezdyProductionStatus = typeof zvezdyProductionStatus.$inferSelect;
+
 // Topic history — server-side storage of all shown topics (replaces localStorage)
 export const topicHistory = pgTable("topic_history", {
   id: serial("id").primaryKey(),

@@ -1,0 +1,458 @@
+import { useState, useRef, useEffect } from "react";
+import { useParams } from "wouter";
+import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import {
+  Star, User, Image as ImageIcon, Video, Music, Download, Loader2,
+  ChevronDown, ChevronUp, Play, CheckCircle, AlertCircle, RefreshCw, Trash2
+} from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Badge } from "@/components/ui/badge";
+import { Progress } from "@/components/ui/progress";
+import { useToast } from "@/hooks/use-toast";
+import { apiRequest } from "@/lib/queryClient";
+import type { ZvezdyProject, ZvezdyProductionStatus } from "@shared/schema";
+
+const STATUS_LABELS: Record<string, string> = {
+  draft: "Черновик",
+  scenario_ready: "Сценарий готов",
+  images_generating: "Генерация кадров...",
+  images_ready: "Кадры готовы",
+  videos_generating: "Анимация клипов...",
+  videos_ready: "Клипы готовы",
+  timings_ready: "Тайминги готовы",
+  assembling: "Сборка...",
+  completed: "Готово!",
+  error: "Ошибка",
+};
+
+function usePollingProductionStatus(projectId: number, enabled: boolean) {
+  return useQuery<ZvezdyProductionStatus>({
+    queryKey: ["/api/zvezdy/projects", projectId, "production-status"],
+    queryFn: async () => {
+      const res = await fetch(`/api/zvezdy/projects/${projectId}/production-status`);
+      if (res.status === 404) return null as any;
+      return res.json();
+    },
+    refetchInterval: enabled ? 3000 : false,
+    enabled,
+  });
+}
+
+export default function ZvezdyProjectDetail() {
+  const { id } = useParams<{ id: string }>();
+  const projectId = parseInt(id);
+  const { toast } = useToast();
+  const queryClient = useQueryClient();
+  const audioInputRef = useRef<HTMLInputElement>(null);
+  const [audioFile, setAudioFile] = useState<File | null>(null);
+  const [scenarioExpanded, setScenarioExpanded] = useState(false);
+
+  const { data: project, isLoading, refetch: refetchProject } = useQuery<ZvezdyProject>({
+    queryKey: ["/api/zvezdy/projects", projectId],
+    queryFn: async () => {
+      const res = await fetch(`/api/zvezdy/projects/${projectId}`);
+      return res.json();
+    },
+    refetchInterval: (data: any) => {
+      const status = (data as ZvezdyProject)?.status;
+      return ["images_generating", "videos_generating", "assembling"].includes(status) ? 5000 : false;
+    },
+  });
+
+  const isGenerating = ["images_generating", "videos_generating", "assembling"].includes(project?.status || "");
+
+  const { data: prodStatus } = usePollingProductionStatus(projectId, isGenerating);
+
+  useEffect(() => {
+    if (!isGenerating) {
+      queryClient.invalidateQueries({ queryKey: ["/api/zvezdy/projects", projectId] });
+    }
+  }, [isGenerating, projectId, queryClient]);
+
+  const generateImagesMutation = useMutation({
+    mutationFn: async () => {
+      const res = await apiRequest("POST", `/api/zvezdy/projects/${projectId}/generate-images`);
+      return res.json();
+    },
+    onSuccess: () => {
+      toast({ title: "Генерация изображений начата" });
+      refetchProject();
+    },
+    onError: (e: any) => toast({ title: "Ошибка", description: e.message, variant: "destructive" }),
+  });
+
+  const generateVideosMutation = useMutation({
+    mutationFn: async () => {
+      const res = await apiRequest("POST", `/api/zvezdy/projects/${projectId}/generate-videos`);
+      return res.json();
+    },
+    onSuccess: () => {
+      toast({ title: "Анимация начата" });
+      refetchProject();
+    },
+    onError: (e: any) => toast({ title: "Ошибка", description: e.message, variant: "destructive" }),
+  });
+
+  const assembleMutation = useMutation({
+    mutationFn: async () => {
+      if (!audioFile) throw new Error("Аудио не выбрано");
+      const formData = new FormData();
+      formData.append("audio", audioFile);
+      const res = await fetch(`/api/zvezdy/projects/${projectId}/assemble`, {
+        method: "POST",
+        body: formData,
+      });
+      if (!res.ok) {
+        const err = await res.json();
+        throw new Error(err.message || "Ошибка сборки");
+      }
+      return res.json();
+    },
+    onSuccess: () => {
+      toast({ title: "Сборка видео начата" });
+      refetchProject();
+    },
+    onError: (e: any) => toast({ title: "Ошибка", description: e.message, variant: "destructive" }),
+  });
+
+  const regenerateScenarioMutation = useMutation({
+    mutationFn: async () => {
+      const res = await apiRequest("POST", "/api/zvezdy/create-project", {
+        topic: project!.topic,
+        celebrityName: project!.celebrityName,
+        celebritySlug: project!.celebritySlug,
+        celebrityPhotoUrl: project!.celebrityPhotoUrl,
+        imageGenerator: project!.imageGenerator,
+        mjSpeed: project!.mjSpeed,
+      });
+      return res.json();
+    },
+    onSuccess: () => {
+      toast({ title: "Сценарий обновлён" });
+      refetchProject();
+    },
+    onError: (e: any) => toast({ title: "Ошибка", description: e.message, variant: "destructive" }),
+  });
+
+  if (isLoading) {
+    return (
+      <div className="flex items-center justify-center h-64">
+        <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
+      </div>
+    );
+  }
+
+  if (!project) {
+    return (
+      <div className="p-6 text-center">
+        <AlertCircle className="h-12 w-12 text-muted-foreground mx-auto mb-3" />
+        <h2 className="text-lg font-semibold">Проект не найден</h2>
+      </div>
+    );
+  }
+
+  const scenario = project.scenario as any;
+  const scenes = scenario?.scenes || [];
+  const images = (project.images as string[]) || [];
+  const videos = (project.videos as string[]) || [];
+  const hasImages = images.some(u => u && u.startsWith("http"));
+  const hasVideos = videos.some(v => v && v.startsWith("http"));
+  const statusLabel = STATUS_LABELS[project.status] || project.status;
+
+  return (
+    <div className="p-6 max-w-4xl mx-auto space-y-6">
+      {/* Header */}
+      <div className="flex items-start justify-between gap-4">
+        <div className="min-w-0">
+          <div className="flex items-center gap-2 mb-1">
+            <Star className="h-5 w-5 text-primary shrink-0" />
+            <span className="text-xs text-muted-foreground">Проект #{project.id}</span>
+            <Badge variant="secondary" className="text-xs">{statusLabel}</Badge>
+          </div>
+          <h1 className="text-xl font-bold leading-tight">{project.topic}</h1>
+          {project.celebrityName && (
+            <div className="flex items-center gap-1.5 mt-1">
+              <User className="h-3.5 w-3.5 text-primary" />
+              <span className="text-sm text-primary font-medium">{project.celebrityName}</span>
+            </div>
+          )}
+        </div>
+        {project.celebrityPhotoUrl && (
+          <img
+            src={project.celebrityPhotoUrl}
+            alt={project.celebrityName || "Celebrity"}
+            className="w-20 h-20 rounded-xl object-cover object-top border border-border/60 shrink-0"
+          />
+        )}
+      </div>
+
+      {/* Progress indicator when generating */}
+      {isGenerating && prodStatus && (
+        <Card className="border-primary/30 bg-primary/5">
+          <CardContent className="p-4">
+            <div className="flex items-center gap-2 mb-2">
+              <Loader2 className="h-4 w-4 animate-spin text-primary" />
+              <span className="text-sm font-medium">{prodStatus.currentStep || "Работает..."}</span>
+            </div>
+            <Progress value={prodStatus.progress || 0} className="h-2" />
+            <div className="text-xs text-muted-foreground mt-1">
+              {prodStatus.progress || 0}%
+              {prodStatus.estimatedTime ? ` · ~${prodStatus.estimatedTime} мин` : ""}
+            </div>
+            {prodStatus.error && (
+              <div className="text-xs text-red-400 mt-2">{prodStatus.error}</div>
+            )}
+          </CardContent>
+        </Card>
+      )}
+
+      {/* Scenario */}
+      {scenario && (
+        <Card className="border-border/60">
+          <CardHeader className="pb-2">
+            <CardTitle className="text-sm font-semibold flex items-center justify-between">
+              <span>Сценарий ({scenes.length} сцен · {project.totalDuration}с)</span>
+              <div className="flex gap-2">
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => regenerateScenarioMutation.mutate()}
+                  disabled={regenerateScenarioMutation.isPending || isGenerating}
+                  data-testid="button-zvezdy-regenerate-scenario"
+                >
+                  {regenerateScenarioMutation.isPending ? (
+                    <Loader2 className="h-3 w-3 animate-spin" />
+                  ) : (
+                    <RefreshCw className="h-3 w-3" />
+                  )}
+                </Button>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => setScenarioExpanded(!scenarioExpanded)}
+                  data-testid="button-zvezdy-toggle-scenario"
+                >
+                  {scenarioExpanded ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
+                </Button>
+              </div>
+            </CardTitle>
+          </CardHeader>
+          {scenarioExpanded && (
+            <CardContent className="pt-0">
+              <div className="space-y-3">
+                {scenes.map((scene: any, i: number) => (
+                  <div key={i} className="p-3 rounded-lg bg-muted/30 border border-border/40">
+                    <div className="flex items-center gap-2 mb-1.5">
+                      <Badge variant="outline" className="text-xs">Кадр {i + 1}</Badge>
+                      <span className="text-xs text-muted-foreground">{scene.duration}с</span>
+                    </div>
+                    <p className="text-sm">{scene.voiceover_text}</p>
+                    {scene.image_prompt && (
+                      <p className="text-xs text-muted-foreground mt-1 line-clamp-2 italic">{scene.image_prompt}</p>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </CardContent>
+          )}
+        </Card>
+      )}
+
+      {/* Step 1: Generate Images */}
+      <Card className={`border-border/60 ${project.status === "scenario_ready" ? "border-primary/40" : ""}`}>
+        <CardContent className="p-4">
+          <div className="flex items-center justify-between mb-3">
+            <div className="flex items-center gap-2">
+              <div className={`flex h-7 w-7 items-center justify-center rounded-full text-xs font-bold ${
+                hasImages ? "bg-green-500/20 text-green-400" : "bg-primary/20 text-primary"
+              }`}>
+                {hasImages ? <CheckCircle className="h-4 w-4" /> : "1"}
+              </div>
+              <div>
+                <span className="text-sm font-medium">Генерация изображений</span>
+                {project.imageGenerator === "nano_banana" && project.celebrityPhotoUrl && (
+                  <div className="text-xs text-muted-foreground">С фото {project.celebrityName} как референс</div>
+                )}
+              </div>
+            </div>
+            <Button
+              onClick={() => generateImagesMutation.mutate()}
+              disabled={generateImagesMutation.isPending || isGenerating || !scenario}
+              size="sm"
+              data-testid="button-zvezdy-generate-images"
+            >
+              {project.status === "images_generating" ? (
+                <><Loader2 className="h-3 w-3 mr-1.5 animate-spin" />Генерирую...</>
+              ) : hasImages ? (
+                <><RefreshCw className="h-3 w-3 mr-1.5" />Заново</>
+              ) : (
+                <><ImageIcon className="h-3 w-3 mr-1.5" />Сгенерировать</>
+              )}
+            </Button>
+          </div>
+
+          {hasImages && (
+            <div className="grid grid-cols-4 sm:grid-cols-6 gap-2">
+              {images.map((url, i) => (
+                url && url.startsWith("http") ? (
+                  <div key={i} className="relative aspect-[9/16] rounded overflow-hidden bg-muted/30">
+                    <img src={url} alt={`Scene ${i + 1}`} className="w-full h-full object-cover" />
+                    <div className="absolute bottom-0 left-0 right-0 bg-black/60 text-white text-xs text-center py-0.5">
+                      {i + 1}
+                    </div>
+                  </div>
+                ) : (
+                  <div key={i} className="aspect-[9/16] rounded bg-muted/30 flex items-center justify-center">
+                    {url?.startsWith("error:") ? (
+                      <AlertCircle className="h-4 w-4 text-red-400" />
+                    ) : (
+                      <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" />
+                    )}
+                  </div>
+                )
+              ))}
+            </div>
+          )}
+        </CardContent>
+      </Card>
+
+      {/* Step 2: Generate Videos */}
+      <Card className={`border-border/60 ${project.status === "images_ready" ? "border-primary/40" : ""}`}>
+        <CardContent className="p-4">
+          <div className="flex items-center justify-between mb-3">
+            <div className="flex items-center gap-2">
+              <div className={`flex h-7 w-7 items-center justify-center rounded-full text-xs font-bold ${
+                hasVideos ? "bg-green-500/20 text-green-400" : "bg-muted/40 text-muted-foreground"
+              }`}>
+                {hasVideos ? <CheckCircle className="h-4 w-4" /> : "2"}
+              </div>
+              <span className="text-sm font-medium">Анимация клипов</span>
+            </div>
+            <Button
+              onClick={() => generateVideosMutation.mutate()}
+              disabled={generateVideosMutation.isPending || isGenerating || !hasImages}
+              size="sm"
+              data-testid="button-zvezdy-generate-videos"
+            >
+              {project.status === "videos_generating" ? (
+                <><Loader2 className="h-3 w-3 mr-1.5 animate-spin" />Анимирую...</>
+              ) : hasVideos ? (
+                <><RefreshCw className="h-3 w-3 mr-1.5" />Заново</>
+              ) : (
+                <><Video className="h-3 w-3 mr-1.5" />Анимировать</>
+              )}
+            </Button>
+          </div>
+
+          {hasVideos && (
+            <div className="grid grid-cols-3 sm:grid-cols-4 gap-2">
+              {videos.map((url, i) => (
+                url && url.startsWith("http") ? (
+                  <div key={i} className="relative aspect-[9/16] rounded overflow-hidden bg-muted/30">
+                    <video
+                      src={url}
+                      className="w-full h-full object-cover"
+                      muted
+                      loop
+                      playsInline
+                      onMouseEnter={e => (e.target as HTMLVideoElement).play()}
+                      onMouseLeave={e => { (e.target as HTMLVideoElement).pause(); (e.target as HTMLVideoElement).currentTime = 0; }}
+                    />
+                    <div className="absolute bottom-0 left-0 right-0 bg-black/60 text-white text-xs text-center py-0.5">
+                      {i + 1}
+                    </div>
+                  </div>
+                ) : (
+                  <div key={i} className="aspect-[9/16] rounded bg-muted/30 flex items-center justify-center">
+                    {url?.startsWith("error:") ? (
+                      <AlertCircle className="h-4 w-4 text-red-400" />
+                    ) : (
+                      <span className="text-xs text-muted-foreground">—</span>
+                    )}
+                  </div>
+                )
+              ))}
+            </div>
+          )}
+        </CardContent>
+      </Card>
+
+      {/* Step 3: Assemble */}
+      <Card className={`border-border/60 ${project.status === "videos_ready" ? "border-primary/40" : ""}`}>
+        <CardContent className="p-4">
+          <div className="flex items-center gap-2 mb-3">
+            <div className={`flex h-7 w-7 items-center justify-center rounded-full text-xs font-bold ${
+              project.status === "completed" ? "bg-green-500/20 text-green-400" : "bg-muted/40 text-muted-foreground"
+            }`}>
+              {project.status === "completed" ? <CheckCircle className="h-4 w-4" /> : "3"}
+            </div>
+            <span className="text-sm font-medium">Сборка видео с аудио</span>
+          </div>
+
+          <div className="space-y-3">
+            <div>
+              <input
+                ref={audioInputRef}
+                type="file"
+                accept="audio/*"
+                className="hidden"
+                onChange={e => setAudioFile(e.target.files?.[0] || null)}
+              />
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => audioInputRef.current?.click()}
+                data-testid="button-zvezdy-select-audio"
+              >
+                <Music className="h-3.5 w-3.5 mr-1.5" />
+                {audioFile ? audioFile.name : "Выбрать аудио (MP3)"}
+              </Button>
+            </div>
+
+            <Button
+              onClick={() => assembleMutation.mutate()}
+              disabled={assembleMutation.isPending || isGenerating || !hasVideos || !audioFile}
+              size="sm"
+              data-testid="button-zvezdy-assemble"
+            >
+              {project.status === "assembling" ? (
+                <><Loader2 className="h-3 w-3 mr-1.5 animate-spin" />Собираю...</>
+              ) : (
+                <><Play className="h-3 w-3 mr-1.5" />Собрать видео</>
+              )}
+            </Button>
+          </div>
+        </CardContent>
+      </Card>
+
+      {/* Final Video */}
+      {project.finalVideo && (
+        <Card className="border-green-500/30 bg-green-500/5">
+          <CardContent className="p-4">
+            <div className="flex items-center gap-2 mb-3">
+              <CheckCircle className="h-5 w-5 text-green-400" />
+              <h3 className="font-semibold text-green-400">Финальное видео готово!</h3>
+            </div>
+            <div className="rounded-lg overflow-hidden bg-black aspect-[9/16] max-w-xs mx-auto mb-3">
+              <video
+                src={project.finalVideo}
+                controls
+                className="w-full h-full object-contain"
+                data-testid="video-zvezdy-final"
+              />
+            </div>
+            <div className="flex justify-center">
+              <a href={project.finalVideo} download data-testid="button-zvezdy-download-final">
+                <Button>
+                  <Download className="h-4 w-4 mr-2" />
+                  Скачать видео
+                </Button>
+              </a>
+            </div>
+          </CardContent>
+        </Card>
+      )}
+    </div>
+  );
+}

@@ -1,5 +1,5 @@
 import { db, withDbRetry } from "./db";
-import { projects, productionStatus, srefPresets, nbStylePresets, nbStyleImages, topicHistory, soupProjects, soupProductionStatus, stroykaProjects, stroykaProductionStatus, type Project, type ProductionStatus, type SrefPreset, type InsertSrefPreset, type NbStylePreset, type InsertNbStylePreset, type NbStyleImage, type InsertNbStyleImage, type TopicHistory, type InsertTopicHistory, type SoupProject, type SoupProductionStatus, type StroykaProject, type StroykaProductionStatus } from "@shared/schema";
+import { projects, productionStatus, srefPresets, nbStylePresets, nbStyleImages, topicHistory, soupProjects, soupProductionStatus, stroykaProjects, stroykaProductionStatus, zvezdyProjects, zvezdyProductionStatus, type Project, type ProductionStatus, type SrefPreset, type InsertSrefPreset, type NbStylePreset, type InsertNbStylePreset, type NbStyleImage, type InsertNbStyleImage, type TopicHistory, type InsertTopicHistory, type SoupProject, type SoupProductionStatus, type StroykaProject, type StroykaProductionStatus, type ZvezdyProject, type ZvezdyProductionStatus } from "@shared/schema";
 import { eq, desc, asc } from "drizzle-orm";
 
 export interface IStorage {
@@ -43,6 +43,15 @@ export interface IStorage {
   getStroykaProductionStatus(projectId: number): Promise<StroykaProductionStatus | undefined>;
   createStroykaProductionStatus(data: { projectId: number; status: string }): Promise<StroykaProductionStatus>;
   updateStroykaProductionStatus(projectId: number, data: Record<string, any>): Promise<StroykaProductionStatus | undefined>;
+  // Звёзды
+  getZvezdyProjects(): Promise<ZvezdyProject[]>;
+  getZvezdyProject(id: number): Promise<ZvezdyProject | undefined>;
+  createZvezdyProject(data: { topic: string; status?: string; celebritySlug?: string; celebrityName?: string; celebrityPhotoUrl?: string; imageGenerator?: string; mjSpeed?: string }): Promise<ZvezdyProject>;
+  updateZvezdyProject(id: number, data: Record<string, any>): Promise<ZvezdyProject | undefined>;
+  deleteZvezdyProject(id: number): Promise<void>;
+  getZvezdyProductionStatus(projectId: number): Promise<ZvezdyProductionStatus | undefined>;
+  createZvezdyProductionStatus(data: { projectId: number; status: string }): Promise<ZvezdyProductionStatus>;
+  updateZvezdyProductionStatus(projectId: number, data: Record<string, any>): Promise<ZvezdyProductionStatus | undefined>;
 }
 
 export class DatabaseStorage implements IStorage {
@@ -333,6 +342,80 @@ export class DatabaseStorage implements IStorage {
         .update(stroykaProductionStatus)
         .set({ ...data, updatedAt: new Date() })
         .where(eq(stroykaProductionStatus.projectId, projectId))
+        .returning();
+      return updated;
+    });
+  }
+
+  // ── Звёзды ──────────────────────────────────────────────────────
+  async getZvezdyProjects(): Promise<ZvezdyProject[]> {
+    return db.select().from(zvezdyProjects).orderBy(desc(zvezdyProjects.createdAt));
+  }
+
+  async getZvezdyProject(id: number): Promise<ZvezdyProject | undefined> {
+    const [project] = await db.select().from(zvezdyProjects).where(eq(zvezdyProjects.id, id));
+    return project;
+  }
+
+  async createZvezdyProject(data: { topic: string; status?: string; celebritySlug?: string; celebrityName?: string; celebrityPhotoUrl?: string; imageGenerator?: string; mjSpeed?: string }): Promise<ZvezdyProject> {
+    return withDbRetry(async () => {
+      const [created] = await db.insert(zvezdyProjects).values({
+        topic: data.topic,
+        status: data.status || "draft",
+        celebritySlug: data.celebritySlug,
+        celebrityName: data.celebrityName,
+        celebrityPhotoUrl: data.celebrityPhotoUrl,
+        imageGenerator: data.imageGenerator || "nano_banana",
+        mjSpeed: data.mjSpeed || "relaxed",
+      }).returning();
+      return created;
+    });
+  }
+
+  async updateZvezdyProject(id: number, data: Record<string, any>): Promise<ZvezdyProject | undefined> {
+    return withDbRetry(async () => {
+      const [updated] = await db
+        .update(zvezdyProjects)
+        .set({ ...data, updatedAt: new Date() })
+        .where(eq(zvezdyProjects.id, id))
+        .returning();
+      return updated;
+    });
+  }
+
+  async deleteZvezdyProject(id: number): Promise<void> {
+    return withDbRetry(() => db.delete(zvezdyProjects).where(eq(zvezdyProjects.id, id)));
+  }
+
+  async getZvezdyProductionStatus(projectId: number): Promise<ZvezdyProductionStatus | undefined> {
+    return withDbRetry(async () => {
+      const [status] = await db.select().from(zvezdyProductionStatus).where(eq(zvezdyProductionStatus.projectId, projectId));
+      return status;
+    });
+  }
+
+  async createZvezdyProductionStatus(data: { projectId: number; status: string }): Promise<ZvezdyProductionStatus> {
+    return withDbRetry(async () => {
+      const [created] = await db.insert(zvezdyProductionStatus).values({
+        projectId: data.projectId,
+        status: data.status,
+        progress: 0,
+        imagesGenerated: 0,
+        imagesDone: false,
+        videosGenerated: 0,
+        videosDone: false,
+        voiceDone: false,
+      }).returning();
+      return created;
+    });
+  }
+
+  async updateZvezdyProductionStatus(projectId: number, data: Record<string, any>): Promise<ZvezdyProductionStatus | undefined> {
+    return withDbRetry(async () => {
+      const [updated] = await db
+        .update(zvezdyProductionStatus)
+        .set({ ...data, updatedAt: new Date() })
+        .where(eq(zvezdyProductionStatus.projectId, projectId))
         .returning();
       return updated;
     });

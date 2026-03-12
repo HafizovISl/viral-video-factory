@@ -1,0 +1,385 @@
+import { useState } from "react";
+import { useLocation } from "wouter";
+import { useMutation } from "@tanstack/react-query";
+import { Star, Sparkles, Loader2, RefreshCw, Check, ChevronRight, Palette, User, AlertCircle } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent } from "@/components/ui/card";
+import { Badge } from "@/components/ui/badge";
+import { useToast } from "@/hooks/use-toast";
+import { apiRequest } from "@/lib/queryClient";
+
+interface ZvezdyTopic {
+  title: string;
+  description: string;
+  celebrity_name: string;
+  celebrity_slug: string;
+  viral_potential: number;
+  category: string;
+}
+
+type Step = "topics" | "celebrity" | "settings";
+
+const CATEGORY_LABELS: Record<string, string> = {
+  tragedy: "Трагедия",
+  scandal: "Скандал",
+  redemption: "Искупление",
+  mystery: "Тайна",
+  irony: "Ирония судьбы",
+};
+
+const CATEGORY_COLORS: Record<string, string> = {
+  tragedy: "text-red-400",
+  scandal: "text-orange-400",
+  redemption: "text-green-400",
+  mystery: "text-purple-400",
+  irony: "text-blue-400",
+};
+
+export default function ZvezdyNewProject() {
+  const [, navigate] = useLocation();
+  const { toast } = useToast();
+  const [step, setStep] = useState<Step>("topics");
+  const [topics, setTopics] = useState<ZvezdyTopic[]>([]);
+  const [selectedTopic, setSelectedTopic] = useState<ZvezdyTopic | null>(null);
+  const [imageGenerator, setImageGenerator] = useState<"nano_banana" | "midjourney">("nano_banana");
+  const [mjSpeed, setMjSpeed] = useState<"relaxed" | "fast" | "turbo">("relaxed");
+  const [celebrityPhotoUrl, setCelebrityPhotoUrl] = useState<string | null>(null);
+  const [wikiInfo, setWikiInfo] = useState<{ title?: string; extract?: string } | null>(null);
+  const [photoError, setPhotoError] = useState(false);
+
+  const topicsQuery = useMutation({
+    mutationFn: async () => {
+      const res = await apiRequest("POST", "/api/zvezdy/topics/generate", {});
+      return res.json();
+    },
+    onSuccess: (data: any) => {
+      setTopics(data.topics || []);
+    },
+    onError: () => toast({ title: "Ошибка загрузки тем", variant: "destructive" }),
+  });
+
+  const photoQuery = useMutation({
+    mutationFn: async (slug: string) => {
+      const res = await apiRequest("GET", `/api/zvezdy/celebrity-photo?slug=${encodeURIComponent(slug)}`);
+      return res.json();
+    },
+    onSuccess: (data: any) => {
+      setCelebrityPhotoUrl(data.photoUrl || null);
+      setWikiInfo({ title: data.title, extract: data.extract });
+      setPhotoError(!data.photoUrl);
+    },
+    onError: () => {
+      setPhotoError(true);
+      setCelebrityPhotoUrl(null);
+    },
+  });
+
+  const createMutation = useMutation({
+    mutationFn: async () => {
+      const res = await apiRequest("POST", "/api/zvezdy/create-project", {
+        topic: selectedTopic!.title,
+        celebrityName: selectedTopic!.celebrity_name,
+        celebritySlug: selectedTopic!.celebrity_slug,
+        celebrityPhotoUrl: celebrityPhotoUrl || undefined,
+        imageGenerator,
+        mjSpeed,
+      });
+      return res.json();
+    },
+    onSuccess: (data: any) => navigate(`/zvezdy/project/${data.projectId}`),
+    onError: (e: any) => toast({ title: "Ошибка создания проекта", description: e.message, variant: "destructive" }),
+  });
+
+  const handleSelectTopic = (topic: ZvezdyTopic) => {
+    setSelectedTopic(topic);
+    setCelebrityPhotoUrl(null);
+    setWikiInfo(null);
+    setPhotoError(false);
+  };
+
+  const handleNextToCelebrity = () => {
+    setStep("celebrity");
+    if (selectedTopic) {
+      photoQuery.mutate(selectedTopic.celebrity_slug);
+    }
+  };
+
+  if (step === "topics") {
+    return (
+      <div className="p-6 max-w-3xl mx-auto">
+        <div className="mb-6">
+          <h1 className="text-2xl font-bold flex items-center gap-2">
+            <Star className="h-6 w-6 text-primary" />
+            Новый проект — Звёзды
+          </h1>
+          <p className="text-sm text-muted-foreground mt-1">
+            AI предложит 10 вирусных историй о голливудских звёздах на основе реальных фактов
+          </p>
+        </div>
+
+        {topics.length === 0 ? (
+          <div className="flex flex-col items-center justify-center min-h-[40vh] gap-4 text-center">
+            <div className="flex h-16 w-16 items-center justify-center rounded-2xl bg-primary/10 border border-primary/20">
+              <Star className="h-8 w-8 text-primary/60" />
+            </div>
+            <div>
+              <h2 className="text-lg font-semibold">Выбери тему видео</h2>
+              <p className="text-sm text-muted-foreground mt-1">
+                AI предложит 10 уникальных историй о голливудских звёздах — только реальные факты
+              </p>
+            </div>
+            <Button
+              onClick={() => topicsQuery.mutate()}
+              disabled={topicsQuery.isPending}
+              size="lg"
+              data-testid="button-get-zvezdy-topics"
+            >
+              {topicsQuery.isPending ? (
+                <><Loader2 className="h-4 w-4 mr-2 animate-spin" />Ищу истории...</>
+              ) : (
+                <><Sparkles className="h-4 w-4 mr-2" />Найти 10 историй</>
+              )}
+            </Button>
+          </div>
+        ) : (
+          <>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mb-6">
+              {topics.map((topic, idx) => (
+                <button
+                  key={idx}
+                  data-testid={`button-zvezdy-topic-${idx}`}
+                  onClick={() => handleSelectTopic(topic)}
+                  className={`text-left p-4 rounded-lg border transition-all ${
+                    selectedTopic?.title === topic.title
+                      ? "border-primary bg-primary/10 ring-1 ring-primary"
+                      : "border-border hover:border-primary/40"
+                  }`}
+                >
+                  <div className="flex items-start justify-between gap-2 mb-2">
+                    <span className={`text-xs font-medium ${CATEGORY_COLORS[topic.category] || "text-muted-foreground"}`}>
+                      {CATEGORY_LABELS[topic.category] || topic.category}
+                    </span>
+                    <Badge variant="secondary" className="text-xs shrink-0">
+                      🔥 {topic.viral_potential}%
+                    </Badge>
+                  </div>
+                  <div className="font-medium text-sm leading-snug mb-1">{topic.title}</div>
+                  <div className="text-xs text-muted-foreground line-clamp-2">{topic.description}</div>
+                  <div className="flex items-center gap-1 mt-2">
+                    <User className="h-3 w-3 text-muted-foreground/60" />
+                    <span className="text-xs text-muted-foreground/70">{topic.celebrity_name}</span>
+                  </div>
+                </button>
+              ))}
+            </div>
+
+            <div className="flex gap-3">
+              <Button
+                variant="outline"
+                onClick={() => topicsQuery.mutate()}
+                disabled={topicsQuery.isPending}
+                data-testid="button-refresh-zvezdy-topics"
+              >
+                <RefreshCw className={`h-4 w-4 mr-2 ${topicsQuery.isPending ? "animate-spin" : ""}`} />
+                Другие темы
+              </Button>
+              <Button
+                className="flex-1"
+                disabled={!selectedTopic || topicsQuery.isPending}
+                onClick={handleNextToCelebrity}
+                data-testid="button-zvezdy-next"
+              >
+                Далее
+                <ChevronRight className="h-4 w-4 ml-1" />
+              </Button>
+            </div>
+          </>
+        )}
+      </div>
+    );
+  }
+
+  if (step === "celebrity") {
+    return (
+      <div className="p-6 max-w-3xl mx-auto">
+        <div className="mb-6">
+          <h1 className="text-2xl font-bold flex items-center gap-2">
+            <User className="h-6 w-6 text-primary" />
+            Фото знаменитости
+          </h1>
+          <p className="text-sm text-muted-foreground mt-1">
+            Тема: <span className="font-medium text-foreground">{selectedTopic?.title}</span>
+          </p>
+        </div>
+
+        <div className="space-y-4 mb-6">
+          {photoQuery.isPending && (
+            <div className="flex items-center gap-3 p-4 rounded-lg border border-border/60 bg-muted/30">
+              <Loader2 className="h-5 w-5 animate-spin text-primary" />
+              <span className="text-sm">Ищу фото {selectedTopic?.celebrity_name} на Wikipedia...</span>
+            </div>
+          )}
+
+          {!photoQuery.isPending && (
+            <div className="flex gap-4 p-4 rounded-lg border border-border/60 bg-muted/20">
+              {celebrityPhotoUrl ? (
+                <img
+                  src={celebrityPhotoUrl}
+                  alt={selectedTopic?.celebrity_name}
+                  className="w-24 h-24 rounded-lg object-cover shrink-0 border border-border/60"
+                />
+              ) : (
+                <div className="w-24 h-24 rounded-lg bg-muted/60 border border-border/60 flex items-center justify-center shrink-0">
+                  <User className="h-10 w-10 text-muted-foreground/40" />
+                </div>
+              )}
+              <div className="min-w-0">
+                <h3 className="font-semibold text-sm">{selectedTopic?.celebrity_name}</h3>
+                {wikiInfo?.extract ? (
+                  <p className="text-xs text-muted-foreground mt-1 line-clamp-4">{wikiInfo.extract}</p>
+                ) : (
+                  <p className="text-xs text-muted-foreground mt-1">Информация из Wikipedia</p>
+                )}
+                {photoError && (
+                  <div className="flex items-center gap-1 mt-2">
+                    <AlertCircle className="h-3 w-3 text-orange-400" />
+                    <span className="text-xs text-orange-400">Фото не найдено — будет использоваться без референса</span>
+                  </div>
+                )}
+                {celebrityPhotoUrl && (
+                  <div className="flex items-center gap-1 mt-2">
+                    <Check className="h-3 w-3 text-green-400" />
+                    <span className="text-xs text-green-400">Фото найдено — будет использоваться как референс лица</span>
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+
+          <Card className="border-border/60">
+            <CardContent className="p-4">
+              <h3 className="text-sm font-semibold mb-2">Как работает фото референс?</h3>
+              <p className="text-xs text-muted-foreground">
+                Фото знаменитости с Wikipedia передаётся в генератор изображений как референс лица.
+                Это помогает сохранять узнаваемость персонажа на всех сценах видео.
+              </p>
+            </CardContent>
+          </Card>
+        </div>
+
+        <div className="flex gap-3">
+          <Button variant="outline" onClick={() => setStep("topics")} data-testid="button-back-to-zvezdy-topics">
+            Назад
+          </Button>
+          <Button
+            className="flex-1"
+            disabled={photoQuery.isPending}
+            onClick={() => setStep("settings")}
+            data-testid="button-zvezdy-to-settings"
+          >
+            Далее
+            <ChevronRight className="h-4 w-4 ml-1" />
+          </Button>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="p-6 max-w-3xl mx-auto">
+      <div className="mb-6">
+        <h1 className="text-2xl font-bold flex items-center gap-2">
+          <Palette className="h-6 w-6 text-primary" />
+          Настройки генерации
+        </h1>
+        <p className="text-sm text-muted-foreground mt-1">
+          Тема: <span className="font-medium text-foreground">{selectedTopic?.title}</span>
+        </p>
+      </div>
+
+      <div className="space-y-6 mb-6">
+        <div>
+          <h2 className="text-sm font-semibold mb-3">Генератор изображений</h2>
+          <div className="grid grid-cols-2 gap-3">
+            <button
+              onClick={() => setImageGenerator("nano_banana")}
+              data-testid="button-zvezdy-generator-nb"
+              className={`p-4 rounded-lg border text-left transition-all ${
+                imageGenerator === "nano_banana"
+                  ? "border-primary bg-primary/10 ring-1 ring-primary"
+                  : "border-border hover:border-primary/40"
+              }`}
+            >
+              <div className="font-medium text-sm">⚡ Nano Banana</div>
+              <div className="text-xs text-muted-foreground mt-1">Быстро + поддержка фото референса</div>
+            </button>
+            <button
+              onClick={() => setImageGenerator("midjourney")}
+              data-testid="button-zvezdy-generator-mj"
+              className={`p-4 rounded-lg border text-left transition-all ${
+                imageGenerator === "midjourney"
+                  ? "border-primary bg-primary/10 ring-1 ring-primary"
+                  : "border-border hover:border-primary/40"
+              }`}
+            >
+              <div className="font-medium text-sm">✨ Midjourney</div>
+              <div className="text-xs text-muted-foreground mt-1">Высокое качество, ~3 мин/кадр</div>
+            </button>
+          </div>
+        </div>
+
+        {imageGenerator === "midjourney" && (
+          <div>
+            <h2 className="text-sm font-semibold mb-3">Скорость Midjourney</h2>
+            <div className="flex gap-2">
+              {(["relaxed", "fast", "turbo"] as const).map(speed => (
+                <button
+                  key={speed}
+                  onClick={() => setMjSpeed(speed)}
+                  data-testid={`button-zvezdy-mj-speed-${speed}`}
+                  className={`flex-1 py-2 px-3 rounded-lg border text-sm transition-all ${
+                    mjSpeed === speed
+                      ? "border-primary bg-primary/10 ring-1 ring-primary font-medium"
+                      : "border-border hover:border-primary/40"
+                  }`}
+                >
+                  {speed === "relaxed" ? "🐢 Relaxed" : speed === "fast" ? "🚀 Fast" : "⚡ Turbo"}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+
+        <Card className="border-border/60">
+          <CardContent className="p-4">
+            <h3 className="text-sm font-semibold mb-2">Что будет создано</h3>
+            <ul className="text-sm text-muted-foreground space-y-1">
+              <li>📝 Сценарий 70-90 секунд с реальными фактами</li>
+              <li>🖼️ Изображения для каждой сцены (с лицом звезды)</li>
+              <li>🎬 Анимированные видеоклипы Grok Imagine</li>
+              <li>📹 Финальное видео с вашей аудиодорожкой</li>
+            </ul>
+          </CardContent>
+        </Card>
+      </div>
+
+      <div className="flex gap-3">
+        <Button variant="outline" onClick={() => setStep("celebrity")} data-testid="button-zvezdy-back-to-celebrity">
+          Назад
+        </Button>
+        <Button
+          className="flex-1"
+          disabled={createMutation.isPending}
+          onClick={() => createMutation.mutate()}
+          data-testid="button-create-zvezdy-project"
+        >
+          {createMutation.isPending ? (
+            <><Loader2 className="h-4 w-4 mr-2 animate-spin" />Создаю...</>
+          ) : (
+            <><Check className="h-4 w-4 mr-2" />Создать проект</>
+          )}
+        </Button>
+      </div>
+    </div>
+  );
+}

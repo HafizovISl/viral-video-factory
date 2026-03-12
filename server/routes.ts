@@ -4991,6 +4991,516 @@ ${presetsText}
     } catch (e: any) { res.status(500).json({ message: e.message }); }
   });
 
+  // ══════════════════════════════════════════════════════════════
+  //  ЗВЁЗДЫ — Hollywood Celebrity Factory
+  // ══════════════════════════════════════════════════════════════
+
+  // POST create project + generate scenario in one step (new project flow)
+  app.post("/api/zvezdy/create-project", async (req, res) => {
+    let project: any = null;
+    try {
+      const { topic, celebrityName, celebritySlug, celebrityPhotoUrl, imageGenerator, mjSpeed } = req.body;
+      if (!topic) return res.status(400).json({ message: "topic required" });
+
+      project = await storage.createZvezdyProject({
+        topic,
+        celebrityName,
+        celebritySlug,
+        celebrityPhotoUrl,
+        imageGenerator: imageGenerator || "nano_banana",
+        mjSpeed: mjSpeed || "relaxed",
+        status: "draft",
+      });
+
+      const pid = project.id;
+      const celeb = celebrityName || "Unknown Celebrity";
+
+      const userMessage = `Создай вирусный документальный ролик о знаменитости.
+
+Тема: "${topic}"
+Знаменитость: ${celeb}
+${celebritySlug ? `Wikipedia: ${celebritySlug}` : ""}
+
+Длина: 70-90 секунд
+Стиль: документальный, кинематографический, с нарративным напряжением
+
+ТРЕБОВАНИЯ:
+1. Только РЕАЛЬНЫЕ задокументированные факты. Если не уверен — не пиши.
+2. В каждом image_prompt обязательно указывай: "${celeb}, [описание сцены]" — для сохранения лица.
+3. Первые 5 слов voiceover_text первого кадра = крюк-парадокс (не начинай с имени/даты).
+4. Верни ТОЛЬКО чистый JSON без markdown. Начни с {.
+5. ⚠️ ЖЁСТКИЙ ЛИМИТ: СУММА ВСЕХ voiceover_text = МАКСИМУМ 130 СЛОВ.
+
+Формат JSON — точно как в системном промпте.`;
+
+      const aiResp = await anthropic.messages.create({
+        model: "claude-sonnet-4-6",
+        max_tokens: 8000,
+        temperature: 0.7,
+        system: CLAUDE_MASTER_SYSTEM_PROMPT,
+        messages: [{ role: "user", content: userMessage }],
+      });
+
+      let content = aiResp.content.filter((b: any) => b.type === "text").map((b: any) => b.text).join("");
+      const codeBlock = content.match(/```(?:json)?\s*([\s\S]*?)```/);
+      if (codeBlock) content = codeBlock[1].trim();
+      else {
+        const start = content.indexOf("{");
+        const end = content.lastIndexOf("}");
+        if (start !== -1 && end > start) content = content.substring(start, end + 1);
+      }
+
+      let scenarioData = JSON.parse(content);
+      scenarioData = await compressScenarioToLimit(scenarioData, "ZvezdyScenario");
+
+      const totalScenes = scenarioData.scenes?.length || 0;
+      const totalDuration = scenarioData.total_duration || scenarioData.scenes?.reduce((s: number, sc: any) => s + (sc.duration || 0), 0) || 0;
+
+      await storage.updateZvezdyProject(pid, {
+        scenario: scenarioData,
+        status: "scenario_ready",
+        totalScenes,
+        totalDuration,
+      });
+
+      res.json({ success: true, projectId: pid, data: scenarioData });
+    } catch (e: any) {
+      console.error("[ZvezdyCreate] Error:", e);
+      if (project?.id) {
+        try { await storage.updateZvezdyProject(project.id, { status: "error" }); } catch {}
+      }
+      res.status(500).json({ message: e.message });
+    }
+  });
+
+  // GET list
+  app.get("/api/zvezdy/projects", async (_req, res) => {
+    try {
+      const list = await storage.getZvezdyProjects();
+      res.json(list);
+    } catch (e: any) { res.status(500).json({ message: e.message }); }
+  });
+
+  // GET one
+  app.get("/api/zvezdy/projects/:id", async (req, res) => {
+    try {
+      const id = parseInt(req.params.id);
+      const project = await storage.getZvezdyProject(id);
+      if (!project) return res.status(404).json({ message: "Проект не найден" });
+      res.json(project);
+    } catch (e: any) { res.status(500).json({ message: e.message }); }
+  });
+
+  // DELETE
+  app.delete("/api/zvezdy/projects/:id", async (req, res) => {
+    try {
+      const id = parseInt(req.params.id);
+      await storage.deleteZvezdyProject(id);
+      res.json({ success: true });
+    } catch (e: any) { res.status(500).json({ message: e.message }); }
+  });
+
+  // GET production status
+  app.get("/api/zvezdy/projects/:id/production-status", async (req, res) => {
+    try {
+      const id = parseInt(req.params.id);
+      const status = await storage.getZvezdyProductionStatus(id);
+      if (!status) return res.status(404).json({ message: "Статус не найден" });
+      res.json(status);
+    } catch (e: any) { res.status(500).json({ message: e.message }); }
+  });
+
+  // PATCH generator settings
+  app.patch("/api/zvezdy/projects/:id/generator-settings", async (req, res) => {
+    try {
+      const id = parseInt(req.params.id);
+      const { imageGenerator, mjSpeed, selectedSrefCode, selectedNbStyleId } = req.body;
+      const updated = await storage.updateZvezdyProject(id, { imageGenerator, mjSpeed, selectedSrefCode, selectedNbStyleId });
+      res.json(updated);
+    } catch (e: any) { res.status(500).json({ message: e.message }); }
+  });
+
+  // GET celebrity photo from Wikipedia
+  app.get("/api/zvezdy/celebrity-photo", async (req, res) => {
+    try {
+      const slug = req.query.slug as string;
+      if (!slug) return res.status(400).json({ message: "slug required" });
+      const url = `https://en.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(slug)}`;
+      const response = await fetch(url, {
+        headers: { "User-Agent": "ViralVideoFactory/1.0 (contact@example.com)" },
+      });
+      if (!response.ok) return res.status(404).json({ message: "Wikipedia page not found" });
+      const data: any = await response.json();
+      const photoUrl = data?.thumbnail?.source || data?.originalimage?.source || null;
+      res.json({ photoUrl, title: data?.title, extract: data?.extract?.slice(0, 300) });
+    } catch (e: any) { res.status(500).json({ message: e.message }); }
+  });
+
+  // POST generate Hollywood celebrity topics (Perplexity + Claude)
+  app.post("/api/zvezdy/topics/generate", async (req, res) => {
+    try {
+      const key = process.env.PERPLEXITY_API_KEY;
+      const today = new Date().toISOString().slice(0, 10);
+
+      let perplexityContext = "";
+      if (key) {
+        const searches: [string, string][] = [
+          [
+            `Today is ${today}. Find TOP 5 most viral Hollywood celebrity scandals on YouTube Shorts, TikTok, Reddit r/entertainment right now. Focus on: shocking confessions, hidden dark pasts, tragic irony (famous person nobody knew was suffering). NOT generic gossip — specific shocking facts with dates, numbers, names. Each must have a clear paradox or revelation that shocks people.`,
+            "СКАНДАЛЫ_ГОЛЛИВУД",
+          ],
+          [
+            `Today is ${today}. Find TOP 5 most viral "dark truth about celebrity" content on YouTube and TikTok. Celebrities who: died under mysterious circumstances, were secretly abused at peak of fame, had shocking double lives, or made decisions that destroyed their careers in a single moment. Real documented facts with dates. Very specific incidents, not generalities.`,
+            "ТЁМНАЯ_ПРАВДА",
+          ],
+          [
+            `Today is ${today}. Find TOP 5 most viral celebrity redemption or tragic downfall stories on YouTube Shorts and TikTok. Stories of: stars who lost everything overnight, who fought addiction publicly, who sacrificed careers for a principle, or who died just before achieving their dream. Must be real documented events with strong emotional hook.`,
+            "ТРАГЕДИЯ_СУДЬБЫ",
+          ],
+        ];
+        const results = await Promise.all(
+          searches.map(([q, l]) => perplexitySearch(key, q, l))
+        );
+        perplexityContext = results.filter(Boolean).join("\n\n");
+        console.log(`[Zvezdy Topics] Perplexity context: ${perplexityContext.length} chars`);
+      }
+
+      const systemPrompt = `Ты — редактор вирусного контента о знаменитостях. Создаёшь идеи для коротких видео (60-90 секунд) о реальных судьбах голливудских звёзд.
+ПРАВИЛА:
+- Только РЕАЛЬНЫЕ задокументированные факты. Никаких выдумок.
+- Каждая тема должна содержать ПАРАДОКС: знаменитый/но несчастный, богатый/но трагически погиб, любимый всеми/но...
+- Первые 5 слов — крюк-парадокс, никогда не начинай с имени
+- celebrity_slug — English Wikipedia slug (e.g. "Heath_Ledger", "Amy_Winehouse", "Robin_Williams")
+- celebrity_name — имя на русском (e.g. "Хит Леджер", "Эми Уайнхаус")
+- Верни ТОЛЬКО чистый JSON, без markdown`;
+
+      const userMsg = `${perplexityContext ? `Исследование трендов:\n${perplexityContext}\n\n` : ""}Создай 10 идей для вирусных видео о голливудских звёздах. Формат JSON:
+{
+  "topics": [
+    {
+      "title": "Крюк-заголовок (5-10 слов, парадокс, без имени в начале)",
+      "description": "3-4 предложения: кто, что случилось, парадокс, почему шокирует",
+      "celebrity_name": "Имя на русском",
+      "celebrity_slug": "English_Wikipedia_Slug",
+      "viral_potential": 85,
+      "category": "tragedy|scandal|redemption|mystery|irony"
+    }
+  ]
+}
+Требования: разнообразие звёзд (не только 21 век), реальные факты, разные категории. 10 тем.`;
+
+      const aiResp = await anthropic.messages.create({
+        model: "claude-haiku-4-5",
+        max_tokens: 4000,
+        temperature: 0.8,
+        system: systemPrompt,
+        messages: [{ role: "user", content: userMsg }],
+      });
+
+      let content = aiResp.content.filter((b: any) => b.type === "text").map((b: any) => b.text).join("");
+      const codeBlock = content.match(/```(?:json)?\s*([\s\S]*?)```/);
+      if (codeBlock) content = codeBlock[1].trim();
+      else {
+        const start = content.indexOf("{");
+        const end = content.lastIndexOf("}");
+        if (start !== -1 && end > start) content = content.substring(start, end + 1);
+      }
+
+      const data = JSON.parse(content);
+      res.json({ topics: data.topics || [] });
+    } catch (e: any) {
+      console.error("[Zvezdy Topics] Error:", e);
+      res.status(500).json({ message: e.message });
+    }
+  });
+
+  // POST generate scenario for a zvezdy project
+  app.post("/api/zvezdy/projects/:id/generate-scenario", async (req, res) => {
+    const id = parseInt(req.params.id);
+    let project: any = null;
+    try {
+      // create or get existing project
+      const { topic, celebrityName, celebritySlug, celebrityPhotoUrl, imageGenerator, mjSpeed } = req.body;
+
+      if (isNaN(id)) {
+        // new project: topic required
+        if (!topic) return res.status(400).json({ message: "topic required" });
+        project = await storage.createZvezdyProject({
+          topic, celebrityName, celebritySlug, celebrityPhotoUrl,
+          imageGenerator: imageGenerator || "nano_banana",
+          mjSpeed: mjSpeed || "relaxed",
+        });
+      } else {
+        project = await storage.getZvezdyProject(id);
+        if (!project) return res.status(404).json({ message: "Проект не найден" });
+        if (celebrityName || celebritySlug || celebrityPhotoUrl) {
+          project = await storage.updateZvezdyProject(id, { celebrityName, celebritySlug, celebrityPhotoUrl });
+        }
+      }
+
+      const pid = project!.id;
+      const celeb = project!.celebrityName || celebrityName || "Unknown Celebrity";
+      const topicStr = project!.topic;
+
+      const userMessage = `Создай вирусный документальный ролик о знаменитости.
+
+Тема: "${topicStr}"
+Знаменитость: ${celeb}
+${project!.celebritySlug ? `Wikipedia: ${project!.celebritySlug}` : ""}
+
+Длина: 70-90 секунд
+Стиль: документальный, кинематографический, с нарративным напряжением
+
+ТРЕБОВАНИЯ:
+1. Только РЕАЛЬНЫЕ задокументированные факты. Если не уверен — не пиши.
+2. В каждом image_prompt обязательно указывай: "${celeb}, [описание сцены]" — для сохранения лица.
+3. Первые 5 слов voiceover_text первого кадра = крюк-парадокс (не начинай с имени/даты).
+4. Верни ТОЛЬКО чистый JSON без markdown. Начни с {.
+5. ⚠️ ЖЁСТКИЙ ЛИМИТ: СУММА ВСЕХ voiceover_text = МАКСИМУМ 130 СЛОВ.
+
+Формат JSON — точно как в системном промпте.`;
+
+      const aiResp = await anthropic.messages.create({
+        model: "claude-sonnet-4-6",
+        max_tokens: 8000,
+        temperature: 0.7,
+        system: CLAUDE_MASTER_SYSTEM_PROMPT,
+        messages: [{ role: "user", content: userMessage }],
+      });
+
+      let content = aiResp.content.filter((b: any) => b.type === "text").map((b: any) => b.text).join("");
+      const codeBlock = content.match(/```(?:json)?\s*([\s\S]*?)```/);
+      if (codeBlock) content = codeBlock[1].trim();
+      else {
+        const start = content.indexOf("{");
+        const end = content.lastIndexOf("}");
+        if (start !== -1 && end > start) content = content.substring(start, end + 1);
+      }
+
+      let scenarioData = JSON.parse(content);
+      scenarioData = await compressScenarioToLimit(scenarioData, "ZvezdyScenario");
+
+      const totalScenes = scenarioData.scenes?.length || 0;
+      const totalDuration = scenarioData.total_duration || scenarioData.scenes?.reduce((s: number, sc: any) => s + (sc.duration || 0), 0) || 0;
+
+      await storage.updateZvezdyProject(pid, {
+        scenario: scenarioData,
+        status: "scenario_ready",
+        totalScenes,
+        totalDuration,
+      });
+
+      res.json({ success: true, projectId: pid, data: scenarioData });
+    } catch (e: any) {
+      console.error("[Zvezdy Scenario] Error:", e);
+      if (project?.id) {
+        try { await storage.updateZvezdyProject(project.id, { status: "error" }); } catch {}
+      }
+      res.status(500).json({ message: e.message });
+    }
+  });
+
+  // POST generate images for zvezdy project (with celebrity photo reference)
+  app.post("/api/zvezdy/projects/:id/generate-images", async (req, res) => {
+    try {
+      const id = parseInt(req.params.id);
+      const project = await storage.getZvezdyProject(id);
+      if (!project) return res.status(404).json({ message: "Проект не найден" });
+      if (!project.scenario) return res.status(400).json({ message: "Сценарий не создан" });
+
+      await storage.updateZvezdyProject(id, { status: "images_generating" });
+
+      const existing = await storage.getZvezdyProductionStatus(id);
+      const statusData = {
+        status: "generating_images",
+        progress: 0,
+        currentStep: "Подготовка к генерации изображений...",
+        imagesGenerated: 0,
+        imagesDone: false,
+        error: null,
+      };
+      if (existing) {
+        await storage.updateZvezdyProductionStatus(id, statusData);
+      } else {
+        await storage.createZvezdyProductionStatus({ projectId: id, status: "generating_images" });
+        await storage.updateZvezdyProductionStatus(id, statusData);
+      }
+
+      generateZvezdyImagesProcess(id).catch((err) => console.error("[ZvezdyImages] Error:", err));
+      res.json({ success: true, message: "Image generation started" });
+    } catch (e: any) { res.status(500).json({ message: e.message }); }
+  });
+
+  // POST generate videos for zvezdy project
+  app.post("/api/zvezdy/projects/:id/generate-videos", async (req, res) => {
+    try {
+      const id = parseInt(req.params.id);
+      const project = await storage.getZvezdyProject(id);
+      if (!project) return res.status(404).json({ message: "Проект не найден" });
+      if (!project.images || (project.images as string[]).length === 0) {
+        return res.status(400).json({ message: "Сначала сгенерируйте изображения" });
+      }
+
+      await storage.updateZvezdyProject(id, { status: "videos_generating" });
+      const existing = await storage.getZvezdyProductionStatus(id);
+      const statusData = {
+        status: "generating_videos",
+        progress: 0,
+        currentStep: "Запуск анимации...",
+        videosGenerated: 0,
+        videosDone: false,
+        error: null,
+      };
+      if (existing) {
+        await storage.updateZvezdyProductionStatus(id, statusData);
+      } else {
+        await storage.createZvezdyProductionStatus({ projectId: id, status: "generating_videos" });
+        await storage.updateZvezdyProductionStatus(id, statusData);
+      }
+
+      generateZvezdyVideosProcess(id).catch((err) => console.error("[ZvezdyVideos] Error:", err));
+      res.json({ success: true, message: "Video generation started" });
+    } catch (e: any) { res.status(500).json({ message: e.message }); }
+  });
+
+  // POST assemble zvezdy video (with uploaded audio)
+  app.post("/api/zvezdy/projects/:id/assemble", upload.single("audio"), async (req, res) => {
+    try {
+      const id = parseInt(req.params.id);
+      const project = await storage.getZvezdyProject(id);
+      if (!project) return res.status(404).json({ message: "Проект не найден" });
+      if (!project.videos || (project.videos as string[]).length === 0) {
+        return res.status(400).json({ message: "Сначала сгенерируйте видео" });
+      }
+
+      let audioPath = "";
+      if (req.file) {
+        audioPath = req.file.path;
+      } else if (req.body.audioPath) {
+        audioPath = req.body.audioPath;
+      } else if (project.audio) {
+        audioPath = project.audio;
+      } else {
+        return res.status(400).json({ message: "Аудио не найдено" });
+      }
+
+      await storage.updateZvezdyProject(id, { status: "assembling" });
+      const existing = await storage.getZvezdyProductionStatus(id);
+      const statusData = {
+        status: "assembling",
+        progress: 0,
+        currentStep: "Начало сборки...",
+        error: null,
+      };
+      if (existing) {
+        await storage.updateZvezdyProductionStatus(id, statusData);
+      } else {
+        await storage.createZvezdyProductionStatus({ projectId: id, status: "assembling" });
+        await storage.updateZvezdyProductionStatus(id, statusData);
+      }
+
+      assembleZvezdyVideoProcess(id, audioPath).catch((err) => console.error("[ZvezdyAssemble] Error:", err));
+      res.json({ success: true, message: "Assembly started" });
+    } catch (e: any) { res.status(500).json({ message: e.message }); }
+  });
+
+  // POST generate Whisper timings for zvezdy audio
+  app.post("/api/zvezdy/projects/:id/generate-timings", upload.single("audio"), async (req, res) => {
+    try {
+      const id = parseInt(req.params.id);
+      const project = await storage.getZvezdyProject(id);
+      if (!project) return res.status(404).json({ message: "Проект не найден" });
+
+      let audioPath = "";
+      if (req.file) {
+        audioPath = req.file.path;
+        await storage.updateZvezdyProject(id, { audio: audioPath });
+      } else if (project.audio) {
+        audioPath = project.audio;
+      } else {
+        return res.status(400).json({ message: "Аудио не найдено" });
+      }
+
+      // Reuse the timings generation logic from Stories
+      const scenario = project.scenario as any;
+      if (!scenario) return res.status(400).json({ message: "Сценарий не создан" });
+
+      const transcription = await openai.audio.transcriptions.create({
+        file: fs.createReadStream(audioPath),
+        model: "whisper-1",
+        response_format: "verbose_json",
+        timestamp_granularities: ["word"],
+      });
+
+      const words: any[] = (transcription as any).words || [];
+      const totalDuration = (transcription as any).duration || 0;
+
+      const scenes = scenario.scenes || [];
+      const frames: any[] = scenes.map((scene: any, i: number) => ({
+        frameNumber: i + 1,
+        text: scene.voiceover_text || "",
+        image_prompt: scene.image_prompt || "",
+        animation_prompt: scene.animation_prompt || "",
+        start: 0,
+        end: 0,
+        duration: scene.duration || 5,
+      }));
+
+      // Simple word-based timing (reuse words array from Whisper)
+      let wordIdx = 0;
+      for (let fi = 0; fi < frames.length; fi++) {
+        const frameWords = frames[fi].text.toLowerCase().split(/\s+/).filter(Boolean);
+        let matchedStart = -1;
+        let matchedEnd = -1;
+        for (let wi = wordIdx; wi < words.length; wi++) {
+          const w = words[wi].word.toLowerCase().replace(/[^а-яa-z]/g, "");
+          if (frameWords.some((fw: string) => fw.includes(w) || w.includes(fw))) {
+            if (matchedStart < 0) matchedStart = words[wi].start;
+            matchedEnd = words[wi].end;
+            wordIdx = wi + 1;
+          }
+        }
+        if (matchedStart >= 0) {
+          frames[fi].start = matchedStart;
+          frames[fi].end = matchedEnd;
+          if (fi + 1 < frames.length && frames[fi + 1].start > matchedEnd) {
+            frames[fi].duration = frames[fi + 1].start - matchedStart;
+          } else {
+            frames[fi].duration = Math.max(matchedEnd - matchedStart, 3);
+          }
+        }
+      }
+
+      const timingsData = {
+        frames,
+        frameCount: frames.length,
+        totalDuration,
+        promptsGenerated: false,
+        words,
+      };
+
+      await storage.updateZvezdyProject(id, {
+        timings: timingsData,
+        status: "timings_ready",
+      });
+
+      res.json({ success: true, frames, totalDuration });
+    } catch (e: any) {
+      console.error("[Zvezdy Timings] Error:", e);
+      res.status(500).json({ message: e.message });
+    }
+  });
+
+  // POST update celebrity info on existing project
+  app.patch("/api/zvezdy/projects/:id/celebrity", async (req, res) => {
+    try {
+      const id = parseInt(req.params.id);
+      const { celebrityName, celebritySlug, celebrityPhotoUrl } = req.body;
+      const updated = await storage.updateZvezdyProject(id, { celebrityName, celebritySlug, celebrityPhotoUrl });
+      res.json(updated);
+    } catch (e: any) { res.status(500).json({ message: e.message }); }
+  });
+
   return httpServer;
 }
 
@@ -6873,5 +7383,456 @@ async function stroykaAssembleProcess(projectId: number) {
       await storage.updateStroykaProject(projectId, { status: "error" });
       await storage.updateStroykaProductionStatus(projectId, { status: "failed", error: e.message, currentStep: "Ошибка сборки" });
     }
+  }
+}
+
+// ══════════════════════════════════════════════════════════════
+//  ЗВЁЗДЫ — Async process functions
+// ══════════════════════════════════════════════════════════════
+
+async function generateZvezdyImagesProcess(projectId: number) {
+  try {
+    cancelledProjects.delete(projectId);
+
+    const project = await storage.getZvezdyProject(projectId);
+    if (!project || !project.scenario) return;
+
+    const imageGenerator = project.imageGenerator || "nano_banana";
+    const mjSpeed = (project.mjSpeed || "relaxed") as "relaxed" | "fast" | "turbo";
+    const selectedSrefCode = project.selectedSrefCode || undefined;
+    const useMidjourney = imageGenerator === "midjourney";
+
+    // Celebrity reference photo — fetch and convert to base64 for NB image_input
+    let celebrityRefImages: string[] = [];
+    if (!useMidjourney && project.celebrityPhotoUrl) {
+      try {
+        const photoResp = await fetch(project.celebrityPhotoUrl);
+        if (photoResp.ok) {
+          const buffer = Buffer.from(await photoResp.arrayBuffer());
+          const base64 = `data:image/jpeg;base64,${buffer.toString("base64")}`;
+          celebrityRefImages = [base64];
+          console.log(`[ZvezdyImages] Celebrity photo loaded for face reference: ${project.celebrityPhotoUrl.slice(0, 80)}`);
+        }
+      } catch (photoErr: any) {
+        console.warn(`[ZvezdyImages] Could not load celebrity photo: ${photoErr.message}`);
+      }
+    }
+
+    // NB style reference (optional, lower priority than celebrity face)
+    let validatedNbRefImages: string[] = celebrityRefImages;
+    if (!useMidjourney && project.selectedNbStyleId && celebrityRefImages.length === 0) {
+      const nbStyle = await storage.getNbStylePreset(project.selectedNbStyleId);
+      if (nbStyle?.imageUrl) {
+        const refUrl = await resolveNbStyleRefUrl(nbStyle.imageUrl, nbStyle.name);
+        if (refUrl) {
+          validatedNbRefImages = [refUrl];
+        }
+      }
+    }
+
+    const scenario = project.scenario as any;
+    const allScenes = scenario.scenes || [];
+    const timings = project.timings as any;
+    const frameCount = timings?.frameCount || allScenes.length;
+    const timingFrames = timings?.frames || [];
+    const hasFramePrompts = timings?.promptsGenerated && timingFrames.length > 0 && timingFrames[0]?.image_prompt;
+    const totalScenes = hasFramePrompts ? timingFrames.length : Math.max(frameCount, allScenes.length);
+
+    console.log(`[ZvezdyImages] Generating ${totalScenes} images via ${useMidjourney ? `MJ (${mjSpeed})` : "NB"}${celebrityRefImages.length > 0 ? " + celebrity ref" : ""}`);
+
+    const estimatedMinutes = useMidjourney ? Math.ceil(totalScenes / 3) * 4 : Math.ceil(totalScenes * 0.5);
+    await storage.updateZvezdyProductionStatus(projectId, {
+      currentStep: `Генерация изображений (0/${totalScenes})...`,
+      progress: 5,
+      estimatedTime: estimatedMinutes,
+    });
+
+    const existingProject = await storage.getZvezdyProject(projectId);
+    const existingImages: string[] = (existingProject?.images as string[]) || new Array(totalScenes).fill("");
+    const existingMjVariants: Record<string, string[]> = (existingProject?.mjVariants as any) || {};
+    const images: string[] = existingImages.length === totalScenes ? [...existingImages] : new Array(totalScenes).fill("");
+    const mjVariantsArr: (string[] | null)[] = new Array(totalScenes).fill(null);
+    Object.entries(existingMjVariants).forEach(([k, v]) => { mjVariantsArr[Number(k)] = v; });
+
+    const existingTimings = (existingProject?.timings as any) || {};
+    const imageTaskIds: Record<string, { id: string; type: "nb" | "mj" }> = existingTimings.imageTaskIds || {};
+
+    const saveTaskId = async (frameIndex: number, taskId: string, type: "nb" | "mj") => {
+      imageTaskIds[String(frameIndex)] = { id: taskId, type };
+      const cur = await storage.getZvezdyProject(projectId);
+      const curTimings = (cur?.timings as any) || {};
+      await storage.updateZvezdyProject(projectId, { timings: { ...curTimings, imageTaskIds } });
+    };
+
+    let completedCount = 0;
+    const isCancelled = () => cancelledProjects.has(projectId);
+
+    const enforcePromptRules = (prompt: string): string => {
+      prompt = prompt
+        .replace(/\boverhead\s+(view|shot|perspective|angle)\b/gi, "dramatic close-up view")
+        .replace(/\bbird['']?s[-\s]?eye\s+(view|shot|perspective)\b/gi, "dramatic eye-level view")
+        .replace(/\btop[-\s]?down\s+(view|shot|perspective|angle)\b/gi, "low-angle perspective")
+        .replace(/\btop[-\s]?(view|angle|shot)\b/gi, "eye-level view")
+        .replace(/\barial\s+(view|shot|perspective)\b/gi, "ground-level view")
+        .replace(/\bfrom\s+above\b/gi, "from eye level")
+        .replace(/\bphotorealistic\b/gi, "stylized illustration")
+        .replace(/\bultra-detailed photography\b/gi, "graphic novel illustration")
+        .replace(/\bhyperrealistic\b/gi, "dramatic illustrated");
+      if (!prompt.toLowerCase().includes("vertical")) prompt += ", STRICTLY 9:16 VERTICAL portrait orientation, taller than wide";
+      if (!prompt.toLowerCase().includes("no english")) prompt += ", NO caption text overlays, NO subtitle text overlaid on the image";
+      if (!prompt.toLowerCase().includes("eye-level") && !prompt.toLowerCase().includes("eye level")) {
+        prompt += ", eye-level or low-angle camera perspective, NEVER bird's-eye view";
+      }
+      if (!prompt.toLowerCase().includes("ink outline") && !prompt.toLowerCase().includes("graphic novel")) {
+        prompt += ", bold ink outlines, near-black deep shadows, maximum contrast chiaroscuro, graphic novel illustration style";
+      }
+      return prompt;
+    };
+
+    const getImagePrompt = (i: number): string => {
+      if (hasFramePrompts && timingFrames[i]?.image_prompt) return enforcePromptRules(timingFrames[i].image_prompt);
+      if (i < allScenes.length && allScenes[i]?.image_prompt) return enforcePromptRules(allScenes[i].image_prompt);
+      if (timingFrames[i]?.text) {
+        return enforcePromptRules(`${scenario.visual_style || "dark graphic novel illustration, noir cinematography"}, STRICTLY 9:16 VERTICAL: cinematic scene — ${timingFrames[i].text}`);
+      }
+      const lastScene = allScenes[allScenes.length - 1];
+      if (lastScene?.image_prompt) return enforcePromptRules(lastScene.image_prompt);
+      return "dark graphic novel illustration, cinematic noir, 9:16 VERTICAL portrait orientation, NO caption overlays";
+    };
+
+    const generateWithRetry = async (i: number) => {
+      if (images[i] && images[i].startsWith("http") && !images[i].startsWith("error:")) {
+        completedCount++;
+        return;
+      }
+
+      const rawPrompt = getImagePrompt(i);
+      const prompt = preFilterPrompt(rawPrompt);
+
+      if (useMidjourney) {
+        const mjStrategies: Array<{ label: string; sref?: string; promptOverride?: string }> = [
+          { label: "full+sref" },
+          ...(selectedSrefCode ? [{ label: "no-sref", sref: undefined as undefined }] : []),
+          { label: "simplified", promptOverride: preFilterPrompt(prompt.slice(0, 200)) + ", STRICTLY 9:16 VERTICAL portrait orientation, cinematic illustration, dark atmospheric style" },
+        ];
+        let done = false;
+        for (const strategy of mjStrategies) {
+          if (isCancelled()) return;
+          const usePrompt = strategy.promptOverride || prompt;
+          const useSref = "sref" in strategy ? strategy.sref : selectedSrefCode;
+          try {
+            const mjUrls = await generateImageMidjourneyAll(usePrompt, mjSpeed, useSref,
+              (tid) => saveTaskId(i, tid, "mj").catch(e => console.warn("[saveTaskId]", e.message))
+            );
+            const persistedUrls = await persistAllMjVariantsToGcs(mjUrls, projectId, i);
+            images[i] = persistedUrls[0];
+            mjVariantsArr[i] = persistedUrls;
+            done = true;
+            break;
+          } catch (err: any) {
+            console.warn(`[ZvezdyMJ ${i + 1}/${totalScenes}] ${strategy.label} failed: ${err.message}`);
+            await new Promise(r => setTimeout(r, 5000));
+          }
+        }
+        if (!done) {
+          // Fallback to NB
+          try {
+            const url = await generateImage(prompt, "9:16", validatedNbRefImages);
+            images[i] = url;
+          } catch (nbErr: any) {
+            console.warn(`[ZvezdyNB fallback ${i + 1}] failed: ${nbErr.message}`);
+            images[i] = `error:all_failed`;
+          }
+        }
+      } else {
+        // Nano Banana with celebrity face reference
+        const MAX_RETRIES = 2;
+        let nbTaskSaved = false;
+        const onNbTaskCreated = (tid: string) => {
+          if (!nbTaskSaved) { nbTaskSaved = true; saveTaskId(i, tid, "nb").catch(() => {}); }
+        };
+        for (let attempt = 0; attempt <= MAX_RETRIES; attempt++) {
+          if (isCancelled()) return;
+          try {
+            const url = await generateImage(prompt, "9:16", validatedNbRefImages, onNbTaskCreated);
+            images[i] = url;
+            console.log(`[ZvezdyNB ${i + 1}/${totalScenes}] ✓ Done (attempt ${attempt})`);
+            break;
+          } catch (err: any) {
+            console.warn(`[ZvezdyNB ${i + 1}/${totalScenes}] attempt ${attempt} failed: ${err.message}`);
+            if (attempt === MAX_RETRIES) {
+              images[i] = `error:${err.message.slice(0, 80)}`;
+            } else {
+              await new Promise(r => setTimeout(r, 5000));
+            }
+          }
+        }
+      }
+
+      completedCount++;
+      await storage.updateZvezdyProject(projectId, { images: [...images] });
+      await storage.updateZvezdyProductionStatus(projectId, {
+        progress: Math.round((completedCount / totalScenes) * 90) + 5,
+        currentStep: `Генерация изображений (${completedCount}/${totalScenes})...`,
+        imagesGenerated: completedCount,
+      });
+    };
+
+    // Generate 3 at a time (parallel batches)
+    const BATCH_SIZE = 3;
+    for (let i = 0; i < totalScenes; i += BATCH_SIZE) {
+      if (isCancelled()) break;
+      const batch = Array.from({ length: Math.min(BATCH_SIZE, totalScenes - i) }, (_, j) => generateWithRetry(i + j));
+      await Promise.all(batch);
+      if (i + BATCH_SIZE < totalScenes) await new Promise(r => setTimeout(r, 2000));
+    }
+
+    const successCount = images.filter(u => u && u.startsWith("http")).length;
+    const mjVariantsObj: Record<string, string[]> = {};
+    mjVariantsArr.forEach((v, idx) => { if (v) mjVariantsObj[String(idx)] = v; });
+
+    await storage.updateZvezdyProject(projectId, {
+      images,
+      mjVariants: Object.keys(mjVariantsObj).length > 0 ? mjVariantsObj : undefined,
+      status: successCount > 0 ? "images_ready" : "error",
+    });
+    await storage.updateZvezdyProductionStatus(projectId, {
+      status: "done",
+      progress: 100,
+      currentStep: `Готово! ${successCount}/${totalScenes} изображений`,
+      imagesGenerated: successCount,
+      imagesDone: true,
+    });
+    console.log(`[ZvezdyImages] Completed: ${successCount}/${totalScenes} images`);
+  } catch (e: any) {
+    console.error("[ZvezdyImages] Error:", e);
+    await storage.updateZvezdyProject(projectId, { status: "error" });
+    await storage.updateZvezdyProductionStatus(projectId, {
+      status: "failed",
+      error: e.message,
+      currentStep: "Ошибка генерации изображений",
+    });
+  }
+}
+
+async function generateZvezdyVideosProcess(projectId: number) {
+  try {
+    cancelledProjects.delete(projectId);
+
+    const project = await storage.getZvezdyProject(projectId);
+    if (!project || !project.images) return;
+
+    const scenario = project.scenario as any;
+    const allScenes = scenario?.scenes || [];
+    const imageUrls = (project.images as string[]) || [];
+    const timings = project.timings as any;
+    const timingFrames = timings?.frames || [];
+    const hasFramePrompts = timings?.promptsGenerated && timingFrames.length > 0 && timingFrames[0]?.animation_prompt;
+
+    const totalImages = imageUrls.length;
+    const validPairs: { imageUrl: string; animationPrompt: string; index: number }[] = [];
+
+    for (let i = 0; i < totalImages; i++) {
+      const imgUrl = imageUrls[i];
+      if (imgUrl && !imgUrl.startsWith("error:") && imgUrl !== "") {
+        let animPrompt = "Slow cinematic push in, atmospheric particles floating, subtle film grain, noir aesthetic, smooth fluid motion, professional color grading";
+        if (hasFramePrompts && timingFrames[i]?.animation_prompt) animPrompt = timingFrames[i].animation_prompt;
+        else if (allScenes[i]?.animation_prompt) animPrompt = allScenes[i].animation_prompt;
+        validPairs.push({ imageUrl: imgUrl, animationPrompt: animPrompt, index: i });
+      }
+    }
+
+    const totalVideos = validPairs.length;
+    const videoDuration = 6;
+    console.log(`[ZvezdyVideos] Animating ${totalVideos} clips`);
+
+    await storage.updateZvezdyProductionStatus(projectId, {
+      currentStep: `Анимация видео (0/${totalVideos})...`,
+      progress: 5,
+      estimatedTime: Math.ceil(totalVideos * 0.8),
+    });
+
+    const existingProject = await storage.getZvezdyProject(projectId);
+    const existingVideos: string[] = (existingProject?.videos as string[]) || [];
+    const videos: string[] = existingVideos.length === totalImages ? [...existingVideos] : new Array(totalImages).fill("");
+    const existingTaskIds: string[] = (existingProject?.videoTaskIds as string[]) || [];
+    const videoTaskIds: string[] = existingTaskIds.length === totalImages ? [...existingTaskIds] : new Array(totalImages).fill("");
+
+    let completedCount = 0;
+    const isCancelled = () => cancelledProjects.has(projectId);
+    const MAX_RETRIES = 2;
+
+    const resolveImageUrlForKieAi = (imageUrl: string): string => {
+      if (imageUrl.startsWith("https://") || imageUrl.startsWith("http://")) return imageUrl;
+      return `${getServerBaseUrl()}${imageUrl}`;
+    };
+
+    const generateVideoWithRetry = async (imageUrl: string, animationPrompt: string, index: number) => {
+      if (videos[index] && videos[index].startsWith("http") && !videos[index].startsWith("error:")) {
+        completedCount++;
+        return;
+      }
+
+      const resolvedUrl = resolveImageUrlForKieAi(imageUrl);
+      const prompts = [animationPrompt, "Slow cinematic push in, atmospheric particles floating, subtle ambient light shift"];
+
+      for (let attempt = 0; attempt <= MAX_RETRIES; attempt++) {
+        if (isCancelled()) return;
+        const promptToUse = prompts[Math.min(attempt, prompts.length - 1)];
+        try {
+          const taskId = await createVideoTask([resolvedUrl], promptToUse, videoDuration);
+          videoTaskIds[index] = taskId;
+          await storage.updateZvezdyProject(projectId, { videoTaskIds: [...videoTaskIds] });
+          const kieaiUrl = await pollVideoTask(taskId);
+          const url = await persistVideoToGcs(kieaiUrl, projectId, index);
+          videos[index] = url;
+          videoTaskIds[index] = "";
+          await storage.updateZvezdyProject(projectId, { videos: [...videos], videoTaskIds: [...videoTaskIds] });
+          break;
+        } catch (err: any) {
+          console.warn(`[ZvezdyVideo ${index + 1}] attempt ${attempt} failed: ${err.message}`);
+          if (attempt === MAX_RETRIES) videos[index] = `error:${err.message.slice(0, 80)}`;
+          else await new Promise(r => setTimeout(r, 5000));
+        }
+      }
+
+      completedCount++;
+      await storage.updateZvezdyProductionStatus(projectId, {
+        progress: Math.round((completedCount / totalVideos) * 90) + 5,
+        currentStep: `Анимация видео (${completedCount}/${totalVideos})...`,
+        videosGenerated: completedCount,
+      });
+    };
+
+    const BATCH_SIZE = 3;
+    for (let i = 0; i < validPairs.length; i += BATCH_SIZE) {
+      if (isCancelled()) break;
+      const batch = validPairs.slice(i, i + BATCH_SIZE).map(({ imageUrl, animationPrompt, index }) =>
+        generateVideoWithRetry(imageUrl, animationPrompt, index)
+      );
+      await Promise.all(batch);
+      if (i + BATCH_SIZE < validPairs.length) await new Promise(r => setTimeout(r, 2000));
+    }
+
+    const successCount = videos.filter(v => v && v.startsWith("http")).length;
+    await storage.updateZvezdyProject(projectId, {
+      videos,
+      videoTaskIds,
+      status: successCount > 0 ? "videos_ready" : "error",
+    });
+    await storage.updateZvezdyProductionStatus(projectId, {
+      status: "done",
+      progress: 100,
+      currentStep: `Готово! ${successCount}/${totalVideos} клипов`,
+      videosGenerated: successCount,
+      videosDone: true,
+    });
+    console.log(`[ZvezdyVideos] Completed: ${successCount}/${totalVideos} videos`);
+  } catch (e: any) {
+    console.error("[ZvezdyVideos] Error:", e);
+    await storage.updateZvezdyProject(projectId, { status: "error" });
+    await storage.updateZvezdyProductionStatus(projectId, {
+      status: "failed",
+      error: e.message,
+      currentStep: "Ошибка генерации видео",
+    });
+  }
+}
+
+async function assembleZvezdyVideoProcess(projectId: number, audioPath: string) {
+  const tempDir = `/tmp/zvezdy_assembly_${projectId}`;
+  try {
+    if (!fs.existsSync(tempDir)) fs.mkdirSync(tempDir, { recursive: true });
+
+    const project = await storage.getZvezdyProject(projectId);
+    if (!project || !project.videos) return;
+
+    const timings = project.timings as any;
+    const videoUrls = (project.videos as string[]) || [];
+    const frames = timings?.frames || [];
+
+    // Simple sequential assembly: if no timing frames, use equal durations
+    const assemblyFrames = frames.length > 0 ? frames : videoUrls.map((_: any, i: number) => ({
+      frameNumber: i + 1,
+      duration: 5,
+    }));
+
+    await storage.updateZvezdyProductionStatus(projectId, {
+      progress: 5,
+      currentStep: "Загрузка видео клипов...",
+    });
+
+    // Download all video clips
+    const clipPaths: string[] = [];
+    for (let i = 0; i < videoUrls.length; i++) {
+      const videoUrl = videoUrls[i];
+      if (!videoUrl || videoUrl.startsWith("error:")) {
+        clipPaths.push("");
+        continue;
+      }
+      const clipPath = path.join(tempDir, `clip_${i}.mp4`);
+      try {
+        const resolvedUrl = videoUrl.startsWith("http") ? videoUrl : `${getServerBaseUrl()}${videoUrl}`;
+        const resp = await fetch(resolvedUrl);
+        if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+        const buffer = Buffer.from(await resp.arrayBuffer());
+        fs.writeFileSync(clipPath, buffer);
+        clipPaths.push(clipPath);
+      } catch (err: any) {
+        console.warn(`[ZvezdyAssemble] clip ${i} download failed: ${err.message}`);
+        clipPaths.push("");
+      }
+    }
+
+    await storage.updateZvezdyProductionStatus(projectId, { progress: 30, currentStep: "Сборка финального видео..." });
+
+    const finalPath = path.join(tempDir, "final.mp4");
+    const validClipPaths = clipPaths.filter(Boolean);
+
+    if (validClipPaths.length === 0) throw new Error("No valid clips to assemble");
+
+    // Build ffmpeg concat
+    const listPath = path.join(tempDir, "concat.txt");
+    const listContent = validClipPaths.map(p => `file '${p}'`).join("\n");
+    fs.writeFileSync(listPath, listContent);
+
+    await new Promise<void>((resolve, reject) => {
+      const cmd = ffmpeg();
+      cmd
+        .input(listPath)
+        .inputOptions(["-f", "concat", "-safe", "0"])
+        .input(audioPath)
+        .outputOptions(["-c:v", "libx264", "-preset", "fast", "-crf", "23", "-pix_fmt", "yuv420p",
+          "-c:a", "aac", "-b:a", "192k", "-shortest", "-movflags", "+faststart"])
+        .output(finalPath)
+        .on("end", resolve)
+        .on("error", reject)
+        .run();
+    });
+
+    await storage.updateZvezdyProductionStatus(projectId, { progress: 85, currentStep: "Загрузка в облако..." });
+
+    const fileSizeMB = (fs.statSync(finalPath).size / (1024 * 1024)).toFixed(1);
+    const finalFilename = `zvezdy_${projectId}_${Date.now()}_final.mp4`;
+    const gcsVideoUrl = await uploadProjectVideo(finalPath, finalFilename);
+
+    try { fs.rmSync(tempDir, { recursive: true }); } catch {}
+
+    await storage.updateZvezdyProject(projectId, { status: "completed", finalVideo: gcsVideoUrl });
+    await storage.updateZvezdyProductionStatus(projectId, {
+      status: "done",
+      progress: 100,
+      currentStep: `Готово! ${fileSizeMB} MB`,
+    });
+    console.log(`[ZvezdyAssemble] Done: ${gcsVideoUrl}`);
+  } catch (e: any) {
+    try { fs.rmSync(tempDir, { recursive: true }); } catch {}
+    console.error("[ZvezdyAssemble] Error:", e);
+    await storage.updateZvezdyProject(projectId, { status: "error" });
+    await storage.updateZvezdyProductionStatus(projectId, {
+      status: "failed",
+      error: e.message,
+      currentStep: "Ошибка сборки",
+    });
   }
 }

@@ -1,4 +1,4 @@
-import { Film, FolderOpen, Plus, Settings, Zap, Palette, BookOpen, Soup, HardHat } from "lucide-react";
+import { Film, FolderOpen, Plus, Settings, Zap, Palette, BookOpen, Soup, HardHat, Star } from "lucide-react";
 import { useLocation, Link } from "wouter";
 import {
   Sidebar,
@@ -34,6 +34,11 @@ const soupItems = [
 const stroykaItems = [
   { title: "Новый проект", url: "/stroyka/new", icon: Plus, testId: "nav-stroyka-new-project" },
   { title: "Проекты", url: "/stroyka", icon: FolderOpen, testId: "nav-stroyka-projects" },
+];
+
+const zvezdyItems = [
+  { title: "Новый проект", url: "/zvezdy/new", icon: Plus, testId: "nav-zvezdy-new-project" },
+  { title: "Проекты", url: "/zvezdy", icon: FolderOpen, testId: "nav-zvezdy-projects" },
 ];
 
 export function AppSidebar() {
@@ -144,6 +149,30 @@ export function AppSidebar() {
             <SidebarMenu>
               {stroykaItems.map((item) => (
                 <SidebarMenuItem key={item.title + "-stroyka"}>
+                  <SidebarMenuButton
+                    asChild
+                    data-active={isActive(item.url)}
+                    data-testid={item.testId}
+                  >
+                    <Link href={item.url}>
+                      <item.icon className="h-4 w-4" />
+                      <span>{item.title}</span>
+                    </Link>
+                  </SidebarMenuButton>
+                </SidebarMenuItem>
+              ))}
+            </SidebarMenu>
+          </SidebarGroupContent>
+        </SidebarGroup>
+        <SidebarGroup>
+          <SidebarGroupLabel className="flex items-center gap-1.5">
+            <Star className="h-3 w-3" />
+            Звёзды
+          </SidebarGroupLabel>
+          <SidebarGroupContent>
+            <SidebarMenu>
+              {zvezdyItems.map((item) => (
+                <SidebarMenuItem key={item.title + "-zvezdy"}>
                   <SidebarMenuButton
                     asChild
                     data-active={isActive(item.url)}
