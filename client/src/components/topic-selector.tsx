@@ -86,6 +86,11 @@ const COLUMN_CONFIG: Record<string, {
 };
 
 const COLUMN_ORDER = ["russia_dark", "russia_hero", "sacred", "dark_system", "dark_everyday", "conspiracy", "world_hero", "wonder", "absurd"] as const;
+const COLUMN_TARGET: Record<string, number> = {
+  russia_dark: 4, russia_hero: 4, sacred: 4,
+  dark_system: 3, dark_everyday: 3, conspiracy: 3,
+  world_hero: 3, wonder: 3, absurd: 3,
+};
 
 export function TopicSelector({ onSelect, onSelectBatch }: TopicSelectorProps) {
   const { toast } = useToast();
@@ -440,7 +445,7 @@ export function TopicSelector({ onSelect, onSelectBatch }: TopicSelectorProps) {
                     <span className="text-base">{cfg.emoji}</span>
                     <span className={`text-xs font-bold uppercase tracking-wide ${cfg.color}`}>{cfg.label}</span>
                     <span className={`ml-auto text-xs font-medium ${colTopics.length > 0 ? cfg.color : "text-muted-foreground/50"}`}>
-                      {colTopics.length}/3{hiddenInCol > 0 && <span className="text-muted-foreground/40 ml-1">(-{hiddenInCol})</span>}
+                      {colTopics.length}/{COLUMN_TARGET[type] || 3}{hiddenInCol > 0 && <span className="text-muted-foreground/40 ml-1">(-{hiddenInCol})</span>}
                     </span>
                   </div>
                   <div className="flex flex-col gap-2 pr-0.5">

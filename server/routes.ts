@@ -1477,7 +1477,7 @@ ${vaultSamples}
       "moral": "Последняя фраза видео — универсальный афоризм. Ради него ставят лайк.",
       "key_facts": ["факт+цифра", "самое шокирующее", "финальный twist"],
       "viral_potential": 5,
-      "structure_type": "shock",
+      "structure_type": "russia_dark",
       "atmosphere": "dark",
       "why_viral": "3-5 слов: злость/шок/восхищение"
     }
@@ -1526,7 +1526,8 @@ russia_dark=4, russia_hero=4, sacred=4, dark_system=3, dark_everyday=3, conspira
         }
         let response: any;
         let claudeFailed = false;
-        const modelsToTry = ["claude-haiku-4-5", "claude-sonnet-4-6"];
+        // Sonnet first for topic generation — 30 topics exceed Haiku's 8K token limit
+        const modelsToTry = ["claude-sonnet-4-6", "claude-haiku-4-5"];
         let modelUsed = modelsToTry[0];
         outerLoop:
         for (const model of modelsToTry) {
@@ -1540,7 +1541,8 @@ russia_dark=4, russia_hero=4, sacred=4, dark_system=3, dark_everyday=3, conspira
                 messages: [{ role: "user", content: TOPIC_GENERATION_PROMPT }],
               }, { timeout: 300000 }); // 5-minute timeout
               if (response.stop_reason === "max_tokens") {
-                console.warn(`[TopicGen] WARNING: response truncated by max_tokens! model=${model}`);
+                console.warn(`[TopicGen] WARNING: response truncated by max_tokens! model=${model} — trying next model`);
+                break; // try next model (Haiku → skip, Sonnet already at 16k)
               }
               console.log(`[TopicGen] Success with model=${model} attempt=${attempt} stop_reason=${response.stop_reason} output_tokens=${response.usage?.output_tokens}`);
               break outerLoop;
@@ -1660,21 +1662,33 @@ russia_dark=4, russia_hero=4, sacred=4, dark_system=3, dark_everyday=3, conspira
       }
 
       // Validate and sanitize each topic
-      const validTypes = ["shock", "hero", "mystery", "absurd", "triumph", "dark_power", "ancient", "sacred", "wonder"];
+      // NEW category system — only these 9 types are valid
+      const NEW_VALID_TYPES = ["russia_dark", "russia_hero", "sacred", "dark_system", "dark_everyday", "conspiracy", "world_hero", "wonder", "absurd"];
+      // Legacy remap: old types → new types (in case Claude uses old values)
+      const LEGACY_REMAP: Record<string, string> = {
+        shock: "dark_system", hero: "world_hero", mystery: "conspiracy",
+        triumph: "russia_hero", dark_power: "russia_dark", ancient: "absurd",
+      };
       const sanitized = topicsArr
         .filter((t: any) => t && typeof t === "object" && t.title && t.structure_type)
-        .map((t: any) => ({
-          title: String(t.title).slice(0, 200),
-          fingerprint: String(t.fingerprint || "").slice(0, 400),
-          hook: String(t.hook || "").slice(0, 400),
-          description: String(t.description || "").slice(0, 500),
-          moral: String(t.moral || "").slice(0, 300),
-          key_facts: Array.isArray(t.key_facts) ? t.key_facts.map((f: any) => String(f)) : [],
-          viral_potential: Number(t.viral_potential) || 5,
-          structure_type: validTypes.includes(t.structure_type) ? t.structure_type : "shock",
-          atmosphere: String(t.atmosphere || "dark"),
-          why_viral: String(t.why_viral || ""),
-        }));
+        .map((t: any) => {
+          const rawType = String(t.structure_type);
+          const resolvedType = NEW_VALID_TYPES.includes(rawType)
+            ? rawType
+            : (LEGACY_REMAP[rawType] || "dark_system");
+          return {
+            title: String(t.title).slice(0, 200),
+            fingerprint: String(t.fingerprint || "").slice(0, 400),
+            hook: String(t.hook || "").slice(0, 400),
+            description: String(t.description || "").slice(0, 500),
+            moral: String(t.moral || "").slice(0, 300),
+            key_facts: Array.isArray(t.key_facts) ? t.key_facts.map((f: any) => String(f)) : [],
+            viral_potential: Number(t.viral_potential) || 5,
+            structure_type: resolvedType,
+            atmosphere: String(t.atmosphere || "dark"),
+            why_viral: String(t.why_viral || ""),
+          };
+        });
 
       console.log(`Topics generated: ${sanitized.length} items, types: ${sanitized.map((t: any) => t.structure_type).join(",")}`);
       if (sanitized.length > 0) {
