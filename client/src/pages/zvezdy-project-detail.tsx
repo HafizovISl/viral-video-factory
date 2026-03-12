@@ -58,10 +58,11 @@ export default function ZvezdyProjectDetail() {
       const res = await fetch(`/api/zvezdy/projects/${projectId}`);
       return res.json();
     },
-    refetchInterval: (data: any) => {
-      const status = (data as ZvezdyProject)?.status;
-      return ["images_generating", "videos_generating", "assembling"].includes(status) ? 5000 : false;
+    refetchInterval: (query) => {
+      const status = (query.state.data as ZvezdyProject)?.status;
+      return ["images_generating", "videos_generating", "assembling"].includes(status) ? 3000 : false;
     },
+    refetchIntervalInBackground: true,
   });
 
   const isGenerating = ["images_generating", "videos_generating", "assembling"].includes(project?.status || "");
