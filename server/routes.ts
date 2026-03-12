@@ -973,10 +973,11 @@ export async function registerRoutes(
       const validCategories = ["mixed", "history", "science", "crime", "nature", "mystery", "survival", "medical", "military", "space"];
       const safeCategory = validCategories.includes(category) ? category : "mixed";
 
-      // Fetch full history from DB (no limit — all seen topics)
+      // Fetch history from DB — limit to 150 most recent to keep prompt fast
       const historyRows = await storage.getTopicFingerprints();
-      const dbFingerprints = historyRows.map(r => r.fingerprint);
-      const dbTitles = historyRows.map(r => r.title);
+      const recentRows = historyRows.slice(-150); // most recent 150 (ordered asc, so last = newest)
+      const dbFingerprints = recentRows.map(r => r.fingerprint);
+      const dbTitles = recentRows.map(r => r.title);
 
       const existingProjects = await storage.getProjects();
       const usedTopics = existingProjects.map((p) => p.topic).filter(Boolean);
@@ -1456,7 +1457,7 @@ atmosphere: "dark","mysterious","tense","inspiring","absurd","funny","triumphant
         content = gptResponse?.choices?.[0]?.message?.content?.trim() || "";
       } else {
         // ── Claude path (default) with GPT-4o fallback on credit error ─────
-        console.log(`[TopicGen] DB fingerprints: ${dbFingerprints.length}, excluded titles: ${allExcluded.length}`);
+        console.log(`[TopicGen] DB fingerprints: ${dbFingerprints.length}/total=${historyRows.length} (using 150 most recent), excluded titles: ${allExcluded.length}`);
         if (dbFingerprints.length > 0) {
           console.log(`[TopicGen] Exclusion preview (first 3 fingerprints):\n${dbFingerprints.slice(0,3).map(f=>`  • ${f}`).join('\n')}`);
         }
@@ -1474,7 +1475,7 @@ atmosphere: "dark","mysterious","tense","inspiring","absurd","funny","triumphant
                 max_tokens: model.includes("haiku") ? 8000 : 16000,
                 temperature: 1.0,
                 messages: [{ role: "user", content: TOPIC_GENERATION_PROMPT }],
-              }, { timeout: 240000 }); // 4-minute timeout
+              }, { timeout: 300000 }); // 5-minute timeout
               if (response.stop_reason === "max_tokens") {
                 console.warn(`[TopicGen] WARNING: response truncated by max_tokens! model=${model}`);
               }
