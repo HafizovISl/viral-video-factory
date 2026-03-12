@@ -123,9 +123,9 @@ export function TopicSelector({ onSelect, onSelectBatch }: TopicSelectorProps) {
             if (pollData.status === "error") throw new Error(pollData.error || "Generation failed");
             return pollData;
           }
-          if (pollData.status === "not_found") throw new Error("Job not found — server may have restarted");
+          if (pollData.status === "not_found") throw new Error("SERVER_RESTARTED");
         }
-        throw new Error("Topic generation timed out — try again");
+        throw new Error("TIMEOUT");
       }
       // Fallback: old-style direct response
       return startData;
@@ -145,7 +145,13 @@ export function TopicSelector({ onSelect, onSelectBatch }: TopicSelectorProps) {
       }
     },
     onError: (error: Error) => {
-      toast({ title: "Ошибка подключения", description: "Попробуй ещё раз", variant: "destructive", duration: 3000 });
+      if (error.message === "SERVER_RESTARTED") {
+        toast({ title: "Сервер обновился во время генерации", description: "Нажми «Создать» ещё раз — теперь будет быстрее", variant: "destructive", duration: 6000 });
+      } else if (error.message === "TIMEOUT") {
+        toast({ title: "Генерация заняла слишком долго", description: "Нажми «Создать» ещё раз", variant: "destructive", duration: 5000 });
+      } else {
+        toast({ title: "Ошибка подключения", description: "Попробуй ещё раз", variant: "destructive", duration: 3000 });
+      }
       console.error("Topic generation error:", error.message.slice(0, 200));
     },
   });
