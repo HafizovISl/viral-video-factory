@@ -5055,17 +5055,17 @@ ${celebritySlug ? `Wikipedia: ${celebritySlug}` : ""}
 
 ТРЕБОВАНИЯ:
 1. Только РЕАЛЬНЫЕ задокументированные факты. Если не уверен — не пиши.
-2. image_prompt: ТОЛЬКО описание СЦЕНЫ/ОБСТАНОВКИ — НЕ человека и НЕ его действий. Фото лица передаётся отдельно как reference. Стиль: "cinematic photography, realistic, 4K HDR, dramatic lighting". СТРОГО ЗАПРЕЩЕНЫ слова: prison, jail, courthouse, court, arrest, drug, alcohol, drunk, rehab, nude, gun, weapon, kill, blood — используй нейтральные эвфемизмы.
+2. image_prompt: Опиши КРАТКО ВНЕШНОСТЬ ЧЕЛОВЕКА (цвет и длина волос, примерная одежда под сцену) + СЦЕНУ/ОБСТАНОВКУ. НЕ используй имя знаменитости — только внешность. Фото лица передаётся как reference. Стиль: "cinematic photography, realistic, 4K HDR, dramatic lighting". СТРОГО ЗАПРЕЩЕНЫ слова: prison, jail, courthouse, court, arrest, drug, alcohol, drunk, rehab, nude, gun, weapon, kill, blood — используй нейтральные эвфемизмы.
 3. Первые 5 слов voiceover_text первого кадра = крюк-парадокс (не начинай с имени/даты).
 4. Верни ТОЛЬКО чистый JSON без markdown. Начни с {.
 5. ⚠️ ЛИМИТ: СУММА ВСЕХ voiceover_text = МАКСИМУМ 200 СЛОВ (примерно 20-22 слова на сцену при 80-90 секундах).
 6. Каждая сцена должна иметь ЗАКОНЧЕННОЕ предложение — не обрывай текст на середине мысли.
 
-ПРИМЕРЫ image_prompt (только обстановка, без чувствительных слов):
-- ВМЕСТО "courthouse hearing" → "grand marble interior with high ceilings, formal atmosphere, cinematic photography, 4K HDR, dramatic lighting"
-- ВМЕСТО "prison cell" → "small dark room with iron bars window, moody shadows, cinematic photography, 4K HDR"
-- ВМЕСТО "drug addiction" → "dimly lit apartment, scattered personal items, emotional atmosphere, cinematic photography, 4K HDR"
-- ВМЕСТО "drunk at party" → "glamorous nightclub interior, neon lights, 2000s aesthetic, cinematic photography, 4K HDR"
+ПРИМЕРЫ image_prompt (внешность + обстановка, без имени и чувствительных слов):
+- ВМЕСТО "Lindsay Lohan at courthouse" → "young woman with auburn-red hair in elegant black coat, walking out of grand marble building entrance, paparazzi crowd in background, cinematic photography, 4K HDR, dramatic lighting"
+- ВМЕСТО "prison cell" → "young woman with red hair sitting in small dark room with iron bars window, moody shadows, cinematic photography, 4K HDR"
+- ВМЕСТО "drug addiction" → "young woman with auburn hair, exhausted expression, in dimly lit apartment, scattered personal items, cinematic photography, 4K HDR"
+- ВМЕСТО "drunk at party" → "young woman with curly red hair, glamorous outfit, in glittering nightclub interior, neon lights, 2000s aesthetic, cinematic photography, 4K HDR"
 
 Формат JSON — точно как в системном промпте.`;
 
@@ -5289,17 +5289,17 @@ ${project!.celebritySlug ? `Wikipedia: ${project!.celebritySlug}` : ""}
 
 ТРЕБОВАНИЯ:
 1. Только РЕАЛЬНЫЕ задокументированные факты. Если не уверен — не пиши.
-2. image_prompt: ТОЛЬКО описание СЦЕНЫ/ОБСТАНОВКИ — НЕ человека и НЕ его действий. Фото лица передаётся отдельно как reference. Стиль: "cinematic photography, realistic, 4K HDR, dramatic lighting". СТРОГО ЗАПРЕЩЕНЫ слова: prison, jail, courthouse, court, arrest, drug, alcohol, drunk, rehab, nude, gun, weapon, kill, blood — используй нейтральные эвфемизмы.
+2. image_prompt: Опиши КРАТКО ВНЕШНОСТЬ ЧЕЛОВЕКА (цвет и длина волос, примерная одежда под сцену) + СЦЕНУ/ОБСТАНОВКУ. НЕ используй имя знаменитости — только внешность. Фото лица передаётся как reference. Стиль: "cinematic photography, realistic, 4K HDR, dramatic lighting". СТРОГО ЗАПРЕЩЕНЫ слова: prison, jail, courthouse, court, arrest, drug, alcohol, drunk, rehab, nude, gun, weapon, kill, blood — используй нейтральные эвфемизмы.
 3. Первые 5 слов voiceover_text первого кадра = крюк-парадокс (не начинай с имени/даты).
 4. Верни ТОЛЬКО чистый JSON без markdown. Начни с {.
 5. ⚠️ ЛИМИТ: СУММА ВСЕХ voiceover_text = МАКСИМУМ 200 СЛОВ (примерно 20-22 слова на сцену при 80-90 секундах).
 6. Каждая сцена должна иметь ЗАКОНЧЕННОЕ предложение — не обрывай текст на середине мысли.
 
-ПРИМЕРЫ image_prompt (только обстановка, без чувствительных слов):
-- ВМЕСТО "courthouse hearing" → "grand marble interior with high ceilings, formal atmosphere, cinematic photography, 4K HDR, dramatic lighting"
-- ВМЕСТО "prison cell" → "small dark room with iron bars window, moody shadows, cinematic photography, 4K HDR"
-- ВМЕСТО "drug addiction" → "dimly lit apartment, scattered personal items, emotional atmosphere, cinematic photography, 4K HDR"
-- ВМЕСТО "drunk at party" → "glamorous nightclub interior, neon lights, 2000s aesthetic, cinematic photography, 4K HDR"
+ПРИМЕРЫ image_prompt (внешность + обстановка, без имени и чувствительных слов):
+- ВМЕСТО "Lindsay Lohan at courthouse" → "young woman with auburn-red hair in elegant black coat, walking out of grand marble building entrance, paparazzi crowd in background, cinematic photography, 4K HDR, dramatic lighting"
+- ВМЕСТО "prison cell" → "young woman with red hair sitting in small dark room with iron bars window, moody shadows, cinematic photography, 4K HDR"
+- ВМЕСТО "drug addiction" → "young woman with auburn hair, exhausted expression, in dimly lit apartment, scattered personal items, cinematic photography, 4K HDR"
+- ВМЕСТО "drunk at party" → "young woman with curly red hair, glamorous outfit, in glittering nightclub interior, neon lights, 2000s aesthetic, cinematic photography, 4K HDR"
 
 Формат JSON — точно как в системном промпте.`;
 
@@ -7540,13 +7540,6 @@ async function generateZvezdyImagesProcess(projectId: number, forceAll: boolean 
     }
 
     const enforcePromptRules = (prompt: string): string => {
-      // ── 0. Prepend reference-person anchor so NB uses the face from image_input ──
-      // Only add when using NB with a celebrity face reference (not Midjourney, which has no image_input)
-      const hasCelebRef = !useMidjourney && validatedNbRefImages.length > 0;
-      if (hasCelebRef && !prompt.toLowerCase().includes("reference photo") && !prompt.toLowerCase().includes("reference image")) {
-        prompt = "portrait of woman from reference photo, " + prompt;
-      }
-
       // ── 1. Strip celebrity name (triggers Google's real-person policy) ──
       for (const nameRe of celebNameVariants) {
         prompt = prompt.replace(nameRe, "person");
