@@ -374,7 +374,7 @@ export async function generateImageMidjourney(
     version: "7",
   });
 
-  const urls = await pollMjUntilDone(taskId, 480000);
+  const urls = await pollMjUntilDone(taskId, 180000);
 
   if (urls.length === 0) {
     throw new Error("MJ: No image URLs returned");
@@ -405,7 +405,7 @@ export async function generateImageMidjourneyAll(
   console.log(`[MJ] Task created: ${taskId}`);
   if (onTaskCreated) onTaskCreated(taskId);
 
-  const urls = await pollMjUntilDone(taskId, 480000);
+  const urls = await pollMjUntilDone(taskId, 180000);
 
   if (urls.length === 0) {
     throw new Error("MJ: No image URLs returned");
