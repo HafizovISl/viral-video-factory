@@ -5351,13 +5351,20 @@ ${project!.celebritySlug ? `Wikipedia: ${project!.celebritySlug}` : ""}
       if (!project) return res.status(404).json({ message: "Проект не найден" });
       if (!project.scenario) return res.status(400).json({ message: "Сценарий не создан" });
 
-      await storage.updateZvezdyProject(id, { status: "images_generating" });
+      const forceAll = req.body?.forceAll === true;
+
+      // If forceAll — clear existing images so gallery resets immediately
+      if (forceAll) {
+        await storage.updateZvezdyProject(id, { images: [], status: "images_generating" });
+      } else {
+        await storage.updateZvezdyProject(id, { status: "images_generating" });
+      }
 
       const existing = await storage.getZvezdyProductionStatus(id);
       const statusData = {
         status: "generating_images",
         progress: 0,
-        currentStep: "Подготовка к генерации изображений...",
+        currentStep: forceAll ? "Полная пересоздание кадров..." : "Подготовка к генерации изображений...",
         imagesGenerated: 0,
         imagesDone: false,
         error: null,
@@ -5369,7 +5376,7 @@ ${project!.celebritySlug ? `Wikipedia: ${project!.celebritySlug}` : ""}
         await storage.updateZvezdyProductionStatus(id, statusData);
       }
 
-      generateZvezdyImagesProcess(id).catch((err) => console.error("[ZvezdyImages] Error:", err));
+      generateZvezdyImagesProcess(id, forceAll).catch((err) => console.error("[ZvezdyImages] Error:", err));
       res.json({ success: true, message: "Image generation started" });
     } catch (e: any) { res.status(500).json({ message: e.message }); }
   });
@@ -7440,7 +7447,7 @@ async function stroykaAssembleProcess(projectId: number) {
 //  ЗВЁЗДЫ — Async process functions
 // ══════════════════════════════════════════════════════════════
 
-async function generateZvezdyImagesProcess(projectId: number) {
+async function generateZvezdyImagesProcess(projectId: number, forceAll: boolean = false) {
   try {
     cancelledProjects.delete(projectId);
 
@@ -7533,6 +7540,13 @@ async function generateZvezdyImagesProcess(projectId: number) {
     }
 
     const enforcePromptRules = (prompt: string): string => {
+      // ── 0. Prepend reference-person anchor so NB uses the face from image_input ──
+      // Only add when using NB with a celebrity face reference (not Midjourney, which has no image_input)
+      const hasCelebRef = !useMidjourney && validatedNbRefImages.length > 0;
+      if (hasCelebRef && !prompt.toLowerCase().includes("reference photo") && !prompt.toLowerCase().includes("reference image")) {
+        prompt = "portrait of woman from reference photo, " + prompt;
+      }
+
       // ── 1. Strip celebrity name (triggers Google's real-person policy) ──
       for (const nameRe of celebNameVariants) {
         prompt = prompt.replace(nameRe, "person");
@@ -7605,7 +7619,7 @@ async function generateZvezdyImagesProcess(projectId: number) {
     };
 
     const generateWithRetry = async (i: number) => {
-      if (images[i] && images[i].startsWith("http") && !images[i].startsWith("error:")) {
+      if (!forceAll && images[i] && images[i].startsWith("http") && !images[i].startsWith("error:")) {
         completedCount++;
         return;
       }

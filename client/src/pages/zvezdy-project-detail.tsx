@@ -99,12 +99,12 @@ export default function ZvezdyProjectDetail() {
   });
 
   const generateImagesMutation = useMutation({
-    mutationFn: async () => {
-      const res = await apiRequest("POST", `/api/zvezdy/projects/${projectId}/generate-images`);
+    mutationFn: async (forceAll: boolean = false) => {
+      const res = await apiRequest("POST", `/api/zvezdy/projects/${projectId}/generate-images`, { forceAll });
       return res.json();
     },
-    onSuccess: () => {
-      toast({ title: "Генерация изображений начата" });
+    onSuccess: (_, forceAll) => {
+      toast({ title: forceAll ? "Полная пересоздание кадров начата" : "Генерация изображений начата" });
       refetchProject();
     },
     onError: (e: any) => toast({ title: "Ошибка", description: e.message, variant: "destructive" }),
@@ -459,20 +459,34 @@ export default function ZvezdyProjectDetail() {
                 )}
               </div>
             </div>
-            <Button
-              onClick={() => generateImagesMutation.mutate()}
-              disabled={generateImagesMutation.isPending || isGenerating || !scenario || !hasTimings}
-              size="sm"
-              data-testid="button-zvezdy-generate-images"
-            >
-              {project.status === "images_generating" ? (
-                <><Loader2 className="h-3 w-3 mr-1.5 animate-spin" />Генерирую...</>
-              ) : hasImages ? (
-                <><RefreshCw className="h-3 w-3 mr-1.5" />Заново</>
-              ) : (
-                <><ImageIcon className="h-3 w-3 mr-1.5" />Сгенерировать</>
+            <div className="flex gap-2">
+              {hasImages && project.status !== "images_generating" && (
+                <Button
+                  onClick={() => generateImagesMutation.mutate(true)}
+                  disabled={generateImagesMutation.isPending || isGenerating}
+                  size="sm"
+                  variant="outline"
+                  data-testid="button-zvezdy-regenerate-all-images"
+                  title="Удалить все кадры и пересоздать с нуля"
+                >
+                  <RefreshCw className="h-3 w-3 mr-1.5" />Пересоздать всё
+                </Button>
               )}
-            </Button>
+              <Button
+                onClick={() => generateImagesMutation.mutate(false)}
+                disabled={generateImagesMutation.isPending || isGenerating || !scenario || !hasTimings}
+                size="sm"
+                data-testid="button-zvezdy-generate-images"
+              >
+                {project.status === "images_generating" ? (
+                  <><Loader2 className="h-3 w-3 mr-1.5 animate-spin" />Генерирую...</>
+                ) : hasImages ? (
+                  <><RefreshCw className="h-3 w-3 mr-1.5" />Заново (сбои)</>
+                ) : (
+                  <><ImageIcon className="h-3 w-3 mr-1.5" />Сгенерировать</>
+                )}
+              </Button>
+            </div>
           </div>
 
           {!hasTimings && !hasImages && (
