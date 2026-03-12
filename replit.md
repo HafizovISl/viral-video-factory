@@ -34,7 +34,8 @@ The project aims to simplify and automate the creation of engaging, high-quality
 -   **AI-Driven Content Generation**:
     -   Claude AI generates complete video scenarios based on viral formulas and user input.
     -   Claude AI generates frame-specific image and animation prompts from audio transcriptions.
-    -   AI-powered topic generation with anti-repetition system (fingerprinting, region/category rotation).
+    -   AI-powered topic generation with 9 categories × 30 topics per batch, anti-repetition fingerprinting, mandatory fact-checking requirement ("только реальные документальные факты").
+    -   **Topic categories** (30 per batch): `russia_dark`×4, `russia_hero`×4, `sacred`×4, `dark_system`×3, `dark_everyday`×3, `conspiracy`×3, `world_hero`×3, `wonder`×3, `absurd`×3. Russia/USSR always 8+ topics (was random 1-in-4 slot).
     -   Claude Vision analyzes generated images for refined animation prompts and style analysis for NB presets.
 -   **Flexible Image Generation**: Supports both Kie.ai Nano Banana (fast) and Midjourney v7 (high quality) with options for speed and style references (sref codes). Midjourney generates 4 variants per image, allowing user selection.
 -   **Two-Image System (Суп)**: Each Суп option now has `image_prompt_1` (before state) and `image_prompt_2` (after state). Seedance animates the transition between both frames (e.g. closed capsule→cooked bowl, closed door→city). Options stored with `image_url_1`, `image_url_2`.

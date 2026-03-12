@@ -15,7 +15,7 @@ export interface TopicItem {
   moral?: string;
   key_facts: string[];
   viral_potential: number;
-  structure_type: "shock" | "hero" | "absurd" | "triumph" | "mystery" | "dark_power" | "ancient" | "sacred" | "wonder";
+  structure_type: "russia_dark" | "russia_hero" | "sacred" | "dark_system" | "dark_everyday" | "conspiracy" | "world_hero" | "wonder" | "absurd" | "shock" | "hero" | "mystery" | "dark_power" | "ancient" | "triumph";
   atmosphere: string;
   why_viral?: string;
 }
@@ -68,18 +68,24 @@ const COLUMN_CONFIG: Record<string, {
   label: string; emoji: string; color: string;
   headerBg: string; border: string; selectedBorder: string; cardBg: string;
 }> = {
-  shock:   { label: "Шоковый факт",   emoji: "💀", color: "text-red-400",     headerBg: "bg-red-950/60 border-red-500/40",       border: "border-red-900/40",     selectedBorder: "border-red-400 ring-1 ring-red-400/30 bg-red-950/30",     cardBg: "hover:bg-red-950/20" },
-  hero:    { label: "История героя",  emoji: "⚔️", color: "text-blue-400",    headerBg: "bg-blue-950/60 border-blue-500/40",     border: "border-blue-900/40",    selectedBorder: "border-blue-400 ring-1 ring-blue-400/30 bg-blue-950/30",   cardBg: "hover:bg-blue-950/20" },
-  mystery: { label: "Загадка",        emoji: "👁",  color: "text-purple-400",  headerBg: "bg-purple-950/60 border-purple-500/40", border: "border-purple-900/40",  selectedBorder: "border-purple-400 ring-1 ring-purple-400/30 bg-purple-950/30", cardBg: "hover:bg-purple-950/20" },
-  absurd:  { label: "Абсурд",         emoji: "😂", color: "text-amber-400",   headerBg: "bg-amber-950/60 border-amber-500/40",   border: "border-amber-900/40",   selectedBorder: "border-amber-400 ring-1 ring-amber-400/30 bg-amber-950/30",  cardBg: "hover:bg-amber-950/20" },
-  triumph: { label: "Триумф",         emoji: "🏆", color: "text-emerald-400", headerBg: "bg-emerald-950/60 border-emerald-500/40", border: "border-emerald-900/40", selectedBorder: "border-emerald-400 ring-1 ring-emerald-400/30 bg-emerald-950/30", cardBg: "hover:bg-emerald-950/20" },
-  dark_power: { label: "Тёмная власть", emoji: "👁️", color: "text-orange-400", headerBg: "bg-orange-950/60 border-orange-500/40", border: "border-orange-900/40", selectedBorder: "border-orange-400 ring-1 ring-orange-400/30 bg-orange-950/30", cardBg: "hover:bg-orange-950/20" },
-  ancient: { label: "Древний мир",    emoji: "🏛",  color: "text-yellow-400",  headerBg: "bg-yellow-950/60 border-yellow-500/40", border: "border-yellow-900/40",  selectedBorder: "border-yellow-400 ring-1 ring-yellow-400/30 bg-yellow-950/30", cardBg: "hover:bg-yellow-950/20" },
-  sacred:  { label: "Вера и табу",    emoji: "🔥", color: "text-rose-300",    headerBg: "bg-rose-950/60 border-rose-500/40",     border: "border-rose-900/40",    selectedBorder: "border-rose-400 ring-1 ring-rose-400/30 bg-rose-950/30",   cardBg: "hover:bg-rose-950/20" },
-  wonder:  { label: "Чудо",           emoji: "🌅", color: "text-sky-300",     headerBg: "bg-sky-950/60 border-sky-400/40",       border: "border-sky-900/40",     selectedBorder: "border-sky-400 ring-1 ring-sky-400/30 bg-sky-950/30",      cardBg: "hover:bg-sky-950/20" },
+  russia_dark:   { label: "🇷🇺 Тёмные страницы",  emoji: "💀", color: "text-red-400",       headerBg: "bg-red-950/60 border-red-500/40",         border: "border-red-900/40",       selectedBorder: "border-red-400 ring-1 ring-red-400/30 bg-red-950/30",           cardBg: "hover:bg-red-950/20" },
+  russia_hero:   { label: "🇷🇺 Герои и победы",  emoji: "⚔️", color: "text-amber-300",     headerBg: "bg-amber-950/60 border-amber-500/40",     border: "border-amber-900/40",     selectedBorder: "border-amber-400 ring-1 ring-amber-400/30 bg-amber-950/30",     cardBg: "hover:bg-amber-950/20" },
+  sacred:        { label: "Вера и табу ★",        emoji: "🔥", color: "text-rose-300",      headerBg: "bg-rose-950/60 border-rose-500/40",       border: "border-rose-900/40",      selectedBorder: "border-rose-400 ring-1 ring-rose-400/30 bg-rose-950/30",        cardBg: "hover:bg-rose-950/20" },
+  dark_system:   { label: "Системное зло",        emoji: "🏭", color: "text-orange-400",    headerBg: "bg-orange-950/60 border-orange-500/40",   border: "border-orange-900/40",    selectedBorder: "border-orange-400 ring-1 ring-orange-400/30 bg-orange-950/30",  cardBg: "hover:bg-orange-950/20" },
+  dark_everyday: { label: "История вещей",        emoji: "🪦", color: "text-violet-400",    headerBg: "bg-violet-950/60 border-violet-500/40",   border: "border-violet-900/40",    selectedBorder: "border-violet-400 ring-1 ring-violet-400/30 bg-violet-950/30",  cardBg: "hover:bg-violet-950/20" },
+  conspiracy:    { label: "Тайны и загадки",      emoji: "👁",  color: "text-purple-400",    headerBg: "bg-purple-950/60 border-purple-500/40",   border: "border-purple-900/40",    selectedBorder: "border-purple-400 ring-1 ring-purple-400/30 bg-purple-950/30",  cardBg: "hover:bg-purple-950/20" },
+  world_hero:    { label: "Один против мира",     emoji: "⚡", color: "text-blue-400",      headerBg: "bg-blue-950/60 border-blue-500/40",       border: "border-blue-900/40",      selectedBorder: "border-blue-400 ring-1 ring-blue-400/30 bg-blue-950/30",        cardBg: "hover:bg-blue-950/20" },
+  wonder:        { label: "Чудо",                 emoji: "🌅", color: "text-sky-300",       headerBg: "bg-sky-950/60 border-sky-400/40",         border: "border-sky-900/40",       selectedBorder: "border-sky-400 ring-1 ring-sky-400/30 bg-sky-950/30",          cardBg: "hover:bg-sky-950/20" },
+  absurd:        { label: "Абсурд истории",       emoji: "😂", color: "text-emerald-400",   headerBg: "bg-emerald-950/60 border-emerald-500/40", border: "border-emerald-900/40",   selectedBorder: "border-emerald-400 ring-1 ring-emerald-400/30 bg-emerald-950/30", cardBg: "hover:bg-emerald-950/20" },
+  shock:         { label: "Шоковый факт",         emoji: "💀", color: "text-red-400",       headerBg: "bg-red-950/60 border-red-500/40",         border: "border-red-900/40",       selectedBorder: "border-red-400 ring-1 ring-red-400/30 bg-red-950/30",           cardBg: "hover:bg-red-950/20" },
+  hero:          { label: "Герой",                emoji: "⚡", color: "text-blue-400",      headerBg: "bg-blue-950/60 border-blue-500/40",       border: "border-blue-900/40",      selectedBorder: "border-blue-400 ring-1 ring-blue-400/30 bg-blue-950/30",        cardBg: "hover:bg-blue-950/20" },
+  mystery:       { label: "Загадка",              emoji: "👁",  color: "text-purple-400",    headerBg: "bg-purple-950/60 border-purple-500/40",   border: "border-purple-900/40",    selectedBorder: "border-purple-400 ring-1 ring-purple-400/30 bg-purple-950/30",  cardBg: "hover:bg-purple-950/20" },
+  triumph:       { label: "Триумф",               emoji: "🏆", color: "text-amber-400",     headerBg: "bg-amber-950/60 border-amber-500/40",     border: "border-amber-900/40",     selectedBorder: "border-amber-400 ring-1 ring-amber-400/30 bg-amber-950/30",     cardBg: "hover:bg-amber-950/20" },
+  dark_power:    { label: "Тёмная власть",        emoji: "👁️", color: "text-orange-400",   headerBg: "bg-orange-950/60 border-orange-500/40",   border: "border-orange-900/40",    selectedBorder: "border-orange-400 ring-1 ring-orange-400/30 bg-orange-950/30",  cardBg: "hover:bg-orange-950/20" },
+  ancient:       { label: "Древний мир",          emoji: "🏛",  color: "text-yellow-400",    headerBg: "bg-yellow-950/60 border-yellow-500/40",   border: "border-yellow-900/40",    selectedBorder: "border-yellow-400 ring-1 ring-yellow-400/30 bg-yellow-950/30",  cardBg: "hover:bg-yellow-950/20" },
 };
 
-const COLUMN_ORDER = ["shock", "hero", "mystery", "absurd", "triumph", "dark_power", "ancient", "sacred", "wonder"] as const;
+const COLUMN_ORDER = ["russia_dark", "russia_hero", "sacred", "dark_system", "dark_everyday", "conspiracy", "world_hero", "wonder", "absurd"] as const;
 
 export function TopicSelector({ onSelect, onSelectBatch }: TopicSelectorProps) {
   const { toast } = useToast();
