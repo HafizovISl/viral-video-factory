@@ -7776,13 +7776,16 @@ async function assembleZvezdyVideoProcess(projectId: number, audioPath: string) 
 
     const timings = project.timings as any;
     const videoUrls = (project.videos as string[]) || [];
-    const frames = timings?.frames || [];
+    const timingFrames = timings?.frames || [];
 
-    // Simple sequential assembly: if no timing frames, use equal durations
-    const assemblyFrames = frames.length > 0 ? frames : videoUrls.map((_: any, i: number) => ({
-      frameNumber: i + 1,
-      duration: 5,
-    }));
+    // Build per-clip durations from Whisper timings, fallback to 5s
+    const clipDurations: number[] = videoUrls.map((_: any, i: number) => {
+      const frame = timingFrames[i];
+      if (frame && frame.duration && frame.duration > 0) {
+        return Math.max(2, Math.min(12, frame.duration));
+      }
+      return 5;
+    });
 
     await storage.updateZvezdyProductionStatus(projectId, {
       progress: 5,
@@ -7790,11 +7793,11 @@ async function assembleZvezdyVideoProcess(projectId: number, audioPath: string) 
     });
 
     // Download all video clips
-    const clipPaths: string[] = [];
+    const rawClipPaths: string[] = [];
     for (let i = 0; i < videoUrls.length; i++) {
       const videoUrl = videoUrls[i];
       if (!videoUrl || videoUrl.startsWith("error:")) {
-        clipPaths.push("");
+        rawClipPaths.push("");
         continue;
       }
       const clipPath = path.join(tempDir, `clip_${i}.mp4`);
@@ -7804,33 +7807,59 @@ async function assembleZvezdyVideoProcess(projectId: number, audioPath: string) 
         if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
         const buffer = Buffer.from(await resp.arrayBuffer());
         fs.writeFileSync(clipPath, buffer);
-        clipPaths.push(clipPath);
+        rawClipPaths.push(clipPath);
       } catch (err: any) {
         console.warn(`[ZvezdyAssemble] clip ${i} download failed: ${err.message}`);
-        clipPaths.push("");
+        rawClipPaths.push("");
       }
     }
 
-    await storage.updateZvezdyProductionStatus(projectId, { progress: 30, currentStep: "Сборка финального видео..." });
+    await storage.updateZvezdyProductionStatus(projectId, { progress: 30, currentStep: "Обрезка клипов по таймингам..." });
+
+    // Trim each clip to its Whisper-derived duration
+    const trimmedPaths: string[] = [];
+    const validIndices: number[] = rawClipPaths.map((p, i) => p ? i : -1).filter(i => i >= 0);
+
+    for (const i of validIndices) {
+      const dur = clipDurations[i];
+      const trimmedPath = path.join(tempDir, `trimmed_${i}.mp4`);
+      await new Promise<void>((resolve, reject) => {
+        ffmpeg(rawClipPaths[i])
+          .inputOptions(["-ss", "0"])
+          .duration(dur)
+          .outputOptions([
+            "-c:v", "libx264", "-preset", "fast", "-crf", "23",
+            "-pix_fmt", "yuv420p", "-an",
+            "-vf", "scale=1080:1920:force_original_aspect_ratio=decrease,pad=1080:1920:(ow-iw)/2:(oh-ih)/2",
+          ])
+          .output(trimmedPath)
+          .on("end", () => { trimmedPaths.push(trimmedPath); resolve(); })
+          .on("error", (err) => { console.warn(`[ZvezdyAssemble] trim ${i} failed: ${err.message}`); trimmedPaths.push(rawClipPaths[i]); resolve(); })
+          .run();
+      });
+      await storage.updateZvezdyProductionStatus(projectId, {
+        progress: 30 + Math.round((trimmedPaths.length / validIndices.length) * 30),
+        currentStep: `Обрезка ${trimmedPaths.length}/${validIndices.length} клипов...`,
+      });
+    }
+
+    if (trimmedPaths.length === 0) throw new Error("No valid clips to assemble");
+
+    await storage.updateZvezdyProductionStatus(projectId, { progress: 65, currentStep: "Сборка финального видео..." });
 
     const finalPath = path.join(tempDir, "final.mp4");
-    const validClipPaths = clipPaths.filter(Boolean);
-
-    if (validClipPaths.length === 0) throw new Error("No valid clips to assemble");
-
-    // Build ffmpeg concat
     const listPath = path.join(tempDir, "concat.txt");
-    const listContent = validClipPaths.map(p => `file '${p}'`).join("\n");
-    fs.writeFileSync(listPath, listContent);
+    fs.writeFileSync(listPath, trimmedPaths.map(p => `file '${p}'`).join("\n"));
 
     await new Promise<void>((resolve, reject) => {
-      const cmd = ffmpeg();
-      cmd
+      ffmpeg()
         .input(listPath)
         .inputOptions(["-f", "concat", "-safe", "0"])
         .input(audioPath)
-        .outputOptions(["-c:v", "libx264", "-preset", "fast", "-crf", "23", "-pix_fmt", "yuv420p",
-          "-c:a", "aac", "-b:a", "192k", "-shortest", "-movflags", "+faststart"])
+        .outputOptions([
+          "-c:v", "libx264", "-preset", "fast", "-crf", "23", "-pix_fmt", "yuv420p",
+          "-c:a", "aac", "-b:a", "192k", "-shortest", "-movflags", "+faststart",
+        ])
         .output(finalPath)
         .on("end", resolve)
         .on("error", reject)
@@ -7851,7 +7880,7 @@ async function assembleZvezdyVideoProcess(projectId: number, audioPath: string) 
       progress: 100,
       currentStep: `Готово! ${fileSizeMB} MB`,
     });
-    console.log(`[ZvezdyAssemble] Done: ${gcsVideoUrl}`);
+    console.log(`[ZvezdyAssemble] Done: ${gcsVideoUrl} (${timingFrames.length > 0 ? "Whisper timings" : "default durations"})`);
   } catch (e: any) {
     try { fs.rmSync(tempDir, { recursive: true }); } catch {}
     console.error("[ZvezdyAssemble] Error:", e);

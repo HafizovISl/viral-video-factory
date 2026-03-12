@@ -3,7 +3,8 @@ import { useParams } from "wouter";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import {
   Star, User, Image as ImageIcon, Video, Music, Download, Loader2,
-  ChevronDown, ChevronUp, Play, CheckCircle, AlertCircle, RefreshCw, Trash2
+  ChevronDown, ChevronUp, Play, CheckCircle, AlertCircle, RefreshCw,
+  Mic, Copy, Clock
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -16,11 +17,11 @@ import type { ZvezdyProject, ZvezdyProductionStatus } from "@shared/schema";
 const STATUS_LABELS: Record<string, string> = {
   draft: "Черновик",
   scenario_ready: "Сценарий готов",
+  timings_ready: "Тайминги готовы",
   images_generating: "Генерация кадров...",
   images_ready: "Кадры готовы",
   videos_generating: "Анимация клипов...",
   videos_ready: "Клипы готовы",
-  timings_ready: "Тайминги готовы",
   assembling: "Сборка...",
   completed: "Готово!",
   error: "Ошибка",
@@ -44,9 +45,12 @@ export default function ZvezdyProjectDetail() {
   const projectId = parseInt(id);
   const { toast } = useToast();
   const queryClient = useQueryClient();
-  const audioInputRef = useRef<HTMLInputElement>(null);
-  const [audioFile, setAudioFile] = useState<File | null>(null);
+  const timingsAudioRef = useRef<HTMLInputElement>(null);
+  const assembleAudioRef = useRef<HTMLInputElement>(null);
+  const [timingsAudioFile, setTimingsAudioFile] = useState<File | null>(null);
+  const [assembleAudioFile, setAssembleAudioFile] = useState<File | null>(null);
   const [scenarioExpanded, setScenarioExpanded] = useState(false);
+  const [timingsExpanded, setTimingsExpanded] = useState(false);
 
   const { data: project, isLoading, refetch: refetchProject } = useQuery<ZvezdyProject>({
     queryKey: ["/api/zvezdy/projects", projectId],
@@ -69,6 +73,29 @@ export default function ZvezdyProjectDetail() {
       queryClient.invalidateQueries({ queryKey: ["/api/zvezdy/projects", projectId] });
     }
   }, [isGenerating, projectId, queryClient]);
+
+  const timingsMutation = useMutation({
+    mutationFn: async () => {
+      if (!timingsAudioFile) throw new Error("Аудио не выбрано");
+      const formData = new FormData();
+      formData.append("audio", timingsAudioFile);
+      const res = await fetch(`/api/zvezdy/projects/${projectId}/generate-timings`, {
+        method: "POST",
+        body: formData,
+      });
+      if (!res.ok) {
+        const err = await res.json();
+        throw new Error(err.message || "Ошибка анализа таймингов");
+      }
+      return res.json();
+    },
+    onSuccess: () => {
+      toast({ title: "Тайминги получены — теперь генерируйте кадры" });
+      refetchProject();
+      queryClient.invalidateQueries({ queryKey: ["/api/zvezdy/projects", projectId] });
+    },
+    onError: (e: any) => toast({ title: "Ошибка", description: e.message, variant: "destructive" }),
+  });
 
   const generateImagesMutation = useMutation({
     mutationFn: async () => {
@@ -96,9 +123,8 @@ export default function ZvezdyProjectDetail() {
 
   const assembleMutation = useMutation({
     mutationFn: async () => {
-      if (!audioFile) throw new Error("Аудио не выбрано");
       const formData = new FormData();
-      formData.append("audio", audioFile);
+      if (assembleAudioFile) formData.append("audio", assembleAudioFile);
       const res = await fetch(`/api/zvezdy/projects/${projectId}/assemble`, {
         method: "POST",
         body: formData,
@@ -154,11 +180,18 @@ export default function ZvezdyProjectDetail() {
 
   const scenario = project.scenario as any;
   const scenes = scenario?.scenes || [];
+  const timings = project.timings as any;
+  const timingFrames = timings?.frames || [];
   const images = (project.images as string[]) || [];
   const videos = (project.videos as string[]) || [];
+  const hasTimings = project.status !== "scenario_ready" && project.status !== "draft";
   const hasImages = images.some(u => u && u.startsWith("http"));
   const hasVideos = videos.some(v => v && v.startsWith("http"));
+  const hasAudioSaved = !!project.audio;
   const statusLabel = STATUS_LABELS[project.status] || project.status;
+
+  // Full voiceover text for copying to ElevenLabs
+  const voiceoverText = scenes.map((s: any) => s.voiceover_text || "").filter(Boolean).join(" ");
 
   return (
     <div className="p-6 max-w-4xl mx-auto space-y-6">
@@ -246,6 +279,9 @@ export default function ZvezdyProjectDetail() {
                     <div className="flex items-center gap-2 mb-1.5">
                       <Badge variant="outline" className="text-xs">Кадр {i + 1}</Badge>
                       <span className="text-xs text-muted-foreground">{scene.duration}с</span>
+                      {timingFrames[i] && (
+                        <span className="text-xs text-primary">→ {timingFrames[i].duration?.toFixed(1)}с (Whisper)</span>
+                      )}
                     </div>
                     <p className="text-sm">{scene.voiceover_text}</p>
                     {scene.image_prompt && (
@@ -259,15 +295,161 @@ export default function ZvezdyProjectDetail() {
         </Card>
       )}
 
-      {/* Step 1: Generate Images */}
+      {/* Step 1: Timings */}
       <Card className={`border-border/60 ${project.status === "scenario_ready" ? "border-primary/40" : ""}`}>
+        <CardContent className="p-4">
+          <div className="flex items-center gap-2 mb-3">
+            <div className={`flex h-7 w-7 items-center justify-center rounded-full text-xs font-bold ${
+              hasTimings ? "bg-green-500/20 text-green-400" : "bg-primary/20 text-primary"
+            }`}>
+              {hasTimings ? <CheckCircle className="h-4 w-4" /> : "1"}
+            </div>
+            <div>
+              <span className="text-sm font-medium">Тайминги (Whisper)</span>
+              <div className="text-xs text-muted-foreground">
+                {hasTimings
+                  ? `Проанализировано ${timingFrames.length} сцен · ${timings?.totalDuration?.toFixed(1)}с`
+                  : "Озвучьте сценарий в ElevenLabs и загрузите MP3"}
+              </div>
+            </div>
+            {hasTimings && timingFrames.length > 0 && (
+              <Button
+                variant="ghost"
+                size="sm"
+                className="ml-auto"
+                onClick={() => setTimingsExpanded(!timingsExpanded)}
+                data-testid="button-zvezdy-toggle-timings"
+              >
+                {timingsExpanded ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
+              </Button>
+            )}
+          </div>
+
+          {!hasTimings && (
+            <div className="space-y-3">
+              <div className="rounded-lg bg-muted/30 border border-border/40 p-3 text-xs text-muted-foreground space-y-1">
+                <p className="font-medium text-foreground">Инструкция:</p>
+                <p>1. Скопируйте текст озвучки ниже</p>
+                <p>2. Озвучьте в ElevenLabs своим голосом</p>
+                <p>3. Скачайте MP3 файл</p>
+                <p>4. Загрузите сюда для анализа таймингов</p>
+              </div>
+
+              {voiceoverText && (
+                <div className="rounded-lg bg-muted/20 border border-border/40 p-3 space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-medium text-muted-foreground">Текст озвучки ({scenes.length} сцен)</span>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      className="h-6 px-2 text-xs"
+                      onClick={() => {
+                        navigator.clipboard.writeText(voiceoverText);
+                        toast({ title: "Текст скопирован!" });
+                      }}
+                      data-testid="button-zvezdy-copy-voiceover"
+                    >
+                      <Copy className="h-3 w-3 mr-1" />
+                      Копировать
+                    </Button>
+                  </div>
+                  <p className="text-xs text-muted-foreground leading-relaxed line-clamp-4">{voiceoverText}</p>
+                </div>
+              )}
+
+              <div className="flex items-center gap-2">
+                <input
+                  ref={timingsAudioRef}
+                  type="file"
+                  accept="audio/*"
+                  className="hidden"
+                  onChange={e => setTimingsAudioFile(e.target.files?.[0] || null)}
+                />
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => timingsAudioRef.current?.click()}
+                  data-testid="button-zvezdy-select-timings-audio"
+                >
+                  <Music className="h-3.5 w-3.5 mr-1.5" />
+                  {timingsAudioFile ? timingsAudioFile.name : "Загрузить MP3 из ElevenLabs"}
+                </Button>
+
+                <Button
+                  size="sm"
+                  onClick={() => timingsMutation.mutate()}
+                  disabled={timingsMutation.isPending || !timingsAudioFile || !scenario}
+                  data-testid="button-zvezdy-analyze-timings"
+                >
+                  {timingsMutation.isPending ? (
+                    <><Loader2 className="h-3 w-3 mr-1.5 animate-spin" />Анализирую...</>
+                  ) : (
+                    <><Mic className="h-3 w-3 mr-1.5" />Анализировать тайминги</>
+                  )}
+                </Button>
+              </div>
+            </div>
+          )}
+
+          {hasTimings && timingsExpanded && timingFrames.length > 0 && (
+            <div className="mt-3 space-y-1.5">
+              {timingFrames.map((frame: any, i: number) => (
+                <div key={i} className="flex items-center gap-2 text-xs">
+                  <Badge variant="outline" className="shrink-0">Сцена {frame.frameNumber || i + 1}</Badge>
+                  <Clock className="h-3 w-3 text-muted-foreground shrink-0" />
+                  <span className="text-muted-foreground">{frame.start?.toFixed(1)}с → {frame.end?.toFixed(1)}с</span>
+                  <span className="text-primary font-medium">{frame.duration?.toFixed(1)}с</span>
+                  <span className="text-muted-foreground line-clamp-1 flex-1">{frame.text}</span>
+                </div>
+              ))}
+            </div>
+          )}
+
+          {hasTimings && (
+            <div className="mt-3 flex items-center gap-2">
+              <input
+                ref={timingsAudioRef}
+                type="file"
+                accept="audio/*"
+                className="hidden"
+                onChange={e => setTimingsAudioFile(e.target.files?.[0] || null)}
+              />
+              <Button
+                variant="ghost"
+                size="sm"
+                className="text-xs h-7"
+                onClick={() => timingsAudioRef.current?.click()}
+                data-testid="button-zvezdy-reselect-timings-audio"
+              >
+                {timingsAudioFile ? timingsAudioFile.name : "Перезаписать аудио"}
+              </Button>
+              {timingsAudioFile && (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className="text-xs h-7"
+                  onClick={() => timingsMutation.mutate()}
+                  disabled={timingsMutation.isPending}
+                  data-testid="button-zvezdy-reanalyze-timings"
+                >
+                  {timingsMutation.isPending ? <Loader2 className="h-3 w-3 animate-spin" /> : <RefreshCw className="h-3 w-3 mr-1" />}
+                  Перепроверить
+                </Button>
+              )}
+            </div>
+          )}
+        </CardContent>
+      </Card>
+
+      {/* Step 2: Generate Images */}
+      <Card className={`border-border/60 ${project.status === "timings_ready" ? "border-primary/40" : ""}`}>
         <CardContent className="p-4">
           <div className="flex items-center justify-between mb-3">
             <div className="flex items-center gap-2">
               <div className={`flex h-7 w-7 items-center justify-center rounded-full text-xs font-bold ${
-                hasImages ? "bg-green-500/20 text-green-400" : "bg-primary/20 text-primary"
+                hasImages ? "bg-green-500/20 text-green-400" : "bg-muted/40 text-muted-foreground"
               }`}>
-                {hasImages ? <CheckCircle className="h-4 w-4" /> : "1"}
+                {hasImages ? <CheckCircle className="h-4 w-4" /> : "2"}
               </div>
               <div>
                 <span className="text-sm font-medium">Генерация изображений</span>
@@ -278,7 +460,7 @@ export default function ZvezdyProjectDetail() {
             </div>
             <Button
               onClick={() => generateImagesMutation.mutate()}
-              disabled={generateImagesMutation.isPending || isGenerating || !scenario}
+              disabled={generateImagesMutation.isPending || isGenerating || !scenario || !hasTimings}
               size="sm"
               data-testid="button-zvezdy-generate-images"
             >
@@ -291,6 +473,10 @@ export default function ZvezdyProjectDetail() {
               )}
             </Button>
           </div>
+
+          {!hasTimings && !hasImages && (
+            <p className="text-xs text-muted-foreground">Сначала выполните анализ таймингов (шаг 1)</p>
+          )}
 
           {hasImages && (
             <div className="grid grid-cols-4 sm:grid-cols-6 gap-2">
@@ -317,7 +503,7 @@ export default function ZvezdyProjectDetail() {
         </CardContent>
       </Card>
 
-      {/* Step 2: Generate Videos */}
+      {/* Step 3: Generate Videos */}
       <Card className={`border-border/60 ${project.status === "images_ready" ? "border-primary/40" : ""}`}>
         <CardContent className="p-4">
           <div className="flex items-center justify-between mb-3">
@@ -325,7 +511,7 @@ export default function ZvezdyProjectDetail() {
               <div className={`flex h-7 w-7 items-center justify-center rounded-full text-xs font-bold ${
                 hasVideos ? "bg-green-500/20 text-green-400" : "bg-muted/40 text-muted-foreground"
               }`}>
-                {hasVideos ? <CheckCircle className="h-4 w-4" /> : "2"}
+                {hasVideos ? <CheckCircle className="h-4 w-4" /> : "3"}
               </div>
               <span className="text-sm font-medium">Анимация клипов</span>
             </div>
@@ -378,41 +564,51 @@ export default function ZvezdyProjectDetail() {
         </CardContent>
       </Card>
 
-      {/* Step 3: Assemble */}
+      {/* Step 4: Assemble */}
       <Card className={`border-border/60 ${project.status === "videos_ready" ? "border-primary/40" : ""}`}>
         <CardContent className="p-4">
           <div className="flex items-center gap-2 mb-3">
             <div className={`flex h-7 w-7 items-center justify-center rounded-full text-xs font-bold ${
               project.status === "completed" ? "bg-green-500/20 text-green-400" : "bg-muted/40 text-muted-foreground"
             }`}>
-              {project.status === "completed" ? <CheckCircle className="h-4 w-4" /> : "3"}
+              {project.status === "completed" ? <CheckCircle className="h-4 w-4" /> : "4"}
             </div>
-            <span className="text-sm font-medium">Сборка видео с аудио</span>
+            <div>
+              <span className="text-sm font-medium">Сборка видео с аудио</span>
+              {hasAudioSaved && (
+                <div className="text-xs text-green-400">Аудио из шага 1 сохранено</div>
+              )}
+            </div>
           </div>
 
           <div className="space-y-3">
-            <div>
+            {!hasAudioSaved && (
+              <div className="text-xs text-amber-400">
+                Аудио не сохранено — загрузите MP3 здесь или повторите шаг 1
+              </div>
+            )}
+            <div className="flex items-center gap-2">
               <input
-                ref={audioInputRef}
+                ref={assembleAudioRef}
                 type="file"
                 accept="audio/*"
                 className="hidden"
-                onChange={e => setAudioFile(e.target.files?.[0] || null)}
+                onChange={e => setAssembleAudioFile(e.target.files?.[0] || null)}
               />
               <Button
                 variant="outline"
                 size="sm"
-                onClick={() => audioInputRef.current?.click()}
+                onClick={() => assembleAudioRef.current?.click()}
                 data-testid="button-zvezdy-select-audio"
               >
                 <Music className="h-3.5 w-3.5 mr-1.5" />
-                {audioFile ? audioFile.name : "Выбрать аудио (MP3)"}
+                {assembleAudioFile ? assembleAudioFile.name : hasAudioSaved ? "Заменить аудио (опционально)" : "Выбрать аудио (MP3)"}
               </Button>
             </div>
 
             <Button
               onClick={() => assembleMutation.mutate()}
-              disabled={assembleMutation.isPending || isGenerating || !hasVideos || !audioFile}
+              disabled={assembleMutation.isPending || isGenerating || !hasVideos || (!hasAudioSaved && !assembleAudioFile)}
               size="sm"
               data-testid="button-zvezdy-assemble"
             >
