@@ -5440,7 +5440,14 @@ ${project!.celebritySlug ? `Wikipedia: ${project!.celebritySlug}` : ""}
 
       let audioPath = "";
       if (req.file) {
-        audioPath = req.file.path;
+        // Rename temp file with proper extension so Whisper recognizes format
+        const ext = path.extname(req.file.originalname) || ".mp3";
+        const uploadsDir = path.join(process.cwd(), "uploads");
+        if (!fs.existsSync(uploadsDir)) fs.mkdirSync(uploadsDir, { recursive: true });
+        const newPath = path.join(uploadsDir, `zvezdy_${id}_audio${ext}`);
+        fs.copyFileSync(req.file.path, newPath);
+        try { fs.unlinkSync(req.file.path); } catch {}
+        audioPath = newPath;
         await storage.updateZvezdyProject(id, { audio: audioPath });
       } else if (project.audio) {
         audioPath = project.audio;
