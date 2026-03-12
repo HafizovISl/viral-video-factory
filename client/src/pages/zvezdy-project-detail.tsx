@@ -353,7 +353,7 @@ export default function ZvezdyProjectDetail() {
                       Копировать
                     </Button>
                   </div>
-                  <p className="text-xs text-muted-foreground leading-relaxed line-clamp-4">{voiceoverText}</p>
+                  <div className="text-xs text-muted-foreground leading-relaxed max-h-36 overflow-y-auto pr-1 whitespace-pre-wrap">{voiceoverText}</div>
                 </div>
               )}
 

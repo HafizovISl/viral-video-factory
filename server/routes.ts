@@ -418,25 +418,27 @@ function hardTruncateScenario(scenarioData: any, maxWords: number): any {
 
 async function compressScenarioToLimit(scenarioData: any, label: string): Promise<any> {
   const totalWords = countScenarioWords(scenarioData);
-  if (totalWords <= 160) return scenarioData;
+  // Allow up to 220 words (≈80-90s video at 2.5 words/sec)
+  const MAX_WORDS = 220;
+  if (totalWords <= MAX_WORDS) return scenarioData;
 
-  console.log(`[${label}] ${totalWords} words > 160, compressing to ~150...`);
+  console.log(`[${label}] ${totalWords} words > ${MAX_WORDS}, compressing to ~200...`);
 
   const makePrompt = (data: any, words: number) =>
-    `Вот сценарий видео. Суммарно в voiceover_text — ${words} слов. НУЖНО 150 СЛОВ МАКСИМУМ.
+    `Вот сценарий видео. Суммарно в voiceover_text — ${words} слов. НУЖНО 200 СЛОВ МАКСИМУМ.
 
-ЗАДАЧА: Сократи до 150 слов максимум по всем voiceover_text вместе.
+ЗАДАЧА: Сократи до 200 слов максимум по всем voiceover_text вместе.
 
 ПРАВИЛА:
 1. Сохрани хук (первые 1-2 кадра) — без изменений
 2. Финал ОБЯЗАН быть сильным утверждением или образом — НЕ вопросом!
 3. Убери лишние кадры-повторы в конце (часто 3-5 похожих финальных кадров — оставь 1-2)
 4. Объединяй похожие кадры в один более ёмкий
-5. Каждое предложение — максимум 15 слов
+5. Каждое предложение — максимум 20 слов
 6. Убирай вводные фразы ("И вот", "Но тут", "В итоге") — они занимают место
-7. Каждый кадр МИНИМУМ 5 слов
+7. Каждый кадр МИНИМУМ 8 слов, МАКСИМУМ 25 слов — законченная мысль
 
-ВАЖНО: 150 слов = ровно 1 минута 10 секунд видео. Это идеал.
+ВАЖНО: 200 слов = примерно 80 секунд видео. Это идеал.
 Верни ТОЛЬКО чистый JSON без markdown, начни сразу с {.
 
 СЦЕНАРИЙ:
@@ -5056,7 +5058,8 @@ ${celebritySlug ? `Wikipedia: ${celebritySlug}` : ""}
 2. В каждом image_prompt обязательно указывай: "${celeb}, [описание сцены]" — для сохранения лица.
 3. Первые 5 слов voiceover_text первого кадра = крюк-парадокс (не начинай с имени/даты).
 4. Верни ТОЛЬКО чистый JSON без markdown. Начни с {.
-5. ⚠️ ЖЁСТКИЙ ЛИМИТ: СУММА ВСЕХ voiceover_text = МАКСИМУМ 130 СЛОВ.
+5. ⚠️ ЛИМИТ: СУММА ВСЕХ voiceover_text = МАКСИМУМ 200 СЛОВ (примерно 20-22 слова на сцену при 80-90 секундах).
+6. Каждая сцена должна иметь ЗАКОНЧЕННОЕ предложение — не обрывай текст на середине мысли.
 
 Формат JSON — точно как в системном промпте.`;
 
@@ -5283,7 +5286,8 @@ ${project!.celebritySlug ? `Wikipedia: ${project!.celebritySlug}` : ""}
 2. В каждом image_prompt обязательно указывай: "${celeb}, [описание сцены]" — для сохранения лица.
 3. Первые 5 слов voiceover_text первого кадра = крюк-парадокс (не начинай с имени/даты).
 4. Верни ТОЛЬКО чистый JSON без markdown. Начни с {.
-5. ⚠️ ЖЁСТКИЙ ЛИМИТ: СУММА ВСЕХ voiceover_text = МАКСИМУМ 130 СЛОВ.
+5. ⚠️ ЛИМИТ: СУММА ВСЕХ voiceover_text = МАКСИМУМ 200 СЛОВ (примерно 20-22 слова на сцену при 80-90 секундах).
+6. Каждая сцена должна иметь ЗАКОНЧЕННОЕ предложение — не обрывай текст на середине мысли.
 
 Формат JSON — точно как в системном промпте.`;
 
@@ -7585,17 +7589,45 @@ async function generateZvezdyImagesProcess(projectId: number) {
         const onNbTaskCreated = (tid: string) => {
           if (!nbTaskSaved) { nbTaskSaved = true; saveTaskId(i, tid, "nb").catch(() => {}); }
         };
+        let activeRefImages = [...validatedNbRefImages];
         for (let attempt = 0; attempt <= MAX_RETRIES; attempt++) {
           if (isCancelled()) return;
           try {
-            const url = await generateImage(prompt, "9:16", validatedNbRefImages, onNbTaskCreated);
+            const url = await generateImage(prompt, "9:16", activeRefImages, onNbTaskCreated);
             images[i] = url;
-            console.log(`[ZvezdyNB ${i + 1}/${totalScenes}] ✓ Done (attempt ${attempt})`);
+            console.log(`[ZvezdyNB ${i + 1}/${totalScenes}] ✓ Done (attempt ${attempt}${activeRefImages.length === 0 ? ", no ref" : ""})`);
             break;
           } catch (err: any) {
+            // If celebrity reference image causes a download/content error, retry without it
+            const isRefError = activeRefImages.length > 0 && (
+              err.message?.includes("failed to download") ||
+              err.message?.includes("get file base64") ||
+              err.message?.includes("image_input") ||
+              err.message?.includes("reference") ||
+              err.message?.includes("E005") ||
+              err.message?.includes("CONTENT_FLAGGED")
+            );
+            if (isRefError) {
+              console.warn(`[ZvezdyNB ${i + 1}/${totalScenes}] Reference caused error (${err.message.slice(0, 60)}), retrying without ref...`);
+              activeRefImages = [];
+              // Don't count this as an attempt
+              attempt--;
+              continue;
+            }
             console.warn(`[ZvezdyNB ${i + 1}/${totalScenes}] attempt ${attempt} failed: ${err.message}`);
             if (attempt === MAX_RETRIES) {
-              images[i] = `error:${err.message.slice(0, 80)}`;
+              // Last resort: try without any reference
+              if (activeRefImages.length > 0) {
+                try {
+                  const url = await generateImage(prompt, "9:16", []);
+                  images[i] = url;
+                  console.log(`[ZvezdyNB ${i + 1}/${totalScenes}] ✓ Done (no-ref fallback)`);
+                } catch (fbErr: any) {
+                  images[i] = `error:${fbErr.message.slice(0, 80)}`;
+                }
+              } else {
+                images[i] = `error:${err.message.slice(0, 80)}`;
+              }
             } else {
               await new Promise(r => setTimeout(r, 5000));
             }
