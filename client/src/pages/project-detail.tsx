@@ -619,6 +619,7 @@ function WhisperUploadSection({ projectId }: { projectId: number }) {
           accept="audio/*,.mp3,.wav,.m4a"
           className="hidden"
           onChange={handleUpload}
+          onClick={(e) => { (e.target as HTMLInputElement).value = ""; }}
           data-testid="input-audio-upload"
         />
 
@@ -639,9 +640,20 @@ function WhisperUploadSection({ projectId }: { projectId: number }) {
           </Button>
         ) : (
           <div className="flex flex-col gap-3">
-            <div className="flex items-center gap-2 text-sm text-green-500">
-              <CheckCircle2 className="h-4 w-4" />
-              <span data-testid="text-file-uploaded">Файл загружен: {fileName}</span>
+            <div className="flex items-center gap-2 text-sm">
+              <CheckCircle2 className="h-4 w-4 text-green-500 shrink-0" />
+              <span data-testid="text-file-uploaded" className="text-green-500 truncate flex-1">{fileName}</span>
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => fileInputRef.current?.click()}
+                disabled={uploading || processing}
+                className="text-xs text-muted-foreground hover:text-foreground shrink-0 h-7 px-2"
+                data-testid="button-replace-audio"
+              >
+                <RefreshCw className="h-3 w-3 mr-1" />
+                Заменить
+              </Button>
             </div>
             <Button
               onClick={handleProcess}
