@@ -5086,8 +5086,9 @@ ${presetsText}
   app.post("/api/zvezdy/create-project", async (req, res) => {
     let project: any = null;
     try {
-      const { topic, celebrityName, celebritySlug, celebrityPhotoUrl, imageGenerator, mjSpeed } = req.body;
+      const { topic, celebrityName, celebritySlug, celebrityPhotoUrl: rawPhotoUrl, imageGenerator, mjSpeed } = req.body;
       if (!topic) return res.status(400).json({ message: "topic required" });
+      const celebrityPhotoUrl = rawPhotoUrl ? buildCelebrityProxyUrl(rawPhotoUrl) : rawPhotoUrl;
 
       project = await storage.createZvezdyProject({
         topic,
@@ -5233,10 +5234,36 @@ ${celebritySlug ? `Wikipedia: ${celebritySlug}` : ""}
   const celebrityPhotoCache = new Map<string, { buffer: Buffer; contentType: string; fetchedAt: number }>();
   const CELEBRITY_PHOTO_CACHE_TTL = 30 * 60 * 1000;
 
+  function buildCelebrityProxyUrl(rawUrl: string): string {
+    if (!rawUrl || rawUrl.includes("/api/zvezdy/celebrity-photo-proxy")) return rawUrl;
+    try {
+      const host = new URL(rawUrl).hostname;
+      if (!ALLOWED_PROXY_HOSTS.includes(host)) return rawUrl;
+    } catch { return rawUrl; }
+    return `${getServerBaseUrl()}/api/zvezdy/celebrity-photo-proxy?url=${encodeURIComponent(rawUrl)}`;
+  }
+
+  const ALLOWED_PROXY_HOSTS = [
+    "upload.wikimedia.org",
+    "commons.wikimedia.org",
+    "en.wikipedia.org",
+    "ru.wikipedia.org",
+  ];
+
   app.get("/api/zvezdy/celebrity-photo-proxy", async (req, res) => {
     try {
       const url = req.query.url as string;
-      if (!url || !url.startsWith("http")) return res.status(400).json({ message: "url required" });
+      if (!url || !url.startsWith("https://")) return res.status(400).json({ message: "https url required" });
+
+      let parsedHost: string;
+      try {
+        parsedHost = new URL(url).hostname;
+      } catch {
+        return res.status(400).json({ message: "invalid url" });
+      }
+      if (!ALLOWED_PROXY_HOSTS.includes(parsedHost)) {
+        return res.status(403).json({ message: `Host not allowed: ${parsedHost}` });
+      }
 
       const cached = celebrityPhotoCache.get(url);
       if (cached && Date.now() - cached.fetchedAt < CELEBRITY_PHOTO_CACHE_TTL) {
@@ -5358,7 +5385,8 @@ ${celebritySlug ? `Wikipedia: ${celebritySlug}` : ""}
     let project: any = null;
     try {
       // create or get existing project
-      const { topic, celebrityName, celebritySlug, celebrityPhotoUrl, imageGenerator, mjSpeed } = req.body;
+      const { topic, celebrityName, celebritySlug, celebrityPhotoUrl: rawPhotoUrl2, imageGenerator, mjSpeed } = req.body;
+      const celebrityPhotoUrl = rawPhotoUrl2 ? buildCelebrityProxyUrl(rawPhotoUrl2) : rawPhotoUrl2;
 
       if (isNaN(id)) {
         // new project: topic required
@@ -5654,7 +5682,8 @@ ${project!.celebritySlug ? `Wikipedia: ${project!.celebritySlug}` : ""}
   app.patch("/api/zvezdy/projects/:id/celebrity", async (req, res) => {
     try {
       const id = parseInt(req.params.id);
-      const { celebrityName, celebritySlug, celebrityPhotoUrl } = req.body;
+      const { celebrityName, celebritySlug, celebrityPhotoUrl: rawPhotoUrl3 } = req.body;
+      const celebrityPhotoUrl = rawPhotoUrl3 ? buildCelebrityProxyUrl(rawPhotoUrl3) : rawPhotoUrl3;
       const updated = await storage.updateZvezdyProject(id, { celebrityName, celebritySlug, celebrityPhotoUrl });
       res.json(updated);
     } catch (e: any) { res.status(500).json({ message: e.message }); }
@@ -7820,7 +7849,8 @@ async function generateZvezdyImagesProcess(projectId: number, forceAll: boolean 
             );
             if (isRefError) {
               refLostCount++;
-              console.warn(`[ZvezdyNB ${i + 1}/${totalScenes}] Reference caused error (${err.message.slice(0, 120)}), retrying without ref... (refLost: ${refLostCount}/${totalScenes})`);
+              console.warn(`[ZvezdyNB ${i + 1}/${totalScenes}] Reference URL failed: ${activeRefImages[0]?.slice(0, 150)}`);
+              console.warn(`[ZvezdyNB ${i + 1}/${totalScenes}] Error: ${err.message.slice(0, 200)}, retrying without ref (refLost: ${refLostCount}/${totalScenes})`);
               activeRefImages = [];
               attempt--;
               continue;
