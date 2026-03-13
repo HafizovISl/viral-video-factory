@@ -5114,17 +5114,24 @@ ${celebritySlug ? `Wikipedia: ${celebritySlug}` : ""}
 
 ТРЕБОВАНИЯ:
 1. Только РЕАЛЬНЫЕ задокументированные факты. Если не уверен — не пиши.
-2. image_prompt: Опиши КРАТКО ВНЕШНОСТЬ ЧЕЛОВЕКА (цвет и длина волос, примерная одежда под сцену) + СЦЕНУ/ОБСТАНОВКУ. НЕ используй имя знаменитости — только внешность. Фото лица передаётся как reference. Стиль: "cinematic photography, realistic, 4K HDR, dramatic lighting". СТРОГО ЗАПРЕЩЕНЫ слова: prison, jail, courthouse, court, arrest, drug, alcohol, drunk, rehab, nude, gun, weapon, kill, blood — используй нейтральные эвфемизмы.
+2. image_prompt: Ты ЗНАЕШЬ как выглядит эта знаменитость. Опиши их КОНКРЕТНУЮ внешность: цвет и длина волос, телосложение, стиль одежды, характерные черты (борода, татуировки, аксессуары и т.д.) — НЕ generic "person/man/woman", а именно их особенности. + СЦЕНУ/ОБСТАНОВКУ. НЕ используй имя знаменитости — только внешность. Фото лица передаётся как reference. Стиль: "cinematic photography, realistic, 4K HDR, dramatic lighting". СТРОГО ЗАПРЕЩЕНЫ слова: prison, jail, courthouse, court, arrest, drug, alcohol, drunk, rehab, nude, gun, weapon, kill, blood — используй нейтральные эвфемизмы.
 3. Первые 5 слов voiceover_text первого кадра = крюк-парадокс (не начинай с имени/даты).
 4. Верни ТОЛЬКО чистый JSON без markdown. Начни с {.
 5. ⚠️ ЛИМИТ: СУММА ВСЕХ voiceover_text = МАКСИМУМ 200 СЛОВ (примерно 20-22 слова на сцену при 80-90 секундах).
 6. Каждая сцена должна иметь ЗАКОНЧЕННОЕ предложение — не обрывай текст на середине мысли.
 
-ПРИМЕРЫ image_prompt (внешность + обстановка, без имени и чувствительных слов):
-- ВМЕСТО "Lindsay Lohan at courthouse" → "young woman with auburn-red hair in elegant black coat, walking out of grand marble building entrance, paparazzi crowd in background, cinematic photography, 4K HDR, dramatic lighting"
-- ВМЕСТО "prison cell" → "young woman with red hair sitting in small dark room with iron bars window, moody shadows, cinematic photography, 4K HDR"
-- ВМЕСТО "drug addiction" → "young woman with auburn hair, exhausted expression, in dimly lit apartment, scattered personal items, cinematic photography, 4K HDR"
-- ВМЕСТО "drunk at party" → "young woman with curly red hair, glamorous outfit, in glittering nightclub interior, neon lights, 2000s aesthetic, cinematic photography, 4K HDR"
+ПРИМЕРЫ image_prompt (КОНКРЕТНАЯ внешность + обстановка, без имени и чувствительных слов):
+
+ЖЕНЩИНЫ:
+- ВМЕСТО "Lindsay Lohan at courthouse" → "young woman with auburn-red hair, freckled skin, in elegant black coat, walking out of grand marble building entrance, paparazzi crowd in background, cinematic photography, 4K HDR, dramatic lighting"
+- ВМЕСТО "prison cell" → "young woman with red hair, pale complexion, sitting in small dark room with iron bars window, moody shadows, cinematic photography, 4K HDR"
+- ВМЕСТО "drug addiction" → "young woman with auburn hair, thin frame, exhausted expression, in dimly lit apartment, scattered personal items, cinematic photography, 4K HDR"
+- ВМЕСТО "drunk at party" → "young woman with curly red hair, glamorous sequin outfit, in glittering nightclub interior, neon lights, 2000s aesthetic, cinematic photography, 4K HDR"
+
+МУЖЧИНЫ:
+- ВМЕСТО "Johnny Depp on movie set" → "man with dark messy shoulder-length hair, stubble beard, tanned skin, distinctive deep-set eyes, layered bohemian clothing with rings and accessories, standing on a film set with cameras, cinematic photography, 4K HDR, dramatic lighting"
+- ВМЕСТО "Kanye West at concert" → "muscular man with shaved head, dark skin, wearing oversized designer hoodie and chunky sneakers, on a massive stage with laser lights, cinematic photography, 4K HDR"
+- ВМЕСТО "Brad Pitt in action" → "tall athletic man with short blonde hair, chiseled jawline, fitted leather jacket, running through rain-soaked city street at night, cinematic photography, 4K HDR, dramatic lighting"
 
 Формат JSON — точно как в системном промпте.`;
 
@@ -5226,7 +5233,7 @@ ${celebritySlug ? `Wikipedia: ${celebritySlug}` : ""}
       });
       if (!response.ok) return res.status(404).json({ message: "Wikipedia page not found" });
       const data: any = await response.json();
-      const photoUrl = data?.thumbnail?.source || data?.originalimage?.source || null;
+      const photoUrl = data?.originalimage?.source || data?.thumbnail?.source || null;
       res.json({ photoUrl, title: data?.title, extract: data?.extract?.slice(0, 300) });
     } catch (e: any) { res.status(500).json({ message: e.message }); }
   });
@@ -5419,17 +5426,24 @@ ${project!.celebritySlug ? `Wikipedia: ${project!.celebritySlug}` : ""}
 
 ТРЕБОВАНИЯ:
 1. Только РЕАЛЬНЫЕ задокументированные факты. Если не уверен — не пиши.
-2. image_prompt: Опиши КРАТКО ВНЕШНОСТЬ ЧЕЛОВЕКА (цвет и длина волос, примерная одежда под сцену) + СЦЕНУ/ОБСТАНОВКУ. НЕ используй имя знаменитости — только внешность. Фото лица передаётся как reference. Стиль: "cinematic photography, realistic, 4K HDR, dramatic lighting". СТРОГО ЗАПРЕЩЕНЫ слова: prison, jail, courthouse, court, arrest, drug, alcohol, drunk, rehab, nude, gun, weapon, kill, blood — используй нейтральные эвфемизмы.
+2. image_prompt: Ты ЗНАЕШЬ как выглядит эта знаменитость. Опиши их КОНКРЕТНУЮ внешность: цвет и длина волос, телосложение, стиль одежды, характерные черты (борода, татуировки, аксессуары и т.д.) — НЕ generic "person/man/woman", а именно их особенности. + СЦЕНУ/ОБСТАНОВКУ. НЕ используй имя знаменитости — только внешность. Фото лица передаётся как reference. Стиль: "cinematic photography, realistic, 4K HDR, dramatic lighting". СТРОГО ЗАПРЕЩЕНЫ слова: prison, jail, courthouse, court, arrest, drug, alcohol, drunk, rehab, nude, gun, weapon, kill, blood — используй нейтральные эвфемизмы.
 3. Первые 5 слов voiceover_text первого кадра = крюк-парадокс (не начинай с имени/даты).
 4. Верни ТОЛЬКО чистый JSON без markdown. Начни с {.
 5. ⚠️ ЛИМИТ: СУММА ВСЕХ voiceover_text = МАКСИМУМ 200 СЛОВ (примерно 20-22 слова на сцену при 80-90 секундах).
 6. Каждая сцена должна иметь ЗАКОНЧЕННОЕ предложение — не обрывай текст на середине мысли.
 
-ПРИМЕРЫ image_prompt (внешность + обстановка, без имени и чувствительных слов):
-- ВМЕСТО "Lindsay Lohan at courthouse" → "young woman with auburn-red hair in elegant black coat, walking out of grand marble building entrance, paparazzi crowd in background, cinematic photography, 4K HDR, dramatic lighting"
-- ВМЕСТО "prison cell" → "young woman with red hair sitting in small dark room with iron bars window, moody shadows, cinematic photography, 4K HDR"
-- ВМЕСТО "drug addiction" → "young woman with auburn hair, exhausted expression, in dimly lit apartment, scattered personal items, cinematic photography, 4K HDR"
-- ВМЕСТО "drunk at party" → "young woman with curly red hair, glamorous outfit, in glittering nightclub interior, neon lights, 2000s aesthetic, cinematic photography, 4K HDR"
+ПРИМЕРЫ image_prompt (КОНКРЕТНАЯ внешность + обстановка, без имени и чувствительных слов):
+
+ЖЕНЩИНЫ:
+- ВМЕСТО "Lindsay Lohan at courthouse" → "young woman with auburn-red hair, freckled skin, in elegant black coat, walking out of grand marble building entrance, paparazzi crowd in background, cinematic photography, 4K HDR, dramatic lighting"
+- ВМЕСТО "prison cell" → "young woman with red hair, pale complexion, sitting in small dark room with iron bars window, moody shadows, cinematic photography, 4K HDR"
+- ВМЕСТО "drug addiction" → "young woman with auburn hair, thin frame, exhausted expression, in dimly lit apartment, scattered personal items, cinematic photography, 4K HDR"
+- ВМЕСТО "drunk at party" → "young woman with curly red hair, glamorous sequin outfit, in glittering nightclub interior, neon lights, 2000s aesthetic, cinematic photography, 4K HDR"
+
+МУЖЧИНЫ:
+- ВМЕСТО "Johnny Depp on movie set" → "man with dark messy shoulder-length hair, stubble beard, tanned skin, distinctive deep-set eyes, layered bohemian clothing with rings and accessories, standing on a film set with cameras, cinematic photography, 4K HDR, dramatic lighting"
+- ВМЕСТО "Kanye West at concert" → "muscular man with shaved head, dark skin, wearing oversized designer hoodie and chunky sneakers, on a massive stage with laser lights, cinematic photography, 4K HDR"
+- ВМЕСТО "Brad Pitt in action" → "tall athletic man with short blonde hair, chiseled jawline, fitted leather jacket, running through rain-soaked city street at night, cinematic photography, 4K HDR, dramatic lighting"
 
 Формат JSON — точно как в системном промпте.`;
 
@@ -7621,15 +7635,26 @@ async function generateZvezdyImagesProcess(projectId: number, forceAll: boolean 
         photoUrl = proxyUrl;
       }
       try {
-        const check = await fetch(photoUrl, { method: "HEAD", signal: AbortSignal.timeout(10000) });
-        if (check.ok) {
-          console.log(`[ZvezdyImages] Celebrity photo proxy OK (${check.status})`);
-          celebrityRefImages = [photoUrl];
+        const resp = await fetch(photoUrl, { signal: AbortSignal.timeout(15000) });
+        if (resp.ok) {
+          const contentType = resp.headers.get("content-type") || "image/jpeg";
+          const buf = Buffer.from(await resp.arrayBuffer());
+          const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
+          if (buf.length > MAX_IMAGE_BYTES) {
+            console.warn(`[ZvezdyImages] Celebrity photo too large (${Math.round(buf.length / 1024)}KB), falling back to proxy URL`);
+            celebrityRefImages = [photoUrl];
+          } else {
+            const b64 = `data:${contentType};base64,${buf.toString("base64")}`;
+            console.log(`[ZvezdyImages] Celebrity photo as base64: ${Math.round(b64.length / 1024)}KB`);
+            celebrityRefImages = [b64];
+          }
         } else {
-          console.warn(`[ZvezdyImages] Celebrity photo proxy returned ${check.status}, will generate without face ref`);
+          console.warn(`[ZvezdyImages] Could not fetch celebrity photo (${resp.status}), falling back to proxy URL`);
+          celebrityRefImages = [photoUrl];
         }
       } catch (e: any) {
-        console.warn(`[ZvezdyImages] Celebrity photo proxy check failed (${e.message}), will generate without face ref`);
+        console.warn(`[ZvezdyImages] Celebrity photo fetch failed (${e.message}), falling back to proxy URL`);
+        celebrityRefImages = [photoUrl];
       }
     }
 
