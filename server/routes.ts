@@ -443,11 +443,23 @@ async function compressScenarioToLimit(scenarioData: any, label: string): Promis
 
   const mergePromptsBack = (data: any) => {
     if (!data?.scenes) return data;
-    data.scenes = data.scenes.map((s: any) => {
+    const originalScenes = scenarioData.scenes || [];
+    data.scenes = data.scenes.map((s: any, idx: number) => {
       const sceneNum = s.scene_number;
       const saved = savedPrompts.get(sceneNum);
       if (saved) return { ...s, ...saved };
-      console.warn(`[Compression] scene_number=${sceneNum} has no saved prompts (scene was merged/renumbered by AI)`);
+      if (idx < originalScenes.length) {
+        const fallback: any = {};
+        const orig = originalScenes[idx];
+        if (orig.image_prompt) fallback.image_prompt = orig.image_prompt;
+        if (orig.animation_prompt) fallback.animation_prompt = orig.animation_prompt;
+        if (orig.visual_style) fallback.visual_style = orig.visual_style;
+        if (Object.keys(fallback).length > 0) {
+          console.warn(`[Compression] scene_number=${sceneNum} not in saved map, falling back to index ${idx}`);
+          return { ...s, ...fallback };
+        }
+      }
+      console.warn(`[Compression] scene_number=${sceneNum} has no saved prompts and no index fallback`);
       return s;
     });
     return data;
