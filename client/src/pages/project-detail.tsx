@@ -2407,7 +2407,7 @@ function ImagesGalleryCollapsible({ images, projectId, timings, scenario, mjVari
                           {hasVariants && projectId && (
                             <button
                               onClick={(e) => { e.preventDefault(); setVariantPickerOpenSet(prev => { const n = new Set(prev); if (n.has(i)) n.delete(i); else n.add(i); return n; }); }}
-                              className="absolute top-1 left-1 px-1 py-0.5 rounded bg-purple-600/80 text-white text-[8px] font-bold opacity-0 group-hover:opacity-100 transition-opacity hover:bg-purple-600"
+                              className="absolute top-1 left-1 px-1 py-0.5 rounded bg-purple-600/80 text-white text-[8px] font-bold transition-opacity hover:bg-purple-600"
                               data-testid={`button-variant-picker-${i}`}
                             >
                               {activeVariantIndex >= 0 ? `${activeVariantIndex + 1}/4` : "4в"}
