@@ -2808,11 +2808,12 @@ Rules:
       let totalDuration = 0;
 
       if (transcriptionProvider === "assemblyai") {
-        // Step 1: Upload audio to AssemblyAI
+        // Step 1: Upload audio to AssemblyAI (read into buffer — Node fetch doesn't support ReadableStream without duplex)
+        const audioBuffer = fs.readFileSync(audioPath);
         const uploadRes = await fetch("https://api.assemblyai.com/v2/upload", {
           method: "POST",
           headers: { authorization: process.env.ASSEMBLYAI_API_KEY! },
-          body: fs.createReadStream(audioPath) as any,
+          body: audioBuffer,
         });
         if (!uploadRes.ok) throw new Error(`AssemblyAI upload failed: ${uploadRes.status} ${await uploadRes.text()}`);
         const { upload_url } = await uploadRes.json() as any;
