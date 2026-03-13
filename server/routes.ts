@@ -2784,8 +2784,16 @@ Rules:
       if (!project.audio) {
         return res.status(400).json({ message: "No audio file uploaded for this project" });
       }
-      if (!process.env.OPENAI_API_KEY) {
-        return res.status(400).json({ message: "OPENAI_API_KEY not configured" });
+      const transcriptionProvider = (req.body.provider as string) || "whisper";
+
+      if (transcriptionProvider === "assemblyai") {
+        if (!process.env.ASSEMBLYAI_API_KEY) {
+          return res.status(400).json({ message: "ASSEMBLYAI_API_KEY not configured" });
+        }
+      } else {
+        if (!process.env.OPENAI_API_KEY) {
+          return res.status(400).json({ message: "OPENAI_API_KEY not configured" });
+        }
       }
 
       const audioPath = project.audio;
@@ -2793,21 +2801,80 @@ Rules:
         return res.status(400).json({ message: "Audio file not found on disk" });
       }
 
-      console.log(`[Whisper] Processing audio for project ${id}: ${audioPath}`);
+      console.log(`[Whisper] Processing audio for project ${id} via ${transcriptionProvider}: ${audioPath}`);
 
-      const fileStream = fs.createReadStream(audioPath);
-      const whisperResponse = await openai.audio.transcriptions.create({
-        file: fileStream,
-        model: "whisper-1",
-        response_format: "verbose_json",
-        timestamp_granularities: ["word", "segment"],
-      });
+      let words: any[] = [];
+      let segments: any[] = [];
+      let totalDuration = 0;
 
-      const words = (whisperResponse as any).words || [];
-      const segments = (whisperResponse as any).segments || [];
-      let totalDuration = (whisperResponse as any).duration || 0;
+      if (transcriptionProvider === "assemblyai") {
+        // Step 1: Upload audio to AssemblyAI
+        const uploadRes = await fetch("https://api.assemblyai.com/v2/upload", {
+          method: "POST",
+          headers: { authorization: process.env.ASSEMBLYAI_API_KEY! },
+          body: fs.createReadStream(audioPath) as any,
+        });
+        if (!uploadRes.ok) throw new Error(`AssemblyAI upload failed: ${uploadRes.status} ${await uploadRes.text()}`);
+        const { upload_url } = await uploadRes.json() as any;
+        console.log(`[AssemblyAI] Audio uploaded: ${upload_url}`);
 
-      console.log(`[Whisper] Got ${words.length} words, ${segments.length} segments, total duration: ${totalDuration}s`);
+        // Step 2: Create transcription job
+        const transcriptRes = await fetch("https://api.assemblyai.com/v2/transcript", {
+          method: "POST",
+          headers: {
+            authorization: process.env.ASSEMBLYAI_API_KEY!,
+            "content-type": "application/json",
+          },
+          body: JSON.stringify({
+            audio_url: upload_url,
+            language_code: "ru",
+            word_boost: [],
+            speech_model: "universal-2",
+          }),
+        });
+        if (!transcriptRes.ok) throw new Error(`AssemblyAI transcript create failed: ${transcriptRes.status} ${await transcriptRes.text()}`);
+        const { id: transcriptId } = await transcriptRes.json() as any;
+        console.log(`[AssemblyAI] Transcript job created: ${transcriptId}`);
+
+        // Step 3: Poll until completed (timeout 10 minutes)
+        const deadline = Date.now() + 10 * 60 * 1000;
+        let transcriptData: any = null;
+        while (Date.now() < deadline) {
+          await new Promise(r => setTimeout(r, 3000));
+          const pollRes = await fetch(`https://api.assemblyai.com/v2/transcript/${transcriptId}`, {
+            headers: { authorization: process.env.ASSEMBLYAI_API_KEY! },
+          });
+          transcriptData = await pollRes.json() as any;
+          console.log(`[AssemblyAI] Status: ${transcriptData.status}`);
+          if (transcriptData.status === "completed") break;
+          if (transcriptData.status === "error") throw new Error(`AssemblyAI transcription error: ${transcriptData.error}`);
+        }
+        if (!transcriptData || transcriptData.status !== "completed") {
+          throw new Error("AssemblyAI transcription timed out after 10 minutes");
+        }
+
+        // Step 4: Normalize words — AssemblyAI uses milliseconds, convert to seconds
+        words = (transcriptData.words || []).map((w: any) => ({
+          word: w.text,
+          start: w.start / 1000,
+          end: w.end / 1000,
+        }));
+        totalDuration = transcriptData.audio_duration || 0;
+        console.log(`[AssemblyAI] Got ${words.length} words, total duration: ${totalDuration}s`);
+      } else {
+        // Default: OpenAI Whisper
+        const fileStream = fs.createReadStream(audioPath);
+        const whisperResponse = await openai.audio.transcriptions.create({
+          file: fileStream,
+          model: "whisper-1",
+          response_format: "verbose_json",
+          timestamp_granularities: ["word", "segment"],
+        });
+        words = (whisperResponse as any).words || [];
+        segments = (whisperResponse as any).segments || [];
+        totalDuration = (whisperResponse as any).duration || 0;
+        console.log(`[Whisper] Got ${words.length} words, ${segments.length} segments, total duration: ${totalDuration}s`);
+      }
 
       // Step 1: Extract raw sentences from Whisper data
       const rawSentences: { text: string; start: number; end: number }[] = [];
@@ -3399,6 +3466,88 @@ startOffset НЕ должен превышать maxOffset кадра.`;
           console.log(`[Assembly] Using Claude assembly plan: ${assemblyPlan?.length} frames`);
         } catch {
           console.warn("[Assembly] Failed to parse assemblyPlan JSON, ignoring");
+        }
+      }
+
+      // Auto-run analyze-assembly if no plan was provided
+      if (!assemblyPlan && project.videos && project.videos.length > 0 && project.timings) {
+        try {
+          console.log(`[Assembly] No assemblyPlan provided — running auto analyze-assembly for project ${projectId}`);
+          const timings = project.timings as any;
+          const frames = timings.frames || [];
+          const SOURCE_DUR = 4.0;
+          const autoFrameData: any[] = [];
+          for (let i = 0; i < frames.length; i++) {
+            const videoUrl = (project.videos || [])[i];
+            if (!videoUrl || videoUrl.startsWith("error:") || videoUrl === "") continue;
+            const frame = frames[i];
+            const nextFrame = frames[i + 1] || null;
+            const segmentStart = frame.start;
+            const totalDurAuto = (timings.totalDuration || frames[frames.length - 1].end) + 1.5;
+            const segmentEnd = nextFrame ? nextFrame.start : Math.max(frame.end, totalDurAuto);
+            const segmentDuration = Math.max(0.5, segmentEnd - segmentStart);
+            const mode = segmentDuration <= SOURCE_DUR ? "trim" : "slow-motion";
+            const maxOffset = Math.max(0, SOURCE_DUR - segmentDuration - 0.2);
+            autoFrameData.push({
+              frameIndex: i,
+              frameNumber: frame.frameNumber,
+              text: frame.text || "",
+              segmentDuration: parseFloat(segmentDuration.toFixed(2)),
+              mode,
+              maxOffset: parseFloat(maxOffset.toFixed(2)),
+              imagePromptSnippet: (frame.image_prompt || "").slice(0, 80),
+              animationPromptSnippet: (frame.animation_prompt || "").slice(0, 60),
+            });
+          }
+          const autoPrompt = `Ты — опытный монтажёр вирусных вертикальных видео (Instagram Reels / TikTok).
+
+Тебе нужно проанализировать каждый кадр и порекомендовать: с какого момента начинать воспроизведение 4-секундного Seedance-видео.
+
+КОНТЕКСТ:
+- Каждый кадр = 4-секундное видео от AI-аниматора Seedance 1.5
+- Для кадров в режиме "trim": видео ОБРЕЗАЕТСЯ до нужной длительности → выбор startOffset определяет КАКУЮ часть видео мы показываем
+- Для кадров в режиме "slow-motion": видео ЗАМЕДЛЯЕТСЯ → startOffset всегда 0 (нужно всё видео)
+- startOffset = сколько секунд пропустить в начале 4s-видео (диапазон: 0.0 до maxOffset)
+
+ПРИНЦИПЫ ХОРОШЕГО МОНТАЖА:
+- Для trim-кадров: если animation_prompt начинается с "slow crane shot rising" или "slow pull back" — рекомендуй startOffset=0.3-0.5s, чтобы пропустить медленный старт движения и показать основную часть сцены
+- Для trim-кадров: если это портрет (close_up face) — startOffset=0 (показываем с самого начала)
+- Для trim-кадров: если это широкий план с атмосферой — startOffset=0.2-0.5s чтобы камера уже "вошла" в сцену
+- Для slow-motion — всегда 0
+
+КАДРЫ:
+${autoFrameData.map(f => `Кадр #${f.frameNumber} (frameIndex=${f.frameIndex}):
+  Текст: "${f.text.slice(0, 100)}"
+  Режим: ${f.mode} | Длительность сегмента: ${f.segmentDuration}s | Max startOffset: ${f.maxOffset}s
+  Изображение: ${f.imagePromptSnippet || "(нет)"}
+  Анимация: ${f.animationPromptSnippet || "(нет)"}`).join("\n\n")}
+
+Верни JSON массив — ТОЛЬКО JSON, без пояснений:
+[{ "frameIndex": 0, "startOffset": 0.0 }, ...]
+
+Количество элементов = ${autoFrameData.length}.
+startOffset для slow-motion кадров ВСЕГДА = 0.
+startOffset НЕ должен превышать maxOffset кадра.`;
+
+          const autoAnalysisResponse = await anthropic.messages.create({
+            model: "claude-haiku-4-5",
+            max_tokens: 2000,
+            messages: [{ role: "user", content: autoPrompt }],
+          });
+          const autoRawText = (autoAnalysisResponse.content.find((b: any) => b.type === "text") as any)?.text || "[]";
+          const autoJsonMatch = autoRawText.match(/\[[\s\S]*\]/);
+          if (autoJsonMatch) {
+            const autoPlanRaw = JSON.parse(autoJsonMatch[0]) as Array<{ frameIndex: number; startOffset: number }>;
+            assemblyPlan = autoFrameData.map(f => {
+              const entry = autoPlanRaw.find(p => p.frameIndex === f.frameIndex);
+              const rawOffset = entry?.startOffset ?? 0;
+              const safeOffset = parseFloat(Math.min(Math.max(0, rawOffset), f.maxOffset).toFixed(2));
+              return { frameIndex: f.frameIndex, startOffset: safeOffset };
+            });
+            console.log(`[Assembly] Auto analyze-assembly completed: ${assemblyPlan.length} frames planned`);
+          }
+        } catch (autoErr: any) {
+          console.warn(`[Assembly] Auto analyze-assembly failed, proceeding without plan: ${autoErr.message}`);
         }
       }
 

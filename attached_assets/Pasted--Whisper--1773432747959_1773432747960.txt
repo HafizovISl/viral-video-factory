@@ -1,0 +1,69 @@
+КОНТЕКСТ:
+У нас контент-завод для создания вирусных вертикальных видео.
+Пайплайн: аудио → Whisper транскрибирует → Claude группирует 
+слова в кадры → генерируются изображения → видео → склейка с аудио.
+
+ПРОБЛЕМА 1 — рассинхрон:
+Whisper предсказывает тайминги с погрешностью ±0.3с на слово.
+На 25-30 кадрах накапливается и кадр показывается не вовремя.
+AssemblyAI использует forced alignment — привязывает каждое слово 
+к звуковой волне, погрешность ±0.05с (в 6 раз точнее).
+
+ПРОБЛЕМА 2 — склейка не учитывает содержимое видео:
+У нас уже есть /api/analyze-assembly где Claude анализирует 
+каждый кадр и рекомендует startOffset (с какого момента показывать 
+видеоклип). Но вызывается отдельно вручную. Нужно автоматически.
+
+ЗАДАЧА — сделай 2 изменения в server/routes.ts:
+
+ИЗМЕНЕНИЕ 1 — добавь AssemblyAI как альтернативу Whisper
+в POST /api/process-whisper:
+
+Если req.body.provider === "assemblyai" — используй AssemblyAI
+вместо openai.audio.transcriptions.create.
+
+Логика (TypeScript, fetch):
+
+1. Загрузи аудио:
+   POST https://api.assemblyai.com/v2/upload
+   headers: { authorization: process.env.ASSEMBLYAI_API_KEY }
+   body: fs.createReadStream(audioPath)
+   → получи upload_url
+
+2. Создай транскрипцию:
+   POST https://api.assemblyai.com/v2/transcript
+   headers: { authorization: process.env.ASSEMBLYAI_API_KEY, "content-type": "application/json" }
+   body: {
+     audio_url: upload_url,
+     language_code: "ru",
+     word_boost: [],
+     speech_model: "universal-2"
+   }
+   → получи transcript_id
+
+3. Polling каждые 3 секунды:
+   GET https://api.assemblyai.com/v2/transcript/{transcript_id}
+   пока status !== "completed" или "error"
+   таймаут 10 минут
+
+4. Из response.words[] берём { text, start, end }
+   start/end в миллисекундах — делить на 1000
+
+5. Дальше тот же код что после Whisper:
+   words → rawSentences → Claude группировка → frames
+
+Добавь переменную ASSEMBLYAI_API_KEY в Replit Secrets
+(покажи мне окно чтобы я вставил значение).
+
+ИЗМЕНЕНИЕ 2 — автоматический analyze-assembly при склейке:
+
+В POST /api/assemble-video, перед вызовом assembleVideoProcess,
+если assemblyPlan НЕ передан в request body —
+автоматически запусти логику из /api/analyze-assembly 
+для этого projectId и передай результат как assemblyPlan
+в assembleVideoProcess.
+
+Цель: Claude автоматически выбирает лучший момент каждого 
+видеоклипа вместо того чтобы всегда брать с начала.
+
+Больше ничего не трогай.
