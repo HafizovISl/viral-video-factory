@@ -2653,7 +2653,7 @@ Rules:
         console.error("Video generation process error:", err);
       });
 
-      res.json({ success: true, message: "Video generation started", model: "seedance" });
+      res.json({ success: true, message: "Video generation started", model: "grok" });
     } catch (error: any) {
       console.error("Error starting video generation:", error);
       res.status(500).json({ message: error.message });
