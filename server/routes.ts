@@ -601,6 +601,14 @@ async function reviewImageQuality(
   imagePrompt: string
 ): Promise<{ pass: boolean; score: number; hasCaptionText: boolean; isGeneric: boolean; feedback: string }> {
   try {
+    // Vertex AI does not support type:"url" — fetch image and send as base64
+    const resolvedImageUrl = imageUrl.startsWith("http") ? imageUrl : `${getServerBaseUrl()}${imageUrl}`;
+    const imgFetch = await fetch(resolvedImageUrl);
+    if (!imgFetch.ok) throw new Error(`Failed to fetch image: ${imgFetch.status}`);
+    const imgBuffer = await imgFetch.arrayBuffer();
+    const base64Data = Buffer.from(imgBuffer).toString("base64");
+    const mediaType = (imgFetch.headers.get("content-type") || "image/png").split(";")[0].trim() as "image/jpeg" | "image/png" | "image/gif" | "image/webp";
+
     const response = await anthropic.messages.create({
       model: "claude-haiku-4-5",
       max_tokens: 300,
@@ -610,7 +618,7 @@ async function reviewImageQuality(
           content: [
             {
               type: "image",
-              source: { type: "url", url: imageUrl },
+              source: { type: "base64", media_type: mediaType, data: base64Data },
             },
             {
               type: "text",
@@ -3851,6 +3859,14 @@ Output: ONE paragraph, 2-4 sentences, English only. Be SPECIFIC — name the act
 
           batchPromises.push((async () => {
             try {
+              // Vertex AI does not support type:"url" — fetch image and send as base64
+              const resolvedImageUrl = imageUrl.startsWith("http") ? imageUrl : `${getServerBaseUrl()}${imageUrl}`;
+              const imgFetch = await fetch(resolvedImageUrl);
+              if (!imgFetch.ok) throw new Error(`Failed to fetch image: ${imgFetch.status}`);
+              const imgBuffer = await imgFetch.arrayBuffer();
+              const base64Data = Buffer.from(imgBuffer).toString("base64");
+              const mediaType = (imgFetch.headers.get("content-type") || "image/png").split(";")[0].trim() as "image/jpeg" | "image/png" | "image/gif" | "image/webp";
+
               const response = await anthropic.messages.create({
                 model: "claude-haiku-4-5",
                 max_tokens: 400,
@@ -3860,7 +3876,7 @@ Output: ONE paragraph, 2-4 sentences, English only. Be SPECIFIC — name the act
                   content: [
                     {
                       type: "image",
-                      source: { type: "url", url: imageUrl },
+                      source: { type: "base64", media_type: mediaType, data: base64Data },
                     },
                     {
                       type: "text",
@@ -6656,7 +6672,7 @@ async function generateVideosProcess(projectId: number) {
         await storage.updateProductionStatus(projectId, {
           videosGenerated: completedCount,
           progress: pct,
-          currentStep: `Анимация видео — Seedance 1.5 (${completedCount}/${totalVideos})...`,
+          currentStep: `Анимация видео — Grok Imagine (${completedCount}/${totalVideos})...`,
         });
       }
     });
