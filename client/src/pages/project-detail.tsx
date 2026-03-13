@@ -663,6 +663,7 @@ function WhisperUploadSection({ projectId }: { projectId: number }) {
   const [processing, setProcessing] = useState(false);
   const [uploaded, setUploaded] = useState(false);
   const [fileName, setFileName] = useState("");
+  const [transcriptionProvider, setTranscriptionProvider] = useState<"whisper" | "assemblyai">("assemblyai");
 
   const handleUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -698,7 +699,7 @@ function WhisperUploadSection({ projectId }: { projectId: number }) {
   const handleProcess = async () => {
     setProcessing(true);
     try {
-      const res = await apiRequest("POST", "/api/process-whisper", { projectId });
+      const res = await apiRequest("POST", "/api/process-whisper", { projectId, provider: transcriptionProvider });
       const data = await res.json();
       if (!data.success) throw new Error(data.message);
 
@@ -782,6 +783,39 @@ function WhisperUploadSection({ projectId }: { projectId: number }) {
                 Заменить
               </Button>
             </div>
+            <div className="flex flex-col gap-1.5 rounded-lg border border-border bg-muted/30 p-3" data-testid="provider-selector">
+              <p className="text-xs font-medium text-muted-foreground mb-1">Провайдер транскрипции:</p>
+              <label className="flex items-center gap-2.5 cursor-pointer group" data-testid="label-provider-assemblyai">
+                <input
+                  type="radio"
+                  name="transcriptionProvider"
+                  value="assemblyai"
+                  checked={transcriptionProvider === "assemblyai"}
+                  onChange={() => setTranscriptionProvider("assemblyai")}
+                  className="accent-primary"
+                  data-testid="radio-assemblyai"
+                />
+                <span className="text-sm group-hover:text-foreground transition-colors">
+                  <span className="font-medium">AssemblyAI</span>
+                  <span className="text-muted-foreground ml-1.5 text-xs">(точнее, рекомендуется)</span>
+                </span>
+              </label>
+              <label className="flex items-center gap-2.5 cursor-pointer group" data-testid="label-provider-whisper">
+                <input
+                  type="radio"
+                  name="transcriptionProvider"
+                  value="whisper"
+                  checked={transcriptionProvider === "whisper"}
+                  onChange={() => setTranscriptionProvider("whisper")}
+                  className="accent-primary"
+                  data-testid="radio-whisper"
+                />
+                <span className="text-sm group-hover:text-foreground transition-colors">
+                  <span className="font-medium">Whisper</span>
+                  <span className="text-muted-foreground ml-1.5 text-xs">(быстрее, дешевле)</span>
+                </span>
+              </label>
+            </div>
             <Button
               onClick={handleProcess}
               disabled={processing}
@@ -793,7 +827,11 @@ function WhisperUploadSection({ projectId }: { projectId: number }) {
               ) : (
                 <Clock className="h-4 w-4 mr-2" />
               )}
-              Обработать через Whisper
+              {processing
+                ? "Обработка..."
+                : transcriptionProvider === "assemblyai"
+                  ? "Обработать через AssemblyAI"
+                  : "Обработать через Whisper"}
             </Button>
           </div>
         )}
