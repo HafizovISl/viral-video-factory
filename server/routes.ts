@@ -418,33 +418,65 @@ function hardTruncateScenario(scenarioData: any, maxWords: number): any {
 
 async function compressScenarioToLimit(scenarioData: any, label: string): Promise<any> {
   const totalWords = countScenarioWords(scenarioData);
-  // Allow up to 220 words (≈80-90s video at 2.5 words/sec)
   const MAX_WORDS = 220;
   if (totalWords <= MAX_WORDS) return scenarioData;
 
   console.log(`[${label}] ${totalWords} words > ${MAX_WORDS}, compressing to ~200...`);
 
-  const makePrompt = (data: any, words: number) =>
-    `Вот сценарий видео. Суммарно в voiceover_text — ${words} слов. НУЖНО 200 СЛОВ МАКСИМУМ.
+  const savedPrompts = new Map<number, { image_prompt?: string; animation_prompt?: string; visual_style?: string }>();
+  const stripForCompression = (data: any) => {
+    const stripped = { ...data };
+    if (stripped.scenes) {
+      stripped.scenes = stripped.scenes.map((s: any, i: number) => {
+        const saved: any = {};
+        if (s.image_prompt) { saved.image_prompt = s.image_prompt; }
+        if (s.animation_prompt) { saved.animation_prompt = s.animation_prompt; }
+        if (s.visual_style) { saved.visual_style = s.visual_style; }
+        savedPrompts.set(i, saved);
+        const { image_prompt, animation_prompt, visual_style, ...rest } = s;
+        return rest;
+      });
+    }
+    return stripped;
+  };
 
-ЗАДАЧА: Сократи до 200 слов максимум по всем voiceover_text вместе.
+  const mergePromptsBack = (data: any) => {
+    if (!data?.scenes) return data;
+    data.scenes = data.scenes.map((s: any, i: number) => {
+      const saved = savedPrompts.get(i);
+      if (saved) return { ...s, ...saved };
+      if (i < savedPrompts.size) {
+        const fallback = savedPrompts.get(i);
+        if (fallback) return { ...s, ...fallback };
+      }
+      return s;
+    });
+    return data;
+  };
+
+  const makePrompt = (data: any, words: number) =>
+    `Вот сценарий видео (только voiceover_text). Суммарно — ${words} слов. НУЖНО 150 СЛОВ МАКСИМУМ.
+
+ЗАДАЧА: Сократи до 150 слов максимум по всем voiceover_text вместе.
 
 ПРАВИЛА:
 1. Сохрани хук (первые 1-2 кадра) — без изменений
-2. Финал ОБЯЗАН быть сильным утверждением или образом — НЕ вопросом!
+2. Финал ОБЯЗАН быть сильным утверждением с конкретным именем/местом — НЕ вопросом!
 3. Убери лишние кадры-повторы в конце (часто 3-5 похожих финальных кадров — оставь 1-2)
 4. Объединяй похожие кадры в один более ёмкий
 5. Каждое предложение — максимум 20 слов
 6. Убирай вводные фразы ("И вот", "Но тут", "В итоге") — они занимают место
 7. Каждый кадр МИНИМУМ 8 слов, МАКСИМУМ 25 слов — законченная мысль
+8. Пиши РАЗГОВОРНЫМ русским — фразы должны звучать естественно при озвучке вслух
 
-ВАЖНО: 200 слов = примерно 80 секунд видео. Это идеал.
-Верни ТОЛЬКО чистый JSON без markdown, начни сразу с {.
+Верни ТОЛЬКО чистый JSON без markdown. Формат: {"scenes": [{"scene_number": N, "voiceover_text": "...", "section": "...", "duration": N}, ...], "total_scenes": N}
+Начни сразу с {.
 
 СЦЕНАРИЙ:
 ${JSON.stringify(data)}`;
 
-  let result = scenarioData;
+  const strippedData = stripForCompression(scenarioData);
+  let result = strippedData;
 
   for (let pass = 1; pass <= 2; pass++) {
     const currentWords = countScenarioWords(result);
@@ -452,7 +484,7 @@ ${JSON.stringify(data)}`;
     try {
       const resp = await anthropic.messages.create({
         model: "claude-haiku-4-5",
-        max_tokens: 4096,
+        max_tokens: 8192,
         temperature: 0.2,
         messages: [{ role: "user", content: makePrompt(result, currentWords) }],
       });
@@ -472,6 +504,18 @@ ${JSON.stringify(data)}`;
     } catch (e: any) {
       console.warn(`[${label}] Compression pass ${pass} failed:`, e.message);
     }
+  }
+
+  result = mergePromptsBack(result);
+
+  if (result.visual_style === undefined && scenarioData.visual_style) {
+    result.visual_style = scenarioData.visual_style;
+  }
+  if (result.structure_type === undefined && scenarioData.structure_type) {
+    result.structure_type = scenarioData.structure_type;
+  }
+  if (result.total_duration === undefined && scenarioData.total_duration) {
+    result.total_duration = scenarioData.total_duration;
   }
 
   const afterWords = countScenarioWords(result);
