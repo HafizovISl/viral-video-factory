@@ -2860,7 +2860,7 @@ Rules:
       // Step 2: Smart semantic grouping via Claude
       console.log(`[Whisper] Sending ${rawSentences.length} sentences to Claude for semantic grouping...`);
 
-      const targetFrames = Math.max(16, Math.min(45, Math.round(totalDuration / 3)));
+      const targetFrames = Math.max(20, Math.min(55, Math.round(totalDuration / 2.5)));
 
       const groupingPrompt = `Проанализируй текст и тайминги из аудио-транскрипции.
 
@@ -2988,7 +2988,7 @@ ${rawSentences.map((s, i) => `[${i + 1}] ${s.start.toFixed(1)}-${s.end.toFixed(1
       }
 
       // Post-process: merge too-short frames (<2s) with neighbors
-      const MIN_FRAME_DURATION = 2.0;
+      const MIN_FRAME_DURATION = 1.2;
       let mergedFrames: any[] = [];
       for (let i = 0; i < frames.length; i++) {
         const f = frames[i];
@@ -3015,7 +3015,7 @@ ${rawSentences.map((s, i) => `[${i + 1}] ${s.start.toFixed(1)}-${s.end.toFixed(1
       }
 
       // Post-process: split too-long frames (>6s) back into smaller ones
-      const MAX_FRAME_DURATION = 6.0;
+      const MAX_FRAME_DURATION = 4.5;
       const splitFrames: any[] = [];
       for (const f of frames) {
         if (f.duration <= MAX_FRAME_DURATION) {
@@ -6638,9 +6638,9 @@ async function assembleVideoProcess(
     const FADE_DURATION = 0.3;
     const SOURCE_VIDEO_DURATION = 6.0;
     // Anticipatory cut: show each frame 0.35s BEFORE its audio line — standard pro editing technique
-    const ANTICIPATORY = 0.35;
+    const ANTICIPATORY = 0.15;
     const MIN_SEGMENT = 1.0;
-    const MERGE_THRESHOLD = 1.5;
+    const MERGE_THRESHOLD = 0.8;
 
     // Get the actual audio file duration via ffprobe — more accurate than Whisper totalDuration
     const audioDuration: number = await new Promise((resolve) => {

@@ -1,3 +1,4 @@
 .local/state/replit/log-query.db filter=lfs diff=lfs merge=lfs -text
 attached_assets/Архив_7_1772879934487.zip filter=lfs diff=lfs merge=lfs -text
 attached_assets/Архив_7_1772880390952.zip filter=lfs diff=lfs merge=lfs -text
+project.zip filter=lfs diff=lfs merge=lfs -text
