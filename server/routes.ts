@@ -2343,6 +2343,47 @@ russia_dark=4, russia_hero=4, sacred=4, dark_system=3, dark_everyday=3, conspira
     }
   });
 
+  app.post("/api/projects/:id/upload-frame-image", imageUpload.single("image"), async (req: any, res) => {
+    try {
+      const projectId = parseInt(req.params.id);
+      const frameIndex = parseInt(req.body.frameIndex);
+      if (isNaN(projectId) || isNaN(frameIndex) || !req.file) {
+        return res.status(400).json({ message: "projectId, frameIndex, and image file are required" });
+      }
+
+      const project = await storage.getProject(projectId);
+      if (!project) return res.status(404).json({ message: "Project not found" });
+
+      const tmpPath = req.file.path;
+      const ext = req.file.originalname?.split(".").pop()?.toLowerCase() || "jpg";
+      const filename = `project_${projectId}_frame_${frameIndex}_manual_${Date.now()}.${ext}`;
+      const mimeType = req.file.mimetype || "image/jpeg";
+      const gcsUrl = await uploadProjectImage(tmpPath, filename, mimeType);
+      fs.unlinkSync(tmpPath);
+
+      const scenarioData = project.scenario as any;
+      const totalScenes = scenarioData?.scenes?.length || 0;
+      const images: string[] = [...((project.images as string[]) || [])];
+      while (images.length < totalScenes) images.push("");
+      images[frameIndex] = gcsUrl;
+
+      const filledCount = images.filter((u) => u && !u.startsWith("error:")).length;
+      const allFilled = totalScenes > 0 && filledCount >= totalScenes;
+
+      const updateData: any = { images };
+      if (allFilled && (project.status === "timings_ready" || project.status === "mj_unavailable")) {
+        updateData.status = "images_ready";
+      }
+      await storage.updateProject(projectId, updateData);
+
+      console.log(`[ManualUpload] Frame ${frameIndex} for project ${projectId}: ${gcsUrl.slice(0, 80)} (${filledCount}/${totalScenes})`);
+      res.json({ success: true, frameIndex, imageUrl: gcsUrl, filledCount, totalScenes, allFilled });
+    } catch (error: any) {
+      if (req.file?.path) { try { fs.unlinkSync(req.file.path); } catch {} }
+      res.status(500).json({ message: error.message });
+    }
+  });
+
   app.post("/api/recover-video-tasks/:projectId", async (req, res) => {
     try {
       const projectId = Number(req.params.projectId);

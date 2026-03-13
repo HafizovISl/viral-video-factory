@@ -358,14 +358,22 @@ export default function ProjectDetail() {
       )}
 
       {status === "timings_ready" && (
-        <TimingsReadySection
-          timings={timings}
-          scenesCount={timings?.frameCount || scenes.length}
-          projectId={projectId!}
-          project={project}
-          onGenerateImages={() => generateImagesMutation.mutate()}
-          isPending={generateImagesMutation.isPending}
-        />
+        <>
+          <TimingsReadySection
+            timings={timings}
+            scenesCount={timings?.frameCount || scenes.length}
+            projectId={projectId!}
+            project={project}
+            onGenerateImages={() => generateImagesMutation.mutate()}
+            isPending={generateImagesMutation.isPending}
+          />
+          <ManualUploadSection
+            projectId={projectId!}
+            project={project}
+            collapsed
+            onAllFilled={() => queryClient.invalidateQueries({ queryKey: ["/api/projects", projectId] })}
+          />
+        </>
       )}
 
       {status === "images_generating" && productionStatus && (
@@ -415,6 +423,11 @@ export default function ProjectDetail() {
               {retryWithMjMutation.isPending ? "Перезапускаем..." : "Попробовать MJ снова"}
             </button>
           </div>
+          <ManualUploadSection
+            projectId={projectId!}
+            project={project}
+            onAllFilled={() => queryClient.invalidateQueries({ queryKey: ["/api/projects", projectId] })}
+          />
           {(project.images || []).filter((u: string) => u && !u.startsWith("error:")).length > 0 && (
             <ImagesGalleryCollapsible
               images={project.images || []}
@@ -429,14 +442,22 @@ export default function ProjectDetail() {
       )}
 
       {status === "images_ready" && (
-        <ImagesReadySection
-          images={project.images || []}
-          scenesCount={timings?.frameCount || scenes.length}
-          projectId={projectId!}
-          onGenerateVideos={() => generateVideosMutation.mutate()}
-          onRegenerateImages={() => generateImagesMutation.mutate()}
-          isPending={generateVideosMutation.isPending || generateImagesMutation.isPending}
-        />
+        <>
+          <ImagesReadySection
+            images={project.images || []}
+            scenesCount={timings?.frameCount || scenes.length}
+            projectId={projectId!}
+            onGenerateVideos={() => generateVideosMutation.mutate()}
+            onRegenerateImages={() => generateImagesMutation.mutate()}
+            isPending={generateVideosMutation.isPending || generateImagesMutation.isPending}
+          />
+          <ManualUploadSection
+            projectId={projectId!}
+            project={project}
+            collapsed
+            onAllFilled={() => queryClient.invalidateQueries({ queryKey: ["/api/projects", projectId] })}
+          />
+        </>
       )}
 
       {status === "videos_generating" && productionStatus && (
@@ -2267,6 +2288,183 @@ function SubtitlesReadySection({ project, projectId, onDownloadJSON }: { project
         }} />
         <DownloadCard icon={FileText} title="Сценарий" subtitle="JSON файл" buttonText="Скачать JSON" testId="download-json" onClick={onDownloadJSON} />
       </div>
+    </div>
+  );
+}
+
+function ManualUploadSection({
+  projectId,
+  project,
+  onAllFilled,
+  collapsed = false,
+}: {
+  projectId: number;
+  project: Project;
+  onAllFilled?: () => void;
+  collapsed?: boolean;
+}) {
+  const { toast } = useToast();
+  const scenario = project.scenario as Scenario | null;
+  const timings = project.timings as any;
+  const scenes = scenario?.scenes || [];
+  const totalScenes = scenes.length;
+  const images: string[] = (project.images as string[]) || [];
+  const [uploadingFrames, setUploadingFrames] = useState<Set<number>>(new Set());
+  const [localImages, setLocalImages] = useState<Map<number, string>>(new Map());
+  const [open, setOpen] = useState(!collapsed);
+
+  const getPrompt = (i: number) => {
+    const timingFrames = timings?.frames || [];
+    const hasFramePrompts = timings?.promptsGenerated && timingFrames[i]?.image_prompt;
+    return hasFramePrompts
+      ? timingFrames[i].image_prompt
+      : (scenes[i]?.image_prompt || "");
+  };
+
+  const getSceneTitle = (i: number) => {
+    const scene = scenes[i];
+    if (!scene) return `Кадр ${i + 1}`;
+    return scene.scene_title || scene.title || `Кадр ${i + 1}`;
+  };
+
+  const getImageUrl = (i: number) => {
+    if (localImages.has(i)) return localImages.get(i)!;
+    const url = images[i];
+    return url && !url.startsWith("error:") ? url : "";
+  };
+
+  const filledCount = Array.from({ length: totalScenes }, (_, i) => getImageUrl(i)).filter(Boolean).length;
+
+  const handleUpload = async (frameIndex: number, file: File) => {
+    setUploadingFrames(prev => new Set(prev).add(frameIndex));
+    try {
+      const formData = new FormData();
+      formData.append("frameIndex", String(frameIndex));
+      formData.append("image", file);
+      const res = await fetch(`/api/projects/${projectId}/upload-frame-image`, { method: "POST", body: formData });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.message || "Ошибка загрузки");
+      setLocalImages(prev => new Map(prev).set(frameIndex, data.imageUrl));
+      queryClient.invalidateQueries({ queryKey: ["/api/projects", projectId] });
+      toast({ title: `Кадр ${frameIndex + 1} загружен` });
+      if (data.allFilled) onAllFilled?.();
+    } catch (err: any) {
+      toast({ title: "Ошибка загрузки", description: err.message, variant: "destructive" });
+    } finally {
+      setUploadingFrames(prev => { const n = new Set(prev); n.delete(frameIndex); return n; });
+    }
+  };
+
+  const copyPrompt = (prompt: string) => {
+    navigator.clipboard.writeText(prompt);
+    toast({ title: "Промпт скопирован" });
+  };
+
+  if (totalScenes === 0) return null;
+
+  const content = (
+    <div className="space-y-3" data-testid="manual-upload-frames-list">
+      <div className="flex items-center justify-between mb-2">
+        <span className="text-sm text-muted-foreground">
+          Загружено: <strong>{filledCount}</strong> из <strong>{totalScenes}</strong> кадров
+        </span>
+        {filledCount >= totalScenes && (
+          <Badge variant="default" className="bg-green-600">Все кадры загружены</Badge>
+        )}
+      </div>
+      {Array.from({ length: totalScenes }, (_, i) => {
+        const prompt = getPrompt(i);
+        const imgUrl = getImageUrl(i);
+        const isUploading = uploadingFrames.has(i);
+        return (
+          <div key={i} className="flex gap-3 p-3 rounded-lg border border-border/50 bg-card/50" data-testid={`manual-upload-frame-${i}`}>
+            <div className="shrink-0 w-20 h-28 rounded-md overflow-hidden bg-muted/30 flex items-center justify-center border border-border/30">
+              {imgUrl ? (
+                <img src={imgUrl} alt={`Кадр ${i + 1}`} className="w-full h-full object-cover" />
+              ) : (
+                <ImageIcon className="h-6 w-6 text-muted-foreground/40" />
+              )}
+            </div>
+            <div className="flex-1 min-w-0 space-y-1.5">
+              <div className="flex items-center gap-2">
+                <span className="text-xs font-semibold text-primary">#{i + 1}</span>
+                <span className="text-sm font-medium truncate">{getSceneTitle(i)}</span>
+                {imgUrl && <CheckCircle2 className="h-3.5 w-3.5 text-green-500 shrink-0" />}
+              </div>
+              {prompt && (
+                <div className="flex items-start gap-1.5">
+                  <p className="text-xs text-muted-foreground line-clamp-3 flex-1">{prompt}</p>
+                  <button
+                    onClick={() => copyPrompt(prompt)}
+                    className="shrink-0 p-1 rounded hover:bg-muted/50 transition-colors"
+                    title="Копировать промпт"
+                    data-testid={`copy-prompt-${i}`}
+                  >
+                    <Copy className="h-3.5 w-3.5 text-muted-foreground" />
+                  </button>
+                </div>
+              )}
+              <div className="flex items-center gap-2">
+                <label
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md cursor-pointer transition-colors ${
+                    isUploading ? "bg-muted text-muted-foreground" : "bg-primary/10 text-primary hover:bg-primary/20"
+                  }`}
+                  data-testid={`upload-btn-${i}`}
+                >
+                  {isUploading ? (
+                    <><Loader2 className="h-3.5 w-3.5 animate-spin" /> Загрузка...</>
+                  ) : (
+                    <><Upload className="h-3.5 w-3.5" /> {imgUrl ? "Заменить" : "Загрузить"}</>
+                  )}
+                  <input
+                    type="file"
+                    accept="image/jpeg,image/png,image/webp"
+                    className="hidden"
+                    disabled={isUploading}
+                    onChange={(e) => {
+                      const f = e.target.files?.[0];
+                      if (f) handleUpload(i, f);
+                      e.target.value = "";
+                    }}
+                  />
+                </label>
+              </div>
+            </div>
+          </div>
+        );
+      })}
+    </div>
+  );
+
+  if (collapsed) {
+    return (
+      <div className="rounded-xl border border-border/50 bg-card/30 overflow-hidden" data-testid="manual-upload-section">
+        <button
+          onClick={() => setOpen(!open)}
+          className="w-full flex items-center justify-between px-4 py-3 text-sm font-medium hover:bg-muted/30 transition-colors"
+          data-testid="manual-upload-toggle"
+        >
+          <span className="flex items-center gap-2">
+            <Upload className="h-4 w-4 text-primary" />
+            Загрузить / заменить кадры вручную ({filledCount}/{totalScenes})
+          </span>
+          <ChevronDown className={`h-4 w-4 transition-transform ${open ? "rotate-180" : ""}`} />
+        </button>
+        {open && <div className="px-4 pb-4">{content}</div>}
+      </div>
+    );
+  }
+
+  return (
+    <div className="rounded-xl border border-border/50 bg-card/30 p-5 space-y-3" data-testid="manual-upload-section">
+      <div className="flex items-center gap-2 mb-1">
+        <Upload className="h-5 w-5 text-primary" />
+        <h3 className="font-semibold text-base">Загрузить изображения вручную</h3>
+      </div>
+      <p className="text-sm text-muted-foreground">
+        Скопируйте промпт, сгенерируйте изображение в любом генераторе (Midjourney, Flux, Firefly и др.) и загрузите результат.
+      </p>
+      {content}
     </div>
   );
 }
