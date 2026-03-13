@@ -2829,8 +2829,7 @@ Rules:
           body: JSON.stringify({
             audio_url: upload_url,
             language_code: "ru",
-            word_boost: [],
-            speech_model: "universal-2",
+            speech_models: ["universal-2"],
           }),
         });
         if (!transcriptRes.ok) throw new Error(`AssemblyAI transcript create failed: ${transcriptRes.status} ${await transcriptRes.text()}`);
