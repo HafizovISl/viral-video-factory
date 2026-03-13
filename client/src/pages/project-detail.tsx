@@ -2369,7 +2369,18 @@ function ManualUploadSection({
           Загружено: <strong>{filledCount}</strong> из <strong>{totalScenes}</strong> кадров
         </span>
         {filledCount >= totalScenes && (
-          <Badge variant="default" className="bg-green-600">Все кадры загружены</Badge>
+          <div className="flex items-center gap-2">
+            <Badge variant="default" className="bg-green-600">Все кадры загружены</Badge>
+            {(project.status === "timings_ready" || project.status === "mj_unavailable") && (
+              <button
+                data-testid="btn-go-to-animation"
+                onClick={() => onAllFilled?.()}
+                className="px-3 py-1 text-xs font-medium rounded-md bg-primary text-primary-foreground hover:bg-primary/90 transition-colors"
+              >
+                Перейти к анимации видео →
+              </button>
+            )}
+          </div>
         )}
       </div>
       {Array.from({ length: totalScenes }, (_, i) => {
