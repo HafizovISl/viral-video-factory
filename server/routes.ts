@@ -542,6 +542,42 @@ ${JSON.stringify(data)}`;
   return result;
 }
 
+// ── Post-generation validation: ensure the hero's name appears in the last 2 scenes ──
+// If it's missing, appends a name-reveal sentence to the final scene automatically.
+function ensureNameInFinale(scenarioData: any, heroName: string | null | undefined): any {
+  if (!heroName || !scenarioData?.scenes?.length) return scenarioData;
+  const scenes: any[] = scenarioData.scenes;
+  const total = scenes.length;
+  if (total < 2) return scenarioData;
+
+  // Check if any of the last 2 scenes already contain the name (or part of it)
+  const lastTwo = scenes.slice(-2);
+  const nameWords = heroName.trim().toLowerCase().split(/\s+/).filter(w => w.length >= 3);
+  const nameFound = lastTwo.some((s: any) => {
+    const text = (s.voiceover_text || "").toLowerCase();
+    return nameWords.some(w => text.includes(w));
+  });
+
+  if (nameFound) {
+    console.log(`[ensureNameInFinale] Name "${heroName}" already in last 2 scenes ✓`);
+    return scenarioData;
+  }
+
+  // Name not found — inject it into the last scene's voiceover_text
+  const lastScene = scenes[total - 1];
+  const existingText = (lastScene.voiceover_text || "").trimEnd();
+  // Determine gender from existing text (heuristic: "он" vs "она")
+  const isHer = /\bона\b|\bеё\b|\bей\b/i.test(existingText + (scenes[total - 2]?.voiceover_text || ""));
+  const prefix = isHer ? "Её звали" : "Его звали";
+  const nameReveal = `${prefix} ${heroName}.`;
+
+  // Append name reveal without breaking the final emotional sentence
+  lastScene.voiceover_text = `${existingText} ${nameReveal}`.trim();
+  console.warn(`[ensureNameInFinale] ⚠️ Name "${heroName}" was missing — auto-injected into last scene: "${lastScene.voiceover_text}"`);
+
+  return scenarioData;
+}
+
 // Claude Vision quality review for generated images
 async function reviewImageQuality(
   imageUrl: string,
@@ -832,6 +868,8 @@ export async function registerRoutes(
       // Word count enforcement — compress to ≤150 words (target 120)
       console.log(`[Scenario] Total voiceover words: ${countScenarioWords(scenarioData)}`);
       scenarioData = await compressScenarioToLimit(scenarioData, "Scenario");
+      // Guarantee name reveal in last 2 scenes
+      scenarioData = ensureNameInFinale(scenarioData, scenarioData.character?.name || null);
 
       const totalScenes = scenarioData.scenes?.length || 0;
       const totalDuration =
@@ -936,6 +974,9 @@ export async function registerRoutes(
 
       // Word count enforcement — compress to ≤150 words (target 120)
       scenarioData = await compressScenarioToLimit(scenarioData, "Regenerate");
+      // Guarantee name reveal in last 2 scenes
+      const heroNameRegen = scenarioData.character?.name || null;
+      scenarioData = ensureNameInFinale(scenarioData, heroNameRegen);
 
       const totalScenes = scenarioData.scenes?.length || 0;
       const totalDuration = scenarioData.total_duration ||
@@ -5250,6 +5291,8 @@ ${celebritySlug ? `Wikipedia: ${celebritySlug}` : ""}
 
       let scenarioData = JSON.parse(content);
       scenarioData = await compressScenarioToLimit(scenarioData, "ZvezdyScenario");
+      // Guarantee celebrity name appears in last 2 scenes
+      scenarioData = ensureNameInFinale(scenarioData, project!.celebrityName || celeb || null);
 
       const totalScenes = scenarioData.scenes?.length || 0;
       const totalDuration = scenarioData.total_duration || scenarioData.scenes?.reduce((s: number, sc: any) => s + (sc.duration || 0), 0) || 0;
@@ -5562,6 +5605,9 @@ ${project!.celebritySlug ? `Wikipedia: ${project!.celebritySlug}` : ""}
 
       let scenarioData = JSON.parse(content);
       scenarioData = await compressScenarioToLimit(scenarioData, "ZvezdyScenario");
+      // Guarantee celebrity name appears in last 2 scenes
+      const celebName = project!.celebrityName || celeb || null;
+      scenarioData = ensureNameInFinale(scenarioData, celebName);
 
       const totalScenes = scenarioData.scenes?.length || 0;
       const totalDuration = scenarioData.total_duration || scenarioData.scenes?.reduce((s: number, sc: any) => s + (sc.duration || 0), 0) || 0;
@@ -7974,7 +8020,11 @@ async function generateZvezdyImagesProcess(projectId: number, forceAll: boolean 
         for (let attempt = 0; attempt <= MAX_RETRIES; attempt++) {
           if (isCancelled()) return;
           try {
-            const url = await generateImage(prompt, "9:16", activeRefImages, onNbTaskCreated);
+            // When celebrity reference is present, reinforce face consistency in the prompt itself
+            const nbPrompt = activeRefImages.length > 0
+              ? `same person as reference photo, face matching reference portrait, consistent facial features, ${prompt}`
+              : prompt;
+            const url = await generateImage(nbPrompt, "9:16", activeRefImages, onNbTaskCreated);
             images[i] = url;
             console.log(`[ZvezdyNB ${i + 1}/${totalScenes}] ✓ Done (attempt ${attempt}${activeRefImages.length === 0 ? ", no ref" : ""})`);
             break;
