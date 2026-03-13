@@ -5230,6 +5230,50 @@ ${celebritySlug ? `Wikipedia: ${celebritySlug}` : ""}
     } catch (e: any) { res.status(500).json({ message: e.message }); }
   });
 
+  const celebrityPhotoCache = new Map<string, { buffer: Buffer; contentType: string; fetchedAt: number }>();
+  const CELEBRITY_PHOTO_CACHE_TTL = 30 * 60 * 1000;
+
+  app.get("/api/zvezdy/celebrity-photo-proxy", async (req, res) => {
+    try {
+      const url = req.query.url as string;
+      if (!url || !url.startsWith("http")) return res.status(400).json({ message: "url required" });
+
+      const cached = celebrityPhotoCache.get(url);
+      if (cached && Date.now() - cached.fetchedAt < CELEBRITY_PHOTO_CACHE_TTL) {
+        res.set("Content-Type", cached.contentType);
+        res.set("Cache-Control", "public, max-age=86400");
+        return res.send(cached.buffer);
+      }
+
+      const response = await fetch(url, {
+        headers: {
+          "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+          "Accept": "image/webp,image/apng,image/*,*/*;q=0.8",
+        },
+        signal: AbortSignal.timeout(15000),
+      });
+      if (!response.ok) return res.status(response.status).json({ message: `Upstream returned ${response.status}` });
+
+      const contentType = response.headers.get("content-type") || "image/jpeg";
+      const arrayBuf = await response.arrayBuffer();
+      const buffer = Buffer.from(arrayBuf);
+
+      celebrityPhotoCache.set(url, { buffer, contentType, fetchedAt: Date.now() });
+
+      if (celebrityPhotoCache.size > 50) {
+        const oldest = [...celebrityPhotoCache.entries()].sort((a, b) => a[1].fetchedAt - b[1].fetchedAt);
+        for (let i = 0; i < oldest.length - 50; i++) celebrityPhotoCache.delete(oldest[i][0]);
+      }
+
+      res.set("Content-Type", contentType);
+      res.set("Cache-Control", "public, max-age=86400");
+      res.send(buffer);
+    } catch (e: any) {
+      console.error(`[CelebrityPhotoProxy] Error: ${e.message}`);
+      res.status(500).json({ message: e.message });
+    }
+  });
+
   // POST generate Hollywood celebrity topics (Perplexity + Claude)
   app.post("/api/zvezdy/topics/generate", async (req, res) => {
     try {
@@ -7539,13 +7583,25 @@ async function generateZvezdyImagesProcess(projectId: number, forceAll: boolean 
     const selectedSrefCode = project.selectedSrefCode || undefined;
     const useMidjourney = imageGenerator === "midjourney";
 
-    // Celebrity reference photo — pass URL directly to NB image_input
-    // Kie.ai NB accepts https:// URL directly (no need to convert to base64)
     let celebrityRefImages: string[] = [];
     if (!useMidjourney && project.celebrityPhotoUrl) {
-      const photoUrl = project.celebrityPhotoUrl;
-      console.log(`[ZvezdyImages] Celebrity photo URL for face reference: ${photoUrl.slice(0, 100)}`);
-      celebrityRefImages = [photoUrl];
+      let photoUrl = project.celebrityPhotoUrl;
+      if (!photoUrl.includes("/api/zvezdy/celebrity-photo-proxy")) {
+        const proxyUrl = `${getServerBaseUrl()}/api/zvezdy/celebrity-photo-proxy?url=${encodeURIComponent(photoUrl)}`;
+        console.log(`[ZvezdyImages] Proxying celebrity photo: ${photoUrl.slice(0, 80)} → ${proxyUrl.slice(0, 80)}`);
+        photoUrl = proxyUrl;
+      }
+      try {
+        const check = await fetch(photoUrl, { method: "HEAD", signal: AbortSignal.timeout(10000) });
+        if (check.ok) {
+          console.log(`[ZvezdyImages] Celebrity photo proxy OK (${check.status})`);
+          celebrityRefImages = [photoUrl];
+        } else {
+          console.warn(`[ZvezdyImages] Celebrity photo proxy returned ${check.status}, will generate without face ref`);
+        }
+      } catch (e: any) {
+        console.warn(`[ZvezdyImages] Celebrity photo proxy check failed (${e.message}), will generate without face ref`);
+      }
     }
 
     // NB style reference (optional, lower priority than celebrity face)
@@ -7691,6 +7747,8 @@ async function generateZvezdyImagesProcess(projectId: number, forceAll: boolean 
       return "cinematic photography, realistic, 4K HDR, dramatic lighting, noir atmosphere, 9:16 VERTICAL portrait orientation, NO caption overlays";
     };
 
+    let refLostCount = 0;
+
     const generateWithRetry = async (i: number) => {
       if (!forceAll && images[i] && images[i].startsWith("http") && !images[i].startsWith("error:")) {
         completedCount++;
@@ -7761,9 +7819,9 @@ async function generateZvezdyImagesProcess(projectId: number, forceAll: boolean 
               err.message?.includes("CONTENT_FLAGGED")
             );
             if (isRefError) {
-              console.warn(`[ZvezdyNB ${i + 1}/${totalScenes}] Reference caused error (${err.message.slice(0, 60)}), retrying without ref...`);
+              refLostCount++;
+              console.warn(`[ZvezdyNB ${i + 1}/${totalScenes}] Reference caused error (${err.message.slice(0, 120)}), retrying without ref... (refLost: ${refLostCount}/${totalScenes})`);
               activeRefImages = [];
-              // Don't count this as an attempt
               attempt--;
               continue;
             }
@@ -7815,14 +7873,15 @@ async function generateZvezdyImagesProcess(projectId: number, forceAll: boolean 
       mjVariants: Object.keys(mjVariantsObj).length > 0 ? mjVariantsObj : undefined,
       status: successCount > 0 ? "images_ready" : "error",
     });
+    const refWarning = refLostCount > 0 ? ` (⚠ ${refLostCount} без лица)` : "";
     await storage.updateZvezdyProductionStatus(projectId, {
       status: "done",
       progress: 100,
-      currentStep: `Готово! ${successCount}/${totalScenes} изображений`,
+      currentStep: `Готово! ${successCount}/${totalScenes} изображений${refWarning}`,
       imagesGenerated: successCount,
       imagesDone: true,
     });
-    console.log(`[ZvezdyImages] Completed: ${successCount}/${totalScenes} images`);
+    console.log(`[ZvezdyImages] Completed: ${successCount}/${totalScenes} images${refLostCount > 0 ? `, ${refLostCount} lost face ref` : ""}`);
   } catch (e: any) {
     console.error("[ZvezdyImages] Error:", e);
     await storage.updateZvezdyProject(projectId, { status: "error" });
