@@ -418,10 +418,13 @@ function hardTruncateScenario(scenarioData: any, maxWords: number): any {
 
 async function compressScenarioToLimit(scenarioData: any, label: string): Promise<any> {
   const totalWords = countScenarioWords(scenarioData);
-  const MAX_WORDS = 220;
+  const MAX_WORDS = 180; // compression threshold — target is 150, allow small buffer
+  if (totalWords > 150) {
+    console.warn(`[${label}] ⚠️ Scenario word count: ${totalWords} words (target: 150)`);
+  }
   if (totalWords <= MAX_WORDS) return scenarioData;
 
-  console.log(`[${label}] ${totalWords} words > ${MAX_WORDS}, compressing to ~200...`);
+  console.log(`[${label}] ${totalWords} words > ${MAX_WORDS}, compressing to ~150...`);
 
   const savedPrompts = new Map<number, { image_prompt?: string; animation_prompt?: string; visual_style?: string }>();
   const stripForCompression = (data: any) => {
@@ -1950,6 +1953,10 @@ russia_dark=4, russia_hero=4, sacred=4, dark_system=3, dark_everyday=3, conspira
         return res.status(400).json({ message: "Project has no scenario" });
       }
 
+      if (project.status === "images_generating") {
+        return res.status(409).json({ message: "Генерация изображений уже запущена" });
+      }
+
       if (!process.env.KIEAI_API_KEY) {
         return res.status(400).json({ message: "KIEAI_API_KEY not configured" });
       }
@@ -2595,6 +2602,10 @@ Rules:
 
       if (!project.images || project.images.length === 0) {
         return res.status(400).json({ message: "Project has no images - generate images first" });
+      }
+
+      if (project.status === "videos_generating") {
+        return res.status(409).json({ message: "Генерация видео уже запущена" });
       }
 
       if (!process.env.KIEAI_API_KEY) {
@@ -3334,6 +3345,9 @@ startOffset НЕ должен превышать maxOffset кадра.`;
       if (!project.timings) {
         return res.status(400).json({ message: "No timings data — process Whisper first" });
       }
+      if (project.status === "assembling") {
+        return res.status(409).json({ message: "Сборка видео уже запущена" });
+      }
 
       let audioPath = project.audio;
       if (req.file) {
@@ -3838,6 +3852,14 @@ Output: ONE paragraph, 2-4 sentences, English only. Be SPECIFIC — name the act
       if (isNaN(id)) {
         return res.status(400).json({ message: "Invalid project ID" });
       }
+      // Clean up local audio file if present
+      try {
+        const proj = await storage.getProject(id);
+        if (proj?.audio && fs.existsSync(proj.audio)) {
+          fs.unlinkSync(proj.audio);
+          console.log(`[Delete] Removed audio file: ${proj.audio}`);
+        }
+      } catch {}
       await storage.deleteProject(id);
       res.status(204).send();
     } catch (error: any) {
@@ -4723,6 +4745,7 @@ ${presetsText}
       if (!project) return res.status(404).json({ message: "Проект не найден" });
       const options: any[] = (project.options as any[]) || [];
       if (options.length === 0) return res.status(400).json({ message: "Нет вариантов для генерации" });
+      if (project.status === "images_generating") return res.status(409).json({ message: "Генерация изображений уже запущена" });
       await storage.updateSoupProject(project.id, { status: "images_generating" });
       let ps = await storage.getSoupProductionStatus(project.id);
       if (!ps) ps = await storage.createSoupProductionStatus({ projectId: project.id, status: "generating" });
@@ -4744,6 +4767,22 @@ ${presetsText}
       const prompt1 = option.image_prompt_1 || option.image_prompt || "";
       const prompt2 = option.image_prompt_2 || option.image_prompt || "";
       let url1: string, url2: string;
+      const persistImg = async (kieaiUrl: string, tag: string): Promise<string> => {
+        try {
+          const resp = await fetch(kieaiUrl, { signal: AbortSignal.timeout(60000) });
+          if (!resp.ok) return kieaiUrl;
+          const buf = Buffer.from(await resp.arrayBuffer());
+          const fname = `soup_${project.id}_${optionId}_${tag}_${Date.now()}.jpg`;
+          const tmp = `/tmp/${fname}`;
+          fs.writeFileSync(tmp, buf);
+          const gcsUrl = await uploadProjectImage(tmp, fname, "image/jpeg");
+          try { fs.unlinkSync(tmp); } catch {}
+          return gcsUrl;
+        } catch {
+          return kieaiUrl;
+        }
+      };
+
       if (imageGenerator === "midjourney") {
         const speed = project.mjSpeed || "relaxed";
         const sref = project.selectedSrefCode ? ` --sref ${project.selectedSrefCode}` : "";
@@ -4751,10 +4790,10 @@ ${presetsText}
           generateImageMidjourneyAll(`${prompt1}${sref} --ar 9:16`, speed),
           generateImageMidjourneyAll(`${prompt2}${sref} --ar 9:16`, speed),
         ]);
-        url1 = r1.images[0];
-        url2 = r2.images[0];
+        [url1, url2] = await Promise.all([persistImg(r1.images[0], "img1"), persistImg(r2.images[0], "img2")]);
       } else {
-        [url1, url2] = await Promise.all([generateImage(prompt1), generateImage(prompt2)]);
+        const [raw1, raw2] = await Promise.all([generateImage(prompt1), generateImage(prompt2)]);
+        [url1, url2] = await Promise.all([persistImg(raw1, "img1"), persistImg(raw2, "img2")]);
       }
       const updatedOptions = options.map(o => o.id === optionId ? { ...o, image_url_1: url1, image_url_2: url2 } : o);
       const updated = await storage.updateSoupProject(project.id, { options: updatedOptions });
@@ -4947,6 +4986,7 @@ ${presetsText}
       const options: any[] = (project.options as any[]) || [];
       const readyOptions = options.filter(o => o.image_url_1 || o.image_url);
       if (readyOptions.length === 0) return res.status(400).json({ message: "Нет изображений для анимации" });
+      if (project.status === "videos_generating") return res.status(409).json({ message: "Анимация видео уже запущена" });
       await storage.updateSoupProject(project.id, { status: "videos_generating" });
       let ps = await storage.getSoupProductionStatus(project.id);
       if (!ps) ps = await storage.createSoupProductionStatus({ projectId: project.id, status: "generating" });
@@ -5638,6 +5678,7 @@ ${project!.celebritySlug ? `Wikipedia: ${project!.celebritySlug}` : ""}
       if (!project.scenario) return res.status(400).json({ message: "Сценарий не создан" });
 
       const forceAll = req.body?.forceAll === true;
+      if (!forceAll && project.status === "images_generating") return res.status(409).json({ message: "Генерация изображений уже запущена" });
 
       // If forceAll — clear existing images so gallery resets immediately
       if (forceAll) {
@@ -5676,6 +5717,7 @@ ${project!.celebritySlug ? `Wikipedia: ${project!.celebritySlug}` : ""}
       if (!project.images || (project.images as string[]).length === 0) {
         return res.status(400).json({ message: "Сначала сгенерируйте изображения" });
       }
+      if (project.status === "videos_generating") return res.status(409).json({ message: "Анимация видео уже запущена" });
 
       await storage.updateZvezdyProject(id, { status: "videos_generating" });
       const existing = await storage.getZvezdyProductionStatus(id);
@@ -6426,7 +6468,7 @@ async function generateVideosProcess(projectId: number) {
         await storage.updateProductionStatus(projectId, {
           videosGenerated: completedCount,
           progress: pct,
-          currentStep: `Анимация видео — Grok Imagine (${completedCount}/${totalVideos})...`,
+          currentStep: `Анимация видео — Seedance 1.5 (${completedCount}/${totalVideos})...`,
         });
       }
     });
@@ -6492,7 +6534,7 @@ async function assembleVideoProcess(
   audioPath: string,
   assemblyPlan?: Array<{ frameIndex: number; startOffset: number }>
 ) {
-  const tempDir = `/tmp/assembly_${projectId}`;
+  const tempDir = `/tmp/assembly_${projectId}_${Date.now()}`;
   try {
     if (!fs.existsSync(tempDir)) {
       fs.mkdirSync(tempDir, { recursive: true });
@@ -6715,10 +6757,11 @@ async function assembleVideoProcess(
         console.log(`[Assembly] Frame ${pair.index + 1}: startOffset=${startOffset.toFixed(2)}s (Claude plan)`);
       }
 
-      // Build video filter: slow-motion stretch OR simple pts reset
+      // Build video filter: slow-motion stretch OR simple pts reset + fade-in/fade-out (dip to black)
+      const fadeOut = Math.max(0, segmentDuration - FADE_DURATION);
       const vFilter = needsSlowMo
-        ? `[0:v]setpts=${(segmentDuration / SOURCE_VIDEO_DURATION).toFixed(6)}*PTS[outv]`
-        : `[0:v]setpts=PTS-STARTPTS[outv]`;
+        ? `[0:v]setpts=${(segmentDuration / SOURCE_VIDEO_DURATION).toFixed(6)}*PTS,fade=in:st=0:d=${FADE_DURATION}:color=black,fade=out:st=${fadeOut.toFixed(3)}:d=${FADE_DURATION}:color=black[outv]`
+        : `[0:v]setpts=PTS-STARTPTS,fade=in:st=0:d=${FADE_DURATION}:color=black,fade=out:st=${fadeOut.toFixed(3)}:d=${FADE_DURATION}:color=black[outv]`;
 
       const cmd = ffmpeg(downloadPath);
       // For non-slow-motion with startOffset: seek input before decoding
@@ -6770,19 +6813,14 @@ async function assembleVideoProcess(
       progress: 72,
       currentStep: `Склейка ${processingPairs.length} клипов...`,
     });
-    await new Promise<void>((resolve, reject) => {
+    await runFfmpegWithTimeout(
       ffmpeg()
         .input(fileListPath)
         .inputOptions(["-f", "concat", "-safe", "0"])
-        .outputOptions([
-          "-c", "copy",
-          "-movflags", "+faststart",
-        ])
-        .output(combinedPath)
-        .on("end", () => resolve())
-        .on("error", (err: any) => reject(err))
-        .run();
-    });
+        .outputOptions(["-c", "copy", "-movflags", "+faststart"])
+        .output(combinedPath),
+      5 * 60 * 1000 // 5 minute timeout for concat
+    );
     await storage.updateProductionStatus(projectId, { progress: 82, currentStep: "Склейка всех видео готова..." });
 
     const outputDir = `/tmp/outputs/project_${projectId}`;
@@ -6820,7 +6858,7 @@ async function assembleVideoProcess(
     };
 
     try {
-      await new Promise<void>((resolve, reject) => {
+      await runFfmpegWithTimeout(
         ffmpeg()
           .input(combinedPath)
           .input(audioPath)
@@ -6837,15 +6875,13 @@ async function assembleVideoProcess(
             "-movflags", "+faststart",
           ])
           .output(finalPath)
-          .on("progress", makeFfmpegProgressHandler())
-          .on("end", () => resolve())
-          .on("error", (err: any) => reject(err))
-          .run();
-      });
+          .on("progress", makeFfmpegProgressHandler()),
+        10 * 60 * 1000 // 10 minute timeout for final mix
+      );
       console.log(`[Assembly] Audio mixed: ambient + voiceover, duration capped at ${audioDuration.toFixed(2)}s`);
     } catch {
       console.warn(`[Assembly] Ambient audio mix failed (clips may have no audio), falling back to voiceover only`);
-      await new Promise<void>((resolve, reject) => {
+      await runFfmpegWithTimeout(
         ffmpeg()
           .input(combinedPath)
           .input(audioPath)
@@ -6862,11 +6898,9 @@ async function assembleVideoProcess(
             "-movflags", "+faststart",
           ])
           .output(finalPath)
-          .on("progress", makeFfmpegProgressHandler())
-          .on("end", () => resolve())
-          .on("error", (err: any) => reject(err))
-          .run();
-      });
+          .on("progress", makeFfmpegProgressHandler()),
+        10 * 60 * 1000 // 10 minute timeout for fallback mix
+      );
     }
     await storage.updateProductionStatus(projectId, { progress: 96, currentStep: "Аудио наложено, сохранение..." });
 
@@ -7002,7 +7036,7 @@ const SUBTITLE_STYLES_PROCESS: Record<string, { name: string; fontsize: number; 
 };
 
 async function addSubtitlesProcess(projectId: number, videoPath: string, styleId: string) {
-  const tempDir = `/tmp/subtitles_${projectId}`;
+  const tempDir = `/tmp/subtitles_${projectId}_${Date.now()}`;
   try {
     if (!fs.existsSync(tempDir)) fs.mkdirSync(tempDir, { recursive: true });
 
@@ -7193,20 +7227,38 @@ async function soupGenerateImagesProcess(projectId: number) {
         const prompt2 = option.image_prompt_2 || option.image_prompt || "";
 
         let url1: string, url2: string;
+
+        // Helper: persist a Kie.ai URL to GCS so it doesn't expire after 24h
+        const persistImg = async (kieaiUrl: string, tag: string): Promise<string> => {
+          try {
+            const resp = await fetch(kieaiUrl, { signal: AbortSignal.timeout(60000) });
+            if (!resp.ok) return kieaiUrl;
+            const buf = Buffer.from(await resp.arrayBuffer());
+            const fname = `soup_${projectId}_${option.id}_${tag}_${Date.now()}.jpg`;
+            const tmp = `/tmp/${fname}`;
+            fs.writeFileSync(tmp, buf);
+            const gcsUrl = await uploadProjectImage(tmp, fname, "image/jpeg");
+            try { fs.unlinkSync(tmp); } catch {}
+            return gcsUrl;
+          } catch {
+            return kieaiUrl; // fallback: keep original URL
+          }
+        };
+
         if (imageGenerator === "midjourney") {
           const speed = project.mjSpeed || "relaxed";
           const sref = project.selectedSrefCode ? ` --sref ${project.selectedSrefCode}` : "";
           const r1 = await generateImageMidjourneyAll(`${prompt1}${sref} --ar 9:16`, speed);
-          url1 = r1.images[0];
+          url1 = await persistImg(r1.images[0], "img1");
           done++;
           await storage.updateSoupProductionStatus(projectId, { progress: Math.round((done / totalImages) * 100), imagesGenerated: done, currentStep: `Вариант ${option.id}: фото 1 готово` });
           const r2 = await generateImageMidjourneyAll(`${prompt2}${sref} --ar 9:16`, speed);
-          url2 = r2.images[0];
+          url2 = await persistImg(r2.images[0], "img2");
         } else {
-          url1 = await generateImage(prompt1);
+          url1 = await persistImg(await generateImage(prompt1), "img1");
           done++;
           await storage.updateSoupProductionStatus(projectId, { progress: Math.round((done / totalImages) * 100), imagesGenerated: done, currentStep: `Вариант ${option.id}: фото 1 готово` });
-          url2 = await generateImage(prompt2);
+          url2 = await persistImg(await generateImage(prompt2), "img2");
         }
 
         // Patch option in DB (re-read to avoid race)
@@ -7219,7 +7271,7 @@ async function soupGenerateImagesProcess(projectId: number) {
         await storage.updateSoupProductionStatus(projectId, {
           progress: Math.round((done / totalImages) * 100),
           imagesGenerated: done,
-          currentStep: `Вариант ${option.id}: оба фото готовы`,
+          currentStep: `Вариант ${option.id}: оба фото готовы (GCS)`,
         });
       } catch (e: any) {
         console.error(`[SoupImages] Option ${option.id} failed:`, e.message);
@@ -7250,6 +7302,8 @@ async function soupGenerateImagesProcess(projectId: number) {
 }
 
 async function soupGenerateVideosProcess(projectId: number) {
+  cancelledProjects.delete(projectId); // clear any stale cancel flag
+  const isCancelled = () => cancelledProjects.has(projectId);
   try {
     const project = await storage.getSoupProject(projectId);
     if (!project) return;
@@ -7259,6 +7313,7 @@ async function soupGenerateVideosProcess(projectId: number) {
     let done = 0;
 
     const animateOne = async (option: any) => {
+      if (isCancelled()) return;
       try {
         const animPrompt = option.animation_prompt || `Smooth cinematic transition, atmospheric motion, camera drift`;
         // Pass both images: Seedance animates from image_1 (before) to image_2 (after)
@@ -7273,6 +7328,7 @@ async function soupGenerateVideosProcess(projectId: number) {
           4
         );
         const kieaiVideoUrl = await pollVideoTask(taskId);
+        if (isCancelled()) return;
         // Persist to GCS — Kie.ai URLs expire in ~24h
         const videoUrl = await persistVideoToGcs(kieaiVideoUrl, projectId, done);
         const current = await storage.getSoupProject(projectId);
@@ -7293,7 +7349,14 @@ async function soupGenerateVideosProcess(projectId: number) {
     };
 
     const videoTasks = withImages.map(option => () => animateOne(option));
-    await runConcurrent(videoTasks, 2, 30000);
+    await runConcurrent(videoTasks, 2, 30000, isCancelled);
+
+    if (isCancelled()) {
+      cancelledProjects.delete(projectId);
+      await storage.updateSoupProject(projectId, { status: "videos_ready" });
+      await storage.updateSoupProductionStatus(projectId, { status: "idle", progress: 0, currentStep: "Отменено", error: null });
+      return;
+    }
 
     const finalProject = await storage.getSoupProject(projectId);
     const finalOptions: any[] = (finalProject?.options as any[]) || [];
@@ -7475,12 +7538,12 @@ async function soupAssembleProcess(projectId: number) {
       progress: 100,
       currentStep: `Готово! ${fileSizeMB} MB`,
     });
-    try { fs.rmSync(tempDir, { recursive: true }); } catch {}
   } catch (e: any) {
     console.error("[SoupAssemble] Error:", e);
     await storage.updateSoupProject(projectId, { status: "error" });
     await storage.updateSoupProductionStatus(projectId, { status: "failed", error: e.message, currentStep: "Ошибка сборки" });
-    try { fs.rmSync(tempDir, { recursive: true }); } catch {}
+  } finally {
+    try { fs.rmSync(tempDir, { recursive: true, force: true }); } catch {}
   }
 }
 
