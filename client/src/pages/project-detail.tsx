@@ -135,6 +135,41 @@ export default function ProjectDetail() {
     },
   });
 
+  const resumeWithNbMutation = useMutation({
+    mutationFn: async () => {
+      const res = await apiRequest("POST", `/api/projects/${projectId}/resume-with-nb`, {});
+      return res.json();
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/projects", projectId] });
+      queryClient.invalidateQueries({ queryKey: ["/api/production-status", projectId] });
+      toast({ title: "Переключено на Nano Banana 2", description: "Генерация продолжается..." });
+    },
+    onError: (err: any) => {
+      toast({ title: "Ошибка", description: err.message, variant: "destructive" });
+    },
+  });
+
+  const retryWithMjMutation = useMutation({
+    mutationFn: async () => {
+      // Reset status back to images_generating and restart MJ generation
+      const res = await apiRequest("PATCH", `/api/projects/${projectId}/generator-settings`, {
+        imageGenerator: "midjourney",
+      });
+      await res.json();
+      const res2 = await apiRequest("POST", "/api/generate-images", { projectId });
+      return res2.json();
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/projects", projectId] });
+      queryClient.invalidateQueries({ queryKey: ["/api/production-status", projectId] });
+      toast({ title: "Повтор с Midjourney", description: "Генерация перезапущена..." });
+    },
+    onError: (err: any) => {
+      toast({ title: "Ошибка", description: err.message, variant: "destructive" });
+    },
+  });
+
   const generateVideosMutation = useMutation({
     mutationFn: async () => {
       const res = await apiRequest("POST", "/api/generate-videos", {
@@ -345,6 +380,52 @@ export default function ProjectDetail() {
           onCancel={() => cancelGenerationMutation.mutate()}
           isCancelling={cancelGenerationMutation.isPending}
         />
+      )}
+
+      {status === "mj_unavailable" && (
+        <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-6 space-y-4" data-testid="mj-unavailable-card">
+          <div className="flex items-start gap-3">
+            <AlertTriangle className="h-6 w-6 text-amber-400 shrink-0 mt-0.5" />
+            <div>
+              <h3 className="font-semibold text-amber-300 text-lg">Midjourney недоступен</h3>
+              <p className="text-sm text-muted-foreground mt-1">
+                {productionStatus?.currentStep ||
+                  `Midjourney не ответил 2 раза подряд. Уже сгенерировано: ${(project.images || []).filter((u: string) => u && !u.startsWith("error:")).length} из ${timings?.frameCount || scenes.length} кадров.`}
+              </p>
+              <p className="text-sm text-muted-foreground mt-1">
+                Переключиться на <strong>Nano Banana 2</strong> и продолжить остальные кадры? Или попробовать Midjourney снова?
+              </p>
+            </div>
+          </div>
+          <div className="flex gap-3">
+            <button
+              data-testid="btn-resume-with-nb"
+              onClick={() => resumeWithNbMutation.mutate()}
+              disabled={resumeWithNbMutation.isPending || retryWithMjMutation.isPending}
+              className="flex items-center gap-2 px-4 py-2 rounded-lg bg-primary text-primary-foreground text-sm font-medium hover:bg-primary/90 disabled:opacity-50 transition-colors"
+            >
+              {resumeWithNbMutation.isPending ? "Переключаем..." : "Переключить на Nano Banana 2"}
+            </button>
+            <button
+              data-testid="btn-retry-with-mj"
+              onClick={() => retryWithMjMutation.mutate()}
+              disabled={resumeWithNbMutation.isPending || retryWithMjMutation.isPending}
+              className="flex items-center gap-2 px-4 py-2 rounded-lg border border-border text-sm font-medium hover:bg-muted/50 disabled:opacity-50 transition-colors"
+            >
+              {retryWithMjMutation.isPending ? "Перезапускаем..." : "Попробовать MJ снова"}
+            </button>
+          </div>
+          {(project.images || []).filter((u: string) => u && !u.startsWith("error:")).length > 0 && (
+            <ImagesGalleryCollapsible
+              images={project.images || []}
+              projectId={projectId!}
+              timings={project.timings}
+              scenario={project.scenario}
+              mjVariants={(project.mjVariants as Record<string, string[]>) || undefined}
+              videos={[]}
+            />
+          )}
+        </div>
       )}
 
       {status === "images_ready" && (

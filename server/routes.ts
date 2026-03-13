@@ -3761,6 +3761,37 @@ Output: ONE paragraph, 2-4 sentences, English only. Be SPECIFIC — name the act
     }
   });
 
+  // Resume image generation with Nano Banana after MJ circuit-breaker pause
+  app.post("/api/projects/:id/resume-with-nb", async (req, res) => {
+    try {
+      const id = parseInt(req.params.id);
+      if (isNaN(id)) return res.status(400).json({ message: "Invalid project ID" });
+
+      const project = await storage.getProject(id);
+      if (!project) return res.status(404).json({ message: "Project not found" });
+      if (project.status !== "mj_unavailable") {
+        return res.status(400).json({ message: "Project is not paused for MJ fallback" });
+      }
+
+      // Switch generator to NB and reset status to images_generating
+      await storage.updateProject(id, { imageGenerator: "nano_banana", status: "images_generating" });
+      await storage.updateProductionStatus(id, {
+        status: "generating",
+        currentStep: "Переключились на Nano Banana 2, продолжаем генерацию...",
+        progress: 0,
+      });
+
+      res.json({ success: true, message: "Resuming with Nano Banana 2" });
+
+      // Fire off generation in background (same as the original generate-images call)
+      generateImagesProcess(id).catch((err: any) => {
+        console.error(`[resume-with-nb] Error:`, err.message);
+      });
+    } catch (error: any) {
+      res.status(500).json({ message: error.message });
+    }
+  });
+
   // ─── Sref presets CRUD ───────────────────────────────────────────────────────
 
   app.get("/api/sref-presets", async (_req, res) => {
@@ -5778,9 +5809,10 @@ async function generateImagesProcess(projectId: number) {
     };
 
     let completedCount = 0;
-    // Circuit breaker: if MJ fails N times in a row, assume MJ is down and skip to NB for remaining images
+    // Circuit breaker: if MJ fails N times in a row, pause and ask user instead of silent NB fallback
     let mjConsecutiveFailures = 0;
     const MJ_CIRCUIT_BREAKER = 2;
+    let mjForcePaused = false;
 
     const isCancelled = () => cancelledProjects.has(projectId);
 
@@ -5924,9 +5956,22 @@ async function generateImagesProcess(projectId: number) {
           }
         }
 
-        // Final fallback: Nano Banana (used when MJ fails OR circuit is open)
+        // When circuit opens — pause and ask user instead of silently falling back to NB
         if (!done) {
-          console.warn(`[MJ Image ${i + 1}/${totalScenes}] ${mjCircuitOpen ? "Circuit open —" : "Falling back to"} Nano Banana...`);
+          if (mjCircuitOpen) {
+            console.warn(`[MJ Image ${i + 1}/${totalScenes}] Circuit open — pausing for user confirmation`);
+            await storage.updateProject(projectId, { images: [...images], status: "mj_unavailable" });
+            await storage.updateProductionStatus(projectId, {
+              status: "paused",
+              currentStep: `Midjourney недоступен — подтвердите переключение на Nano Banana 2 (готово ${completedCount}/${totalScenes})`,
+              progress: Math.round((completedCount / totalScenes) * 100),
+              imagesGenerated: completedCount,
+            });
+            mjForcePaused = true;
+            return;
+          }
+          // MJ failed but circuit not yet open — temporary failure fallback to NB
+          console.warn(`[MJ Image ${i + 1}/${totalScenes}] MJ failed (not circuit-open), falling back to NB...`);
           try {
             const nbUrl = await generateImage(
               enforcePromptRules(prompt),
@@ -6015,8 +6060,9 @@ async function generateImagesProcess(projectId: number) {
     };
 
     const tasks = Array.from({ length: totalScenes }, (_, i) => async () => {
+      if (mjForcePaused) return;
       await generateWithRetry(i);
-
+      if (mjForcePaused) return; // generateWithRetry set the pause — don't update progress
       completedCount++;
       if (!isCancelled()) {
         const pct = Math.floor((completedCount / totalScenes) * 90) + 5;
@@ -6031,13 +6077,18 @@ async function generateImagesProcess(projectId: number) {
     // MJ: 3 concurrent (batches of 3 to balance speed vs API limits), 5s delay; Nano Banana: 3 concurrent, 30s delay
     const concurrency = useMidjourney ? 3 : 3;
     const delay = useMidjourney ? 5000 : 30000;
-    await runConcurrent(tasks, concurrency, delay, isCancelled);
+    await runConcurrent(tasks, concurrency, delay, () => isCancelled() || mjForcePaused);
 
     // Build mjVariants object: { frameIndex: [url1, url2, url3, url4] }
     const mjVariantsObj: Record<string, string[]> = {};
     mjVariantsArr.forEach((variants, idx) => {
       if (variants && variants.length > 0) mjVariantsObj[String(idx)] = variants;
     });
+
+    if (mjForcePaused) {
+      console.log(`[Images] Project ${projectId} MJ circuit paused — awaiting user decision`);
+      return; // status already set to mj_unavailable inside generateWithRetry
+    }
 
     if (isCancelled()) {
       console.log(`[Images] Project ${projectId} was cancelled, saving partial results`);
