@@ -4,7 +4,7 @@ import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import {
   Star, User, Image as ImageIcon, Video, Music, Download, Loader2,
   ChevronDown, ChevronUp, Play, CheckCircle, AlertCircle, RefreshCw,
-  Mic, Copy, Clock
+  Mic, Copy, Clock, Camera, FileText
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -47,10 +47,12 @@ export default function ZvezdyProjectDetail() {
   const queryClient = useQueryClient();
   const timingsAudioRef = useRef<HTMLInputElement>(null);
   const assembleAudioRef = useRef<HTMLInputElement>(null);
+  const photoUploadRef = useRef<HTMLInputElement>(null);
   const [timingsAudioFile, setTimingsAudioFile] = useState<File | null>(null);
   const [assembleAudioFile, setAssembleAudioFile] = useState<File | null>(null);
   const [scenarioExpanded, setScenarioExpanded] = useState(false);
   const [timingsExpanded, setTimingsExpanded] = useState(false);
+  const [showPrompts, setShowPrompts] = useState(false);
 
   const { data: project, isLoading, refetch: refetchProject } = useQuery<ZvezdyProject>({
     queryKey: ["/api/zvezdy/projects", projectId],
@@ -162,6 +164,28 @@ export default function ZvezdyProjectDetail() {
     onError: (e: any) => toast({ title: "Ошибка", description: e.message, variant: "destructive" }),
   });
 
+  const uploadPhotoMutation = useMutation({
+    mutationFn: async (file: File) => {
+      const formData = new FormData();
+      formData.append("photo", file);
+      const res = await fetch(`/api/zvezdy/projects/${projectId}/upload-celebrity-photo`, {
+        method: "POST",
+        body: formData,
+      });
+      if (!res.ok) {
+        const err = await res.json();
+        throw new Error(err.message || "Ошибка загрузки");
+      }
+      return res.json();
+    },
+    onSuccess: () => {
+      toast({ title: "Фото обновлено — теперь оно будет референсом при генерации кадров" });
+      queryClient.invalidateQueries({ queryKey: ["/api/zvezdy/projects", projectId] });
+      refetchProject();
+    },
+    onError: (e: any) => toast({ title: "Ошибка загрузки фото", description: e.message, variant: "destructive" }),
+  });
+
   if (isLoading) {
     return (
       <div className="flex items-center justify-center h-64">
@@ -212,13 +236,42 @@ export default function ZvezdyProjectDetail() {
             </div>
           )}
         </div>
-        {project.celebrityPhotoUrl && (
-          <img
-            src={project.celebrityPhotoUrl}
-            alt={project.celebrityName || "Celebrity"}
-            className="w-20 h-20 rounded-xl object-cover object-top border border-border/60 shrink-0"
+        <div className="relative shrink-0 group">
+          {project.celebrityPhotoUrl ? (
+            <img
+              src={project.celebrityPhotoUrl}
+              alt={project.celebrityName || "Celebrity"}
+              className="w-20 h-20 rounded-xl object-cover object-top border border-border/60"
+            />
+          ) : (
+            <div className="w-20 h-20 rounded-xl bg-muted/40 border border-border/60 flex items-center justify-center">
+              <User className="h-8 w-8 text-muted-foreground" />
+            </div>
+          )}
+          <button
+            className="absolute inset-0 rounded-xl bg-black/50 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center cursor-pointer"
+            onClick={() => photoUploadRef.current?.click()}
+            title="Загрузить своё фото"
+            data-testid="button-zvezdy-upload-photo-overlay"
+          >
+            {uploadPhotoMutation.isPending ? (
+              <Loader2 className="h-5 w-5 text-white animate-spin" />
+            ) : (
+              <Camera className="h-5 w-5 text-white" />
+            )}
+          </button>
+          <input
+            ref={photoUploadRef}
+            type="file"
+            accept="image/*"
+            className="hidden"
+            onChange={e => {
+              const file = e.target.files?.[0];
+              if (file) uploadPhotoMutation.mutate(file);
+              e.target.value = "";
+            }}
           />
-        )}
+        </div>
       </div>
 
       {/* Progress indicator when generating */}
@@ -248,6 +301,15 @@ export default function ZvezdyProjectDetail() {
             <CardTitle className="text-sm font-semibold flex items-center justify-between">
               <span>Сценарий ({scenes.length} сцен · {project.totalDuration}с)</span>
               <div className="flex gap-2">
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => setShowPrompts(!showPrompts)}
+                  title={showPrompts ? "Скрыть промпты" : "Показать промпты"}
+                  data-testid="button-zvezdy-toggle-prompts"
+                >
+                  <FileText className="h-3.5 w-3.5" />
+                </Button>
                 <Button
                   variant="ghost"
                   size="sm"
@@ -285,8 +347,24 @@ export default function ZvezdyProjectDetail() {
                       )}
                     </div>
                     <p className="text-sm">{scene.voiceover_text}</p>
-                    {scene.image_prompt && (
-                      <p className="text-xs text-muted-foreground mt-1 line-clamp-2 italic">{scene.image_prompt}</p>
+                    {showPrompts && (
+                      <div className="mt-2 space-y-1.5">
+                        {scene.image_prompt && (
+                          <div className="rounded bg-primary/5 border border-primary/20 p-2">
+                            <div className="text-xs font-medium text-primary mb-0.5">Промпт изображения</div>
+                            <p className="text-xs text-muted-foreground leading-relaxed">{scene.image_prompt}</p>
+                          </div>
+                        )}
+                        {scene.animation_prompt && (
+                          <div className="rounded bg-violet-500/5 border border-violet-500/20 p-2">
+                            <div className="text-xs font-medium text-violet-400 mb-0.5">Промпт анимации</div>
+                            <p className="text-xs text-muted-foreground leading-relaxed">{scene.animation_prompt}</p>
+                          </div>
+                        )}
+                      </div>
+                    )}
+                    {!showPrompts && scene.image_prompt && (
+                      <p className="text-xs text-muted-foreground mt-1 line-clamp-1 italic">{scene.image_prompt}</p>
                     )}
                   </div>
                 ))}

@@ -5905,6 +5905,27 @@ ${project!.celebritySlug ? `Wikipedia: ${project!.celebritySlug}` : ""}
     } catch (e: any) { res.status(500).json({ message: e.message }); }
   });
 
+  // Upload a custom celebrity reference photo (replaces Wikipedia thumbnail)
+  app.post("/api/zvezdy/projects/:id/upload-celebrity-photo", upload.single("photo"), async (req, res) => {
+    try {
+      const id = parseInt(req.params.id);
+      const project = await storage.getZvezdyProject(id);
+      if (!project) return res.status(404).json({ message: "Проект не найден" });
+      if (!req.file) return res.status(400).json({ message: "Фото не загружено" });
+
+      const ext = path.extname(req.file.originalname || ".jpg") || ".jpg";
+      const filename = `zvezdy_${id}_celebrity_${Date.now()}${ext}`;
+      const gcsUrl = await uploadProjectImage(req.file.path, filename, req.file.mimetype || "image/jpeg");
+      try { fs.unlinkSync(req.file.path); } catch {}
+
+      const updated = await storage.updateZvezdyProject(id, { celebrityPhotoUrl: gcsUrl });
+      res.json(updated);
+    } catch (e: any) {
+      if (req.file?.path) { try { fs.unlinkSync(req.file.path); } catch {} }
+      res.status(500).json({ message: e.message });
+    }
+  });
+
   return httpServer;
 }
 
