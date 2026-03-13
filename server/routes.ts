@@ -2924,21 +2924,99 @@ Rules:
         console.log(`[Whisper] Fallback: using ${rawSentences.length} segments`);
       }
 
-      if (rawSentences.length === 0) {
-        return res.status(400).json({ message: "Whisper не смог распознать текст в аудио. Попробуйте другой файл." });
-      }
-
       // Fix totalDuration if Whisper reports it wrong
-      const lastSentenceEnd = rawSentences[rawSentences.length - 1].end;
-      if (lastSentenceEnd > totalDuration) {
-        console.log(`[Whisper] Fixing duration: Whisper reported ${totalDuration}s but last sentence ends at ${lastSentenceEnd}s`);
-        totalDuration = lastSentenceEnd;
+      if (rawSentences.length > 0) {
+        const lastSentenceEnd = rawSentences[rawSentences.length - 1].end;
+        if (lastSentenceEnd > totalDuration) {
+          console.log(`[Whisper] Fixing duration: Whisper reported ${totalDuration}s but last sentence ends at ${lastSentenceEnd}s`);
+          totalDuration = lastSentenceEnd;
+        }
       }
 
-      // Step 2: Smart semantic grouping via Claude
-      console.log(`[Whisper] Sending ${rawSentences.length} sentences to Claude for semantic grouping...`);
+      // === СЦЕНАРНАЯ ГРУППИРОВКА — приоритет перед Claude ===
+      const frames: any[] = [];
+      let usedScenarioGrouping = false;
 
-      const targetFrames = Math.max(20, Math.min(55, Math.round(totalDuration / 2.5)));
+      const scenarioData = project.scenario as any;
+      const scenesList: any[] = scenarioData?.scenes || [];
+
+      if (scenesList.length >= 2 && scenesList[0]?.voiceover_text && words.length >= 10) {
+        console.log(`[Whisper] Scenario-based grouping: ${scenesList.length} scenes`);
+        const normalizeW = (t: string) =>
+          t.toLowerCase().replace(/[^а-яёa-z0-9]/gi, ' ').replace(/\s+/g, ' ').trim();
+
+        const wordNorms = words.map((w: any) => normalizeW(w.word || ''));
+        const sceneStartWordIdx: number[] = [];
+        let searchFrom = 0;
+
+        for (let si = 0; si < scenesList.length; si++) {
+          const voiceoverText = scenesList[si].voiceover_text || '';
+          const sceneWordList = normalizeW(voiceoverText).split(' ').filter(Boolean);
+          if (sceneWordList.length === 0) { sceneStartWordIdx.push(searchFrom); continue; }
+
+          const searchTokens = sceneWordList.slice(0, Math.min(3, sceneWordList.length));
+          let bestMatchIdx = -1;
+
+          for (let wi = searchFrom; wi <= words.length - searchTokens.length; wi++) {
+            let hits = 0;
+            for (let ti = 0; ti < searchTokens.length; ti++) {
+              const tw = wordNorms[wi + ti] || '';
+              const sw = searchTokens[ti];
+              if (tw === sw || tw.includes(sw) || sw.includes(tw)) hits++;
+            }
+            if (hits >= Math.min(2, searchTokens.length)) { bestMatchIdx = wi; break; }
+          }
+
+          if (bestMatchIdx !== -1) {
+            sceneStartWordIdx.push(bestMatchIdx);
+            searchFrom = bestMatchIdx + Math.max(1, Math.floor(sceneWordList.length * 0.6));
+          } else {
+            const ratio = si / scenesList.length;
+            const estimatedIdx = Math.max(searchFrom, Math.floor(ratio * words.length));
+            sceneStartWordIdx.push(estimatedIdx);
+            searchFrom = estimatedIdx + 1;
+            console.log(`[Whisper] Scene ${si + 1}: no match found, using proportional position`);
+          }
+        }
+
+        const scenarioFrames: any[] = [];
+        for (let i = 0; i < scenesList.length; i++) {
+          const startIdx = Math.min(sceneStartWordIdx[i], words.length - 1);
+          const endIdx = i + 1 < sceneStartWordIdx.length
+            ? Math.max(startIdx, sceneStartWordIdx[i + 1] - 1)
+            : words.length - 1;
+          const clampedEnd = Math.min(endIdx, words.length - 1);
+          const start = words[startIdx].start;
+          const end = words[clampedEnd].end;
+          const duration = end - start;
+          if (duration < 0.1) continue;
+          scenarioFrames.push({
+            frameNumber: scenarioFrames.length + 1,
+            start: parseFloat(start.toFixed(2)),
+            end: parseFloat(end.toFixed(2)),
+            duration: parseFloat(duration.toFixed(2)),
+            text: scenesList[i].voiceover_text || '',
+          });
+        }
+
+        if (scenarioFrames.length >= 2) {
+          console.log(`[Whisper] Scenario grouping done: ${scenarioFrames.length} frames`);
+          frames.push(...scenarioFrames);
+          usedScenarioGrouping = true;
+        } else {
+          console.log(`[Whisper] Scenario grouping failed (${scenarioFrames.length}), falling back to Claude`);
+        }
+      }
+
+      if (!usedScenarioGrouping) {
+        if (rawSentences.length === 0) {
+          return res.status(400).json({ message: "Whisper не смог распознать текст в аудио. Попробуйте другой файл." });
+        }
+
+        // Step 2: Smart semantic grouping via Claude
+        console.log(`[Whisper] Sending ${rawSentences.length} sentences to Claude for semantic grouping...`);
+
+        const targetFrames = Math.max(20, Math.min(55, Math.round(totalDuration / 2.5)));
 
       const groupingPrompt = `Проанализируй текст и тайминги из аудио-транскрипции.
 
@@ -2993,8 +3071,6 @@ ${rawSentences.map((s, i) => `[${i + 1}] ${s.start.toFixed(1)}-${s.end.toFixed(1
       } catch (e) {
         console.warn(`[Whisper] Claude grouping parse failed, falling back to mechanical grouping`);
       }
-
-      const frames: any[] = [];
 
       if (claudeFrames.length >= 5) {
         console.log(`[Whisper] Claude grouped into ${claudeFrames.length} semantic frames`);
@@ -3156,6 +3232,8 @@ ${rawSentences.map((s, i) => `[${i + 1}] ${s.start.toFixed(1)}-${s.end.toFixed(1
         frames.length = 0;
         frames.push(...splitFrames);
       }
+
+      }  // end if (!usedScenarioGrouping)
 
       const validFrames = frames.filter((f: any) => f.duration > 0.3);
       for (let i = 0; i < validFrames.length; i++) {

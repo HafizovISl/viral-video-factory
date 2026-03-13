@@ -1968,27 +1968,32 @@ function AssemblySection({
 
           <div className="flex flex-col gap-2">
             {hasAudio && (
-              <Button
-                onClick={() => handleAssemble()}
-                disabled={assembling}
-                variant={assemblyPlan ? "outline" : "default"}
-                className="w-full"
-                data-testid="button-assemble-existing-audio"
-              >
-                {assembling ? (
-                  <Loader2 className="h-4 w-4 mr-2 animate-spin" />
-                ) : (
-                  <Film className="h-4 w-4 mr-2" />
-                )}
-                {assemblyPlan ? "Собрать без плана (обычный режим)" : "Собрать с загруженным аудио"}
-              </Button>
+              <p className="text-xs text-muted-foreground flex items-center gap-1.5">
+                <CheckCircle2 className="h-3.5 w-3.5 text-green-500 shrink-0" />
+                Используется аудио из шага Тайминги
+              </p>
             )}
+
+            <Button
+              onClick={() => handleAssemble()}
+              disabled={assembling}
+              variant={assemblyPlan ? "outline" : "default"}
+              className="w-full"
+              data-testid="button-assemble-existing-audio"
+            >
+              {assembling ? (
+                <Loader2 className="h-4 w-4 mr-2 animate-spin" />
+              ) : (
+                <Film className="h-4 w-4 mr-2" />
+              )}
+              {assemblyPlan ? "Собрать без плана (обычный режим)" : "Собрать видео"}
+            </Button>
 
             <Button
               onClick={() => fileInputRef.current?.click()}
               disabled={assembling}
               variant="outline"
-              className="w-full"
+              className="w-full text-muted-foreground"
               data-testid="button-upload-assembly-audio"
             >
               {assembling ? (
@@ -1996,7 +2001,7 @@ function AssemblySection({
               ) : (
                 <Upload className="h-4 w-4 mr-2" />
               )}
-              {hasAudio ? "Загрузить другой MP3" : "Загрузить MP3 и собрать"}
+              {hasAudio ? "Загрузить другой MP3 (опционально)" : "Загрузить MP3"}
             </Button>
           </div>
         </CardContent>
