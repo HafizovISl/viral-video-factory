@@ -545,6 +545,20 @@ ${JSON.stringify(data)}`;
   return result;
 }
 
+// ── Extract a person's name from the project topic (fallback when character.name is null) ──
+// Handles topics like: "Людмила Павличенко — снайпер с 309 подтверждёнными уничтожениями"
+// Returns the first part before a separator if it looks like a proper name (2-4 words).
+function extractNameFromTopic(topic: string | null | undefined): string | null {
+  if (!topic) return null;
+  // Split on em-dash, en-dash, or colon — standard topic separator
+  const firstPart = topic.split(/\s*[—–:]\s*/)[0].trim().replace(/^["'«»]|["'«»]$/g, "").trim();
+  const words = firstPart.split(/\s+/);
+  // Valid name: 2-4 words, starts with an uppercase letter (Cyrillic or Latin), not too long
+  if (words.length < 2 || words.length > 4 || firstPart.length > 55) return null;
+  if (!/^[А-ЯёA-Z]/.test(words[0])) return null;
+  return firstPart;
+}
+
 // ── Post-generation validation: ensure the hero's name appears in the last 2 scenes ──
 // If it's missing, appends a name-reveal sentence to the final scene automatically.
 function ensureNameInFinale(scenarioData: any, heroName: string | null | undefined): any {
@@ -872,7 +886,10 @@ export async function registerRoutes(
       console.log(`[Scenario] Total voiceover words: ${countScenarioWords(scenarioData)}`);
       scenarioData = await compressScenarioToLimit(scenarioData, "Scenario");
       // Guarantee name reveal in last 2 scenes
-      scenarioData = ensureNameInFinale(scenarioData, scenarioData.character?.name || null);
+      // Fallback: extract name from topic if character.name is null (Claude sometimes omits it)
+      const heroNameGen = scenarioData.character?.name || extractNameFromTopic(project.topic);
+      console.log(`[Scenario] heroName for finale check: "${heroNameGen}" (from ${scenarioData.character?.name ? "character.name" : "topic fallback"})`);
+      scenarioData = ensureNameInFinale(scenarioData, heroNameGen);
 
       const totalScenes = scenarioData.scenes?.length || 0;
       const totalDuration =
@@ -977,8 +994,9 @@ export async function registerRoutes(
 
       // Word count enforcement — compress to ≤150 words (target 120)
       scenarioData = await compressScenarioToLimit(scenarioData, "Regenerate");
-      // Guarantee name reveal in last 2 scenes
-      const heroNameRegen = scenarioData.character?.name || null;
+      // Guarantee name reveal in last 2 scenes — use topic fallback if character.name is null
+      const heroNameRegen = scenarioData.character?.name || extractNameFromTopic(project.topic);
+      console.log(`[Regenerate] heroName for finale check: "${heroNameRegen}" (from ${scenarioData.character?.name ? "character.name" : "topic fallback"})`);
       scenarioData = ensureNameInFinale(scenarioData, heroNameRegen);
 
       const totalScenes = scenarioData.scenes?.length || 0;
