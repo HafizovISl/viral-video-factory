@@ -427,12 +427,13 @@ async function compressScenarioToLimit(scenarioData: any, label: string): Promis
   const stripForCompression = (data: any) => {
     const stripped = { ...data };
     if (stripped.scenes) {
-      stripped.scenes = stripped.scenes.map((s: any, i: number) => {
+      stripped.scenes = stripped.scenes.map((s: any) => {
+        const sceneNum = s.scene_number;
         const saved: any = {};
         if (s.image_prompt) { saved.image_prompt = s.image_prompt; }
         if (s.animation_prompt) { saved.animation_prompt = s.animation_prompt; }
         if (s.visual_style) { saved.visual_style = s.visual_style; }
-        savedPrompts.set(i, saved);
+        savedPrompts.set(sceneNum, saved);
         const { image_prompt, animation_prompt, visual_style, ...rest } = s;
         return rest;
       });
@@ -442,13 +443,11 @@ async function compressScenarioToLimit(scenarioData: any, label: string): Promis
 
   const mergePromptsBack = (data: any) => {
     if (!data?.scenes) return data;
-    data.scenes = data.scenes.map((s: any, i: number) => {
-      const saved = savedPrompts.get(i);
+    data.scenes = data.scenes.map((s: any) => {
+      const sceneNum = s.scene_number;
+      const saved = savedPrompts.get(sceneNum);
       if (saved) return { ...s, ...saved };
-      if (i < savedPrompts.size) {
-        const fallback = savedPrompts.get(i);
-        if (fallback) return { ...s, ...fallback };
-      }
+      console.warn(`[Compression] scene_number=${sceneNum} has no saved prompts (scene was merged/renumbered by AI)`);
       return s;
     });
     return data;
@@ -457,17 +456,20 @@ async function compressScenarioToLimit(scenarioData: any, label: string): Promis
   const makePrompt = (data: any, words: number) =>
     `Вот сценарий видео (только voiceover_text). Суммарно — ${words} слов. НУЖНО 150 СЛОВ МАКСИМУМ.
 
-ЗАДАЧА: Сократи до 150 слов максимум по всем voiceover_text вместе.
+ЗАДАЧА: Сократи voiceover_text в каждой сцене до 150 слов суммарно.
 
-ПРАВИЛА:
+КРИТИЧЕСКИ ВАЖНО:
+- НЕ удаляй и НЕ объединяй сцены! Количество сцен и их scene_number ДОЛЖНЫ остаться такими же.
+- Сокращай ТОЛЬКО текст voiceover_text внутри каждой сцены.
+- Если сцена лишняя — оставь её с минимальным текстом (5-8 слов), но НЕ удаляй.
+
+ПРАВИЛА СОКРАЩЕНИЯ:
 1. Сохрани хук (первые 1-2 кадра) — без изменений
 2. Финал ОБЯЗАН быть сильным утверждением с конкретным именем/местом — НЕ вопросом!
-3. Убери лишние кадры-повторы в конце (часто 3-5 похожих финальных кадров — оставь 1-2)
-4. Объединяй похожие кадры в один более ёмкий
-5. Каждое предложение — максимум 20 слов
-6. Убирай вводные фразы ("И вот", "Но тут", "В итоге") — они занимают место
-7. Каждый кадр МИНИМУМ 8 слов, МАКСИМУМ 25 слов — законченная мысль
-8. Пиши РАЗГОВОРНЫМ русским — фразы должны звучать естественно при озвучке вслух
+3. Каждое предложение — максимум 20 слов
+4. Убирай вводные фразы ("И вот", "Но тут", "В итоге") — они занимают место
+5. Каждый кадр МИНИМУМ 5 слов, МАКСИМУМ 20 слов — законченная мысль
+6. Пиши РАЗГОВОРНЫМ русским — фразы должны звучать естественно при озвучке вслух
 
 Верни ТОЛЬКО чистый JSON без markdown. Формат: {"scenes": [{"scene_number": N, "voiceover_text": "...", "section": "...", "duration": N}, ...], "total_scenes": N}
 Начни сразу с {.
