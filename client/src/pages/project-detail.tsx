@@ -38,6 +38,7 @@ import {
   Copy,
   Newspaper,
   Clapperboard,
+  Trash2,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -145,6 +146,20 @@ export default function ProjectDetail() {
       queryClient.invalidateQueries({ queryKey: ["/api/projects", projectId] });
       queryClient.invalidateQueries({ queryKey: ["/api/production-status", projectId] });
       toast({ title: "Переключено на Nano Banana 2", description: "Генерация продолжается..." });
+    },
+    onError: (err: any) => {
+      toast({ title: "Ошибка", description: err.message, variant: "destructive" });
+    },
+  });
+
+  const resetImagesMutation = useMutation({
+    mutationFn: async () => {
+      const res = await apiRequest("POST", `/api/projects/${projectId}/reset-images`, {});
+      return res.json();
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/projects", projectId] });
+      toast({ title: "Изображения сброшены", description: "Теперь можно загрузить их вручную." });
     },
     onError: (err: any) => {
       toast({ title: "Ошибка", description: err.message, variant: "destructive" });
@@ -454,7 +469,12 @@ export default function ProjectDetail() {
               if (validCount > 0 && !window.confirm(`Это удалит все ${validCount} изображений и сгенерирует заново. Продолжить?`)) return;
               generateImagesMutation.mutate({ forceRegenerate: true });
             }}
-            isPending={generateVideosMutation.isPending || generateImagesMutation.isPending}
+            onResetImages={() => {
+              const validCount = (project.images || []).filter((u: string) => u && !u.startsWith("error:")).length;
+              if (!window.confirm(`Сбросить все ${validCount} изображений? Они будут удалены — вы сможете загрузить новые вручную.`)) return;
+              resetImagesMutation.mutate();
+            }}
+            isPending={generateVideosMutation.isPending || generateImagesMutation.isPending || resetImagesMutation.isPending}
           />
           <ManualUploadSection
             projectId={projectId!}
@@ -1497,6 +1517,7 @@ function ImagesReadySection({
   projectId,
   onGenerateVideos,
   onRegenerateImages,
+  onResetImages,
   isPending,
 }: {
   images: string[];
@@ -1504,6 +1525,7 @@ function ImagesReadySection({
   projectId: number;
   onGenerateVideos: () => void;
   onRegenerateImages: () => void;
+  onResetImages: () => void;
   isPending: boolean;
 }) {
   const { toast } = useToast();
@@ -1625,6 +1647,21 @@ function ImagesReadySection({
           <ImageIcon className="h-4 w-4 mr-2" />
         )}
         Перегенерировать все изображения
+      </Button>
+
+      <Button
+        onClick={onResetImages}
+        disabled={isPending}
+        variant="ghost"
+        className="w-full text-muted-foreground hover:text-destructive"
+        data-testid="button-reset-images"
+      >
+        {isPending ? (
+          <Loader2 className="h-4 w-4 mr-2 animate-spin" />
+        ) : (
+          <Trash2 className="h-4 w-4 mr-2" />
+        )}
+        Сбросить изображения (загрузить вручную)
       </Button>
 
       <Button

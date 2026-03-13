@@ -1946,6 +1946,24 @@ russia_dark=4, russia_hero=4, sacred=4, dark_system=3, dark_everyday=3, conspira
     }
   });
 
+  // ── Reset images: clear all images and return project to timings_ready ──
+  app.post("/api/projects/:id/reset-images", async (req, res) => {
+    try {
+      const id = parseInt(req.params.id);
+      if (isNaN(id)) return res.status(400).json({ message: "Invalid project id" });
+      const project = await storage.getProject(id);
+      if (!project) return res.status(404).json({ message: "Project not found" });
+
+      await storage.updateProject(id, { status: "timings_ready", images: [], mjVariants: {} });
+      console.log(`[ResetImages] Cleared images for project ${id}, status → timings_ready`);
+
+      res.json({ success: true, message: "Images cleared" });
+    } catch (error: any) {
+      console.error("Error resetting images:", error);
+      res.status(500).json({ message: error.message });
+    }
+  });
+
   // ── Recovery: poll existing Kie.ai task IDs to retrieve already-generated images ──
   app.post("/api/recover-images", async (req, res) => {
     try {
