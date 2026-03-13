@@ -1898,6 +1898,7 @@ russia_dark=4, russia_hero=4, sacred=4, dark_system=3, dark_everyday=3, conspira
       }
 
       const id = parsed.data.projectId;
+      const forceRegenerate = req.body.forceRegenerate === true;
       const project = await storage.getProject(id);
 
       if (!project) {
@@ -1912,14 +1913,19 @@ russia_dark=4, russia_hero=4, sacred=4, dark_system=3, dark_everyday=3, conspira
         return res.status(400).json({ message: "KIEAI_API_KEY not configured" });
       }
 
-      await storage.updateProject(id, { status: "images_generating" });
+      if (forceRegenerate) {
+        await storage.updateProject(id, { status: "images_generating", images: [], mjVariants: {} });
+        console.log(`[GenerateImages] Force regenerate: cleared existing images for project ${id}`);
+      } else {
+        await storage.updateProject(id, { status: "images_generating" });
+      }
 
       const existing = await storage.getProductionStatus(id);
       if (existing) {
         await storage.updateProductionStatus(id, {
           status: "generating_images",
           progress: 0,
-          currentStep: "Подготовка к генерации изображений...",
+          currentStep: forceRegenerate ? "Перегенерация изображений с нуля..." : "Подготовка к генерации изображений...",
           imagesGenerated: 0,
           imagesDone: false,
           error: null,

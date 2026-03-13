@@ -114,9 +114,10 @@ export default function ProjectDetail() {
   });
 
   const generateImagesMutation = useMutation({
-    mutationFn: async () => {
+    mutationFn: async (opts?: { forceRegenerate?: boolean }) => {
       const res = await apiRequest("POST", "/api/generate-images", {
         projectId,
+        ...(opts?.forceRegenerate ? { forceRegenerate: true } : {}),
       });
       return res.json();
     },
@@ -448,7 +449,11 @@ export default function ProjectDetail() {
             scenesCount={timings?.frameCount || scenes.length}
             projectId={projectId!}
             onGenerateVideos={() => generateVideosMutation.mutate()}
-            onRegenerateImages={() => generateImagesMutation.mutate()}
+            onRegenerateImages={() => {
+              const validCount = (project.images || []).filter((u: string) => u && !u.startsWith("error:")).length;
+              if (validCount > 0 && !window.confirm(`Это удалит все ${validCount} изображений и сгенерирует заново. Продолжить?`)) return;
+              generateImagesMutation.mutate({ forceRegenerate: true });
+            }}
             isPending={generateVideosMutation.isPending || generateImagesMutation.isPending}
           />
           <ManualUploadSection
