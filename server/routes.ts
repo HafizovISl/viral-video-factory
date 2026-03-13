@@ -7849,8 +7849,8 @@ async function generateZvezdyImagesProcess(projectId: number, forceAll: boolean 
             );
             if (isRefError) {
               refLostCount++;
-              console.warn(`[ZvezdyNB ${i + 1}/${totalScenes}] Reference URL failed: ${activeRefImages[0]?.slice(0, 150)}`);
-              console.warn(`[ZvezdyNB ${i + 1}/${totalScenes}] Error: ${err.message.slice(0, 200)}, retrying without ref (refLost: ${refLostCount}/${totalScenes})`);
+              console.warn(`[ZvezdyNB ${i + 1}/${totalScenes}] Reference URL failed: ${activeRefImages[0]}`);
+              console.warn(`[ZvezdyNB ${i + 1}/${totalScenes}] Error: ${err.message}, retrying without ref (refLost: ${refLostCount}/${totalScenes})`);
               activeRefImages = [];
               attempt--;
               continue;
