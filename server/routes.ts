@@ -2460,7 +2460,10 @@ russia_dark=4, russia_hero=4, sacred=4, dark_system=3, dark_everyday=3, conspira
       fs.unlinkSync(tmpPath);
 
       const scenarioData = project.scenario as any;
-      const totalScenes = scenarioData?.scenes?.length || 0;
+      const timingsData = project.timings as any;
+      const timingFramesData = timingsData?.frames || [];
+      const hasTimingPrompts = timingsData?.promptsGenerated && timingFramesData.length > 0 && timingFramesData[0]?.image_prompt;
+      const totalScenes = hasTimingPrompts ? timingFramesData.length : (scenarioData?.scenes?.length || 0);
       const images: string[] = [...((project.images as string[]) || [])];
       while (images.length < totalScenes) images.push("");
       images[frameIndex] = gcsUrl;

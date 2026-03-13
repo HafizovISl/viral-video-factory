@@ -2387,23 +2387,26 @@ function ManualUploadSection({
   const scenario = project.scenario as Scenario | null;
   const timings = project.timings as any;
   const scenes = scenario?.scenes || [];
-  const totalScenes = scenes.length;
+  const timingFrames = timings?.frames || [];
+  const hasTimingPrompts = timings?.promptsGenerated && timingFrames.length > 0 && timingFrames[0]?.image_prompt;
+  const totalScenes = hasTimingPrompts ? timingFrames.length : scenes.length;
   const images: string[] = (project.images as string[]) || [];
   const [uploadingFrames, setUploadingFrames] = useState<Set<number>>(new Set());
   const [localImages, setLocalImages] = useState<Map<number, string>>(new Map());
   const [open, setOpen] = useState(!collapsed);
 
   const getPrompt = (i: number) => {
-    const timingFrames = timings?.frames || [];
-    const hasFramePrompts = timings?.promptsGenerated && timingFrames[i]?.image_prompt;
-    return hasFramePrompts
+    return (hasTimingPrompts && timingFrames[i]?.image_prompt)
       ? timingFrames[i].image_prompt
       : (scenes[i]?.image_prompt || "");
   };
 
   const getSceneTitle = (i: number) => {
     const scene = scenes[i];
-    if (!scene) return `Кадр ${i + 1}`;
+    if (!scene) {
+      const frameText = timingFrames[i]?.text || timingFrames[i]?.sentences?.[0] || "";
+      return frameText ? frameText.slice(0, 50) : `Кадр ${i + 1}`;
+    }
     return scene.scene_title || scene.title || `Кадр ${i + 1}`;
   };
 
