@@ -6345,7 +6345,7 @@ ${project!.celebritySlug ? `Wikipedia: ${project!.celebritySlug}` : ""}
   });
 
   // POST upload a custom image for a specific scene
-  app.post("/api/zvezdy/projects/:id/upload-scene-image", upload.single("image"), async (req, res) => {
+  app.post("/api/zvezdy/projects/:id/upload-scene-image", imageUpload.single("image"), async (req, res) => {
     try {
       const id = parseInt(req.params.id);
       const project = await storage.getZvezdyProject(id);
