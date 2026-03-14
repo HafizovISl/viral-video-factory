@@ -4,7 +4,7 @@ import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import {
   Star, User, Image as ImageIcon, Video, Music, Download, Loader2,
   ChevronDown, ChevronUp, Play, CheckCircle, AlertCircle, RefreshCw,
-  Mic, Copy, Clock, Camera, FileText, X
+  Mic, Copy, Clock, Camera, FileText, X, Upload
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -55,6 +55,8 @@ export default function ZvezdyProjectDetail() {
   const [showPrompts, setShowPrompts] = useState(false);
   const [showImagePrompts, setShowImagePrompts] = useState(false);
   const [generatingSingleIdx, setGeneratingSingleIdx] = useState<number | null>(null);
+  const [uploadingSceneIdx, setUploadingSceneIdx] = useState<number | null>(null);
+  const sceneFileInputRef = useRef<HTMLInputElement>(null);
 
   const { data: project, isLoading, refetch: refetchProject } = useQuery<ZvezdyProject>({
     queryKey: ["/api/zvezdy/projects", projectId],
@@ -214,6 +216,29 @@ export default function ZvezdyProjectDetail() {
       toast({ title: "Ошибка", description: e.message, variant: "destructive" });
     } finally {
       setGeneratingSingleIdx(null);
+    }
+  };
+
+  const uploadSceneImage = async (sceneIndex: number, file: File) => {
+    setUploadingSceneIdx(sceneIndex);
+    try {
+      const formData = new FormData();
+      formData.append("image", file);
+      formData.append("sceneIndex", String(sceneIndex));
+      const res = await fetch(`/api/zvezdy/projects/${projectId}/upload-scene-image`, {
+        method: "POST",
+        body: formData,
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.message || "Ошибка загрузки");
+      toast({ title: `Кадр ${sceneIndex + 1} загружен`, duration: 2000 });
+      queryClient.invalidateQueries({ queryKey: ["/api/zvezdy/projects", projectId] });
+      refetchProject();
+    } catch (e: any) {
+      toast({ title: "Ошибка загрузки", description: e.message, variant: "destructive" });
+    } finally {
+      setUploadingSceneIdx(null);
+      if (sceneFileInputRef.current) sceneFileInputRef.current.value = "";
     }
   };
 
@@ -636,11 +661,27 @@ export default function ZvezdyProjectDetail() {
           {/* Scene list with prompts and per-scene generation */}
           {showImagePrompts && (hasTimings || hasImages) && (
             <div className="flex flex-col gap-3 mb-4">
+              {/* Hidden shared file input for scene uploads */}
+              <input
+                ref={sceneFileInputRef}
+                type="file"
+                accept="image/*"
+                className="hidden"
+                data-testid="input-zvezdy-scene-upload"
+                onChange={(e) => {
+                  const file = e.target.files?.[0];
+                  const idx = sceneFileInputRef.current?.dataset?.sceneIdx;
+                  if (file && idx !== undefined) {
+                    uploadSceneImage(parseInt(idx), file);
+                  }
+                }}
+              />
               {scenes.map((scene: any, i: number) => {
                 const imageUrl = images[i];
                 const hasImg = imageUrl && imageUrl.startsWith("http");
                 const hasErr = imageUrl?.startsWith("error:");
                 const isGeneratingThis = generatingSingleIdx === i;
+                const isUploadingThis = uploadingSceneIdx === i;
                 const prompt = scene.image_prompt || "";
                 return (
                   <div key={i} className="flex gap-3 p-3 rounded-lg bg-muted/20 border border-border/40">
@@ -650,7 +691,7 @@ export default function ZvezdyProjectDetail() {
                         <img src={imageUrl} alt={`Scene ${i + 1}`} className="w-full h-full object-cover" />
                       ) : hasErr ? (
                         <AlertCircle className="h-4 w-4 text-red-400" />
-                      ) : isGeneratingThis ? (
+                      ) : isGeneratingThis || isUploadingThis ? (
                         <Loader2 className="h-3 w-3 animate-spin text-muted-foreground" />
                       ) : (
                         <span className="text-[10px] text-muted-foreground font-bold">{i + 1}</span>
@@ -660,20 +701,38 @@ export default function ZvezdyProjectDetail() {
                     <div className="flex-1 min-w-0">
                       <div className="flex items-start justify-between gap-2">
                         <span className="text-xs font-medium text-muted-foreground mb-1">Сцена {i + 1}</span>
-                        <Button
-                          size="sm"
-                          variant={hasImg ? "outline" : "default"}
-                          className="h-6 px-2 text-xs shrink-0"
-                          onClick={() => generateSingleImage(i)}
-                          disabled={isGeneratingThis || generatingSingleIdx !== null || isGenerating}
-                          data-testid={`button-zvezdy-gen-single-${i}`}
-                        >
-                          {isGeneratingThis ? (
-                            <Loader2 className="h-3 w-3 animate-spin" />
-                          ) : (
-                            <><ImageIcon className="h-3 w-3 mr-1" />{hasImg ? "Перегенерировать" : "Генерировать"}</>
-                          )}
-                        </Button>
+                        <div className="flex gap-1 shrink-0">
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            className="h-6 px-2 text-xs"
+                            title="Загрузить своё изображение"
+                            onClick={() => {
+                              if (sceneFileInputRef.current) {
+                                sceneFileInputRef.current.dataset.sceneIdx = String(i);
+                                sceneFileInputRef.current.click();
+                              }
+                            }}
+                            disabled={isUploadingThis || uploadingSceneIdx !== null || generatingSingleIdx !== null || isGenerating}
+                            data-testid={`button-zvezdy-upload-scene-${i}`}
+                          >
+                            {isUploadingThis ? <Loader2 className="h-3 w-3 animate-spin" /> : <Upload className="h-3 w-3" />}
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant={hasImg ? "outline" : "default"}
+                            className="h-6 px-2 text-xs"
+                            onClick={() => generateSingleImage(i)}
+                            disabled={isGeneratingThis || generatingSingleIdx !== null || uploadingSceneIdx !== null || isGenerating}
+                            data-testid={`button-zvezdy-gen-single-${i}`}
+                          >
+                            {isGeneratingThis ? (
+                              <Loader2 className="h-3 w-3 animate-spin" />
+                            ) : (
+                              <><ImageIcon className="h-3 w-3 mr-1" />{hasImg ? "Перегенерировать" : "Генерировать"}</>
+                            )}
+                          </Button>
+                        </div>
                       </div>
                       <p className="text-xs text-muted-foreground leading-relaxed break-words">{prompt || <span className="italic opacity-50">промпт не задан</span>}</p>
                       {scene.voiceover_text && (

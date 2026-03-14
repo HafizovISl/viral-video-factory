@@ -6344,6 +6344,38 @@ ${project!.celebritySlug ? `Wikipedia: ${project!.celebritySlug}` : ""}
     } catch (e: any) { res.status(500).json({ message: e.message }); }
   });
 
+  // POST upload a custom image for a specific scene
+  app.post("/api/zvezdy/projects/:id/upload-scene-image", upload.single("image"), async (req, res) => {
+    try {
+      const id = parseInt(req.params.id);
+      const project = await storage.getZvezdyProject(id);
+      if (!project) return res.status(404).json({ message: "Проект не найден" });
+      if (!req.file) return res.status(400).json({ message: "Изображение не загружено" });
+
+      const sceneIndex = parseInt(req.body.sceneIndex);
+      if (isNaN(sceneIndex) || sceneIndex < 0) {
+        try { fs.unlinkSync(req.file.path); } catch {}
+        return res.status(400).json({ message: "sceneIndex required" });
+      }
+
+      const ext = path.extname(req.file.originalname || ".jpg") || ".jpg";
+      const filename = `zvezdy_${id}_scene_${sceneIndex}_${Date.now()}${ext}`;
+      const gcsUrl = await uploadProjectImage(req.file.path, filename, req.file.mimetype || "image/jpeg");
+      try { fs.unlinkSync(req.file.path); } catch {}
+
+      // Patch the images array at the given index
+      const currentImages: string[] = Array.isArray(project.images) ? [...project.images] : [];
+      while (currentImages.length <= sceneIndex) currentImages.push("");
+      currentImages[sceneIndex] = gcsUrl;
+
+      const updated = await storage.updateZvezdyProject(id, { images: currentImages });
+      res.json({ success: true, imageUrl: gcsUrl, project: updated });
+    } catch (e: any) {
+      if (req.file?.path) { try { fs.unlinkSync(req.file.path); } catch {} }
+      res.status(500).json({ message: e.message });
+    }
+  });
+
   // Upload a custom celebrity reference photo (replaces Wikipedia thumbnail)
   app.post("/api/zvezdy/projects/:id/upload-celebrity-photo", upload.single("photo"), async (req, res) => {
     try {
