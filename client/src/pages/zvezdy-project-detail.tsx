@@ -53,6 +53,8 @@ export default function ZvezdyProjectDetail() {
   const [scenarioExpanded, setScenarioExpanded] = useState(false);
   const [timingsExpanded, setTimingsExpanded] = useState(false);
   const [showPrompts, setShowPrompts] = useState(false);
+  const [showImagePrompts, setShowImagePrompts] = useState(false);
+  const [generatingSingleIdx, setGeneratingSingleIdx] = useState<number | null>(null);
 
   const { data: project, isLoading, refetch: refetchProject } = useQuery<ZvezdyProject>({
     queryKey: ["/api/zvezdy/projects", projectId],
@@ -185,6 +187,22 @@ export default function ZvezdyProjectDetail() {
     },
     onError: (e: any) => toast({ title: "Ошибка загрузки фото", description: e.message, variant: "destructive" }),
   });
+
+  const generateSingleImage = async (sceneIndex: number) => {
+    setGeneratingSingleIdx(sceneIndex);
+    try {
+      const res = await apiRequest("POST", `/api/zvezdy/projects/${projectId}/generate-single-image`, { sceneIndex });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.message || "Ошибка генерации");
+      toast({ title: `Кадр ${sceneIndex + 1} сгенерирован`, duration: 2000 });
+      queryClient.invalidateQueries({ queryKey: ["/api/zvezdy/projects", projectId] });
+      refetchProject();
+    } catch (e: any) {
+      toast({ title: "Ошибка", description: e.message, variant: "destructive" });
+    } finally {
+      setGeneratingSingleIdx(null);
+    }
+  };
 
   if (isLoading) {
     return (
@@ -384,7 +402,7 @@ export default function ZvezdyProjectDetail() {
               {hasTimings ? <CheckCircle className="h-4 w-4" /> : "1"}
             </div>
             <div>
-              <span className="text-sm font-medium">Тайминги (Whisper)</span>
+              <span className="text-sm font-medium">Тайминги (AssemblyAI)</span>
               <div className="text-xs text-muted-foreground">
                 {hasTimings
                   ? `Проанализировано ${timingFrames.length} сцен · ${timings?.totalDuration?.toFixed(1)}с`
@@ -477,7 +495,7 @@ export default function ZvezdyProjectDetail() {
                   <Badge variant="outline" className="shrink-0">Сцена {frame.frameNumber || i + 1}</Badge>
                   <Clock className="h-3 w-3 text-muted-foreground shrink-0" />
                   <span className="text-muted-foreground">{frame.start?.toFixed(1)}с → {frame.end?.toFixed(1)}с</span>
-                  <span className="text-primary font-medium">{frame.duration?.toFixed(1)}с</span>
+                  <span className="text-primary font-medium">{frame.duration?.toFixed(1)}с (AssemblyAI)</span>
                   <span className="text-muted-foreground line-clamp-1 flex-1">{frame.text}</span>
                 </div>
               ))}
@@ -537,7 +555,18 @@ export default function ZvezdyProjectDetail() {
                 )}
               </div>
             </div>
-            <div className="flex gap-2">
+            <div className="flex gap-2 items-center">
+              {(hasTimings || hasImages) && (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className="text-xs h-7 px-2"
+                  onClick={() => setShowImagePrompts(p => !p)}
+                  data-testid="button-zvezdy-toggle-image-prompts"
+                >
+                  {showImagePrompts ? "Скрыть промпты" : "Показать промпты"}
+                </Button>
+              )}
               {hasImages && project.status !== "images_generating" && (
                 <Button
                   onClick={() => generateImagesMutation.mutate(true)}
@@ -547,7 +576,7 @@ export default function ZvezdyProjectDetail() {
                   data-testid="button-zvezdy-regenerate-all-images"
                   title="Удалить все кадры и пересоздать с нуля"
                 >
-                  <RefreshCw className="h-3 w-3 mr-1.5" />Пересоздать всё
+                  <RefreshCw className="h-3 w-3 mr-1.5" />Все заново
                 </Button>
               )}
               <Button
@@ -561,7 +590,7 @@ export default function ZvezdyProjectDetail() {
                 ) : hasImages ? (
                   <><RefreshCw className="h-3 w-3 mr-1.5" />Заново (сбои)</>
                 ) : (
-                  <><ImageIcon className="h-3 w-3 mr-1.5" />Сгенерировать</>
+                  <><ImageIcon className="h-3 w-3 mr-1.5" />Сгенерировать все</>
                 )}
               </Button>
             </div>
@@ -571,15 +600,75 @@ export default function ZvezdyProjectDetail() {
             <p className="text-xs text-muted-foreground">Сначала выполните анализ таймингов (шаг 1)</p>
           )}
 
-          {hasImages && (
+          {/* Scene list with prompts and per-scene generation */}
+          {showImagePrompts && (hasTimings || hasImages) && (
+            <div className="flex flex-col gap-3 mb-4">
+              {scenes.map((scene: any, i: number) => {
+                const imageUrl = images[i];
+                const hasImg = imageUrl && imageUrl.startsWith("http");
+                const hasErr = imageUrl?.startsWith("error:");
+                const isGeneratingThis = generatingSingleIdx === i;
+                const prompt = scene.image_prompt || "";
+                return (
+                  <div key={i} className="flex gap-3 p-3 rounded-lg bg-muted/20 border border-border/40">
+                    {/* Thumbnail */}
+                    <div className="shrink-0 w-12 aspect-[9/16] rounded overflow-hidden bg-muted/40 border border-border/40 flex items-center justify-center">
+                      {hasImg ? (
+                        <img src={imageUrl} alt={`Scene ${i + 1}`} className="w-full h-full object-cover" />
+                      ) : hasErr ? (
+                        <AlertCircle className="h-4 w-4 text-red-400" />
+                      ) : isGeneratingThis ? (
+                        <Loader2 className="h-3 w-3 animate-spin text-muted-foreground" />
+                      ) : (
+                        <span className="text-[10px] text-muted-foreground font-bold">{i + 1}</span>
+                      )}
+                    </div>
+                    {/* Prompt + action */}
+                    <div className="flex-1 min-w-0">
+                      <div className="flex items-start justify-between gap-2">
+                        <span className="text-xs font-medium text-muted-foreground mb-1">Сцена {i + 1}</span>
+                        <Button
+                          size="sm"
+                          variant={hasImg ? "outline" : "default"}
+                          className="h-6 px-2 text-xs shrink-0"
+                          onClick={() => generateSingleImage(i)}
+                          disabled={isGeneratingThis || generatingSingleIdx !== null || isGenerating}
+                          data-testid={`button-zvezdy-gen-single-${i}`}
+                        >
+                          {isGeneratingThis ? (
+                            <Loader2 className="h-3 w-3 animate-spin" />
+                          ) : (
+                            <><ImageIcon className="h-3 w-3 mr-1" />{hasImg ? "Перегенерировать" : "Генерировать"}</>
+                          )}
+                        </Button>
+                      </div>
+                      <p className="text-xs text-muted-foreground leading-relaxed break-words">{prompt || <span className="italic opacity-50">промпт не задан</span>}</p>
+                      {scene.voiceover_text && (
+                        <p className="text-xs text-foreground/60 mt-1 line-clamp-1">"{scene.voiceover_text}"</p>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
+          {hasImages && !showImagePrompts && (
             <div className="grid grid-cols-4 sm:grid-cols-6 gap-2">
               {images.map((url, i) => (
                 url && url.startsWith("http") ? (
-                  <div key={i} className="relative aspect-[9/16] rounded overflow-hidden bg-muted/30">
+                  <div key={i} className="relative aspect-[9/16] rounded overflow-hidden bg-muted/30 group">
                     <img src={url} alt={`Scene ${i + 1}`} className="w-full h-full object-cover" />
                     <div className="absolute bottom-0 left-0 right-0 bg-black/60 text-white text-xs text-center py-0.5">
                       {i + 1}
                     </div>
+                    <button
+                      className="absolute inset-0 opacity-0 group-hover:opacity-100 bg-black/40 flex items-center justify-center transition-opacity"
+                      onClick={() => { setShowImagePrompts(true); }}
+                      title="Показать промпты и перегенерировать"
+                    >
+                      <RefreshCw className="h-5 w-5 text-white" />
+                    </button>
                   </div>
                 ) : (
                   <div key={i} className="aspect-[9/16] rounded bg-muted/30 flex items-center justify-center">

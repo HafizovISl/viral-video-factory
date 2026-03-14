@@ -6014,6 +6014,96 @@ ${project!.celebritySlug ? `Wikipedia: ${project!.celebritySlug}` : ""}
     } catch (e: any) { res.status(500).json({ message: e.message }); }
   });
 
+  // POST generate a single image for one zvezdy scene
+  app.post("/api/zvezdy/projects/:id/generate-single-image", async (req, res) => {
+    try {
+      const id = parseInt(req.params.id);
+      const { sceneIndex } = req.body;
+      if (typeof sceneIndex !== "number") return res.status(400).json({ message: "sceneIndex required" });
+
+      const project = await storage.getZvezdyProject(id);
+      if (!project) return res.status(404).json({ message: "Проект не найден" });
+      if (!project.scenario) return res.status(400).json({ message: "Сценарий не создан" });
+
+      const scenario = project.scenario as any;
+      const allScenes = scenario.scenes || [];
+      const timings = project.timings as any;
+      const timingFrames = timings?.frames || [];
+      const hasFramePrompts = timings?.promptsGenerated && timingFrames.length > 0 && timingFrames[0]?.image_prompt;
+
+      const imageGenerator = project.imageGenerator || "nano_banana";
+      const useMidjourney = imageGenerator === "midjourney";
+      const mjSpeed = (project.mjSpeed || "relaxed") as "relaxed" | "fast" | "turbo";
+      const selectedSrefCode = project.selectedSrefCode || undefined;
+
+      // Build raw prompt for this scene
+      let rawPrompt = "";
+      if (hasFramePrompts && timingFrames[sceneIndex]?.image_prompt) {
+        rawPrompt = timingFrames[sceneIndex].image_prompt;
+      } else if (sceneIndex < allScenes.length && allScenes[sceneIndex]?.image_prompt) {
+        rawPrompt = allScenes[sceneIndex].image_prompt;
+      } else if (timingFrames[sceneIndex]?.text) {
+        rawPrompt = `cinematic photography, realistic, 4K HDR, dramatic lighting, STRICTLY 9:16 VERTICAL: ${timingFrames[sceneIndex].text}`;
+      } else {
+        rawPrompt = "cinematic photography, realistic, 4K HDR, dramatic lighting, noir atmosphere, 9:16 VERTICAL";
+      }
+      // Enforce format rules
+      if (!rawPrompt.toLowerCase().includes("vertical")) rawPrompt += ", STRICTLY 9:16 VERTICAL portrait orientation, taller than wide";
+      if (!rawPrompt.toLowerCase().includes("photography") && !rawPrompt.toLowerCase().includes("realistic")) {
+        rawPrompt += ", cinematic photography, realistic, 4K HDR";
+      }
+      const prompt = preFilterPrompt(rawPrompt);
+
+      // Fetch celebrity reference photo if NB
+      let refImages: string[] = [];
+      if (!useMidjourney && project.celebrityPhotoUrl) {
+        let photoUrl = project.celebrityPhotoUrl;
+        if (!photoUrl.includes("/api/zvezdy/celebrity-photo-proxy")) {
+          photoUrl = `${getServerBaseUrl()}/api/zvezdy/celebrity-photo-proxy?url=${encodeURIComponent(photoUrl)}`;
+        }
+        try {
+          const resp = await fetch(photoUrl, { signal: AbortSignal.timeout(15000) });
+          if (resp.ok) {
+            const contentType = resp.headers.get("content-type") || "image/jpeg";
+            const buf = Buffer.from(await resp.arrayBuffer());
+            refImages = buf.length > 10 * 1024 * 1024 ? [photoUrl] : [`data:${contentType};base64,${buf.toString("base64")}`];
+          }
+        } catch {}
+      }
+
+      let imageUrl = "";
+      if (useMidjourney) {
+        try {
+          const mjUrls = await generateImageMidjourneyAll(prompt, mjSpeed, selectedSrefCode);
+          imageUrl = mjUrls[0];
+        } catch {
+          imageUrl = await generateImage(prompt, "9:16", refImages);
+        }
+      } else {
+        const nbPrompt = refImages.length > 0
+          ? `same person as reference photo, face matching reference portrait, consistent facial features, ${prompt}`
+          : prompt;
+        imageUrl = await generateImage(nbPrompt, "9:16", refImages);
+      }
+
+      // Update the images array at this index
+      const existingImages: string[] = (project.images as string[]) || [];
+      const updatedImages = [...existingImages];
+      while (updatedImages.length <= sceneIndex) updatedImages.push("");
+      updatedImages[sceneIndex] = imageUrl;
+      const hasAny = updatedImages.some(u => u && u.startsWith("http"));
+      await storage.updateZvezdyProject(id, {
+        images: updatedImages,
+        status: hasAny ? "images_ready" : project.status,
+      });
+
+      res.json({ success: true, imageUrl, sceneIndex });
+    } catch (e: any) {
+      console.error("[ZvezdySingleImage] Error:", e);
+      res.status(500).json({ message: e.message });
+    }
+  });
+
   // POST generate videos for zvezdy project
   app.post("/api/zvezdy/projects/:id/generate-videos", async (req, res) => {
     try {
@@ -6088,7 +6178,7 @@ ${project!.celebritySlug ? `Wikipedia: ${project!.celebritySlug}` : ""}
     } catch (e: any) { res.status(500).json({ message: e.message }); }
   });
 
-  // POST generate Whisper timings for zvezdy audio
+  // POST generate AssemblyAI timings for zvezdy audio
   app.post("/api/zvezdy/projects/:id/generate-timings", upload.single("audio"), async (req, res) => {
     try {
       const id = parseInt(req.params.id);
@@ -6097,7 +6187,6 @@ ${project!.celebritySlug ? `Wikipedia: ${project!.celebritySlug}` : ""}
 
       let audioPath = "";
       if (req.file) {
-        // Rename temp file with proper extension so Whisper recognizes format
         const ext = path.extname(req.file.originalname) || ".mp3";
         const uploadsDir = path.join(process.cwd(), "uploads");
         if (!fs.existsSync(uploadsDir)) fs.mkdirSync(uploadsDir, { recursive: true });
@@ -6112,19 +6201,66 @@ ${project!.celebritySlug ? `Wikipedia: ${project!.celebritySlug}` : ""}
         return res.status(400).json({ message: "Аудио не найдено" });
       }
 
-      // Reuse the timings generation logic from Stories
       const scenario = project.scenario as any;
       if (!scenario) return res.status(400).json({ message: "Сценарий не создан" });
 
-      const transcription = await openai.audio.transcriptions.create({
-        file: fs.createReadStream(audioPath),
-        model: "whisper-1",
-        response_format: "verbose_json",
-        timestamp_granularities: ["word"],
-      });
+      if (!process.env.ASSEMBLYAI_API_KEY) {
+        return res.status(400).json({ message: "ASSEMBLYAI_API_KEY not configured" });
+      }
 
-      const words: any[] = (transcription as any).words || [];
-      const totalDuration = (transcription as any).duration || 0;
+      // Step 1: Upload audio to AssemblyAI
+      const audioBuffer = fs.readFileSync(audioPath);
+      const uploadRes = await fetch("https://api.assemblyai.com/v2/upload", {
+        method: "POST",
+        headers: { authorization: process.env.ASSEMBLYAI_API_KEY },
+        body: audioBuffer,
+      });
+      if (!uploadRes.ok) throw new Error(`AssemblyAI upload failed: ${uploadRes.status} ${await uploadRes.text()}`);
+      const { upload_url } = await uploadRes.json() as any;
+      console.log(`[ZvezdyTimings] Audio uploaded: ${upload_url}`);
+
+      // Step 2: Create transcription job with word-level timestamps
+      const transcriptRes = await fetch("https://api.assemblyai.com/v2/transcript", {
+        method: "POST",
+        headers: {
+          authorization: process.env.ASSEMBLYAI_API_KEY,
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({
+          audio_url: upload_url,
+          language_code: "ru",
+          speech_model: "universal-2",
+        }),
+      });
+      if (!transcriptRes.ok) throw new Error(`AssemblyAI transcript create failed: ${transcriptRes.status} ${await transcriptRes.text()}`);
+      const { id: transcriptId } = await transcriptRes.json() as any;
+      console.log(`[ZvezdyTimings] Transcript job: ${transcriptId}`);
+
+      // Step 3: Poll until completed (timeout 10 min)
+      const deadline = Date.now() + 10 * 60 * 1000;
+      let transcriptData: any = null;
+      while (Date.now() < deadline) {
+        await new Promise(r => setTimeout(r, 3000));
+        const pollRes = await fetch(`https://api.assemblyai.com/v2/transcript/${transcriptId}`, {
+          headers: { authorization: process.env.ASSEMBLYAI_API_KEY },
+        });
+        transcriptData = await pollRes.json() as any;
+        console.log(`[ZvezdyTimings] Status: ${transcriptData.status}`);
+        if (transcriptData.status === "completed") break;
+        if (transcriptData.status === "error") throw new Error(`AssemblyAI error: ${transcriptData.error}`);
+      }
+      if (!transcriptData || transcriptData.status !== "completed") {
+        throw new Error("AssemblyAI transcription timed out");
+      }
+
+      // Step 4: Normalize words (AssemblyAI uses ms → convert to seconds)
+      const words: any[] = (transcriptData.words || []).map((w: any) => ({
+        word: w.text,
+        start: w.start / 1000,
+        end: w.end / 1000,
+      }));
+      const totalDuration = transcriptData.audio_duration || 0;
+      console.log(`[ZvezdyTimings] Got ${words.length} words, duration: ${totalDuration}s`);
 
       const scenes = scenario.scenes || [];
       const frames: any[] = scenes.map((scene: any, i: number) => ({
