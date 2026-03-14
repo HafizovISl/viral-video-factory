@@ -6354,29 +6354,52 @@ ${project!.celebritySlug ? `Wikipedia: ${project!.celebritySlug}` : ""}
         duration: scene.duration || 5,
       }));
 
-      // Simple word-based timing (reuse words array from Whisper)
-      let wordIdx = 0;
-      for (let fi = 0; fi < frames.length; fi++) {
-        const frameWords = frames[fi].text.toLowerCase().split(/\s+/).filter(Boolean);
-        let matchedStart = -1;
-        let matchedEnd = -1;
-        for (let wi = wordIdx; wi < words.length; wi++) {
-          const w = words[wi].word.toLowerCase().replace(/[^а-яa-z]/g, "");
-          if (frameWords.some((fw: string) => fw.includes(w) || w.includes(fw))) {
-            if (matchedStart < 0) matchedStart = words[wi].start;
-            matchedEnd = words[wi].end;
-            wordIdx = wi + 1;
-          }
+      // ─────────────────────────────────────────────────────────────────────
+      // Robust timing: proportional distribution by voiceover text length
+      // ─────────────────────────────────────────────────────────────────────
+      // Strategy:
+      //   1. Count words in each scene's voiceover text
+      //   2. Calculate cumulative proportion of each scene in the total text
+      //   3. Map proportion to actual audio word timestamps from AssemblyAI
+      //   4. frame.start = first word of that scene's proportional slice
+      //      frame.end   = last word of that scene's slice
+      // This works regardless of whether the Claude-generated voiceover text
+      // matches the actual spoken audio — no word-by-word string matching.
+      {
+        const sceneLengths = frames.map((f: any) => {
+          const wc = f.text.trim().split(/\s+/).filter(Boolean).length;
+          return Math.max(wc, 1); // minimum 1 word per scene
+        });
+        const totalWords = sceneLengths.reduce((a: number, b: number) => a + b, 0);
+        const nWords = words.length;
+
+        // Build cumulative word-index boundaries per scene
+        let cumWords = 0;
+        for (let fi = 0; fi < frames.length; fi++) {
+          const sceneWords = sceneLengths[fi];
+          const startProportion = cumWords / totalWords;
+          const endProportion = (cumWords + sceneWords) / totalWords;
+          cumWords += sceneWords;
+
+          // Map proportions to actual transcript word indices
+          const wStart = Math.min(Math.floor(startProportion * nWords), nWords - 1);
+          const wEnd = Math.min(Math.floor(endProportion * nWords) - 1, nWords - 1);
+          const wEndClamped = Math.max(wEnd, wStart);
+
+          frames[fi].start = words[wStart]?.start ?? (startProportion * totalDuration);
+          frames[fi].end = words[wEndClamped]?.end ?? (endProportion * totalDuration);
+          frames[fi].duration = frames[fi].end - frames[fi].start;
         }
-        if (matchedStart >= 0) {
-          frames[fi].start = matchedStart;
-          frames[fi].end = matchedEnd;
-          if (fi + 1 < frames.length && frames[fi + 1].start > matchedEnd) {
-            frames[fi].duration = frames[fi + 1].start - matchedStart;
-          } else {
-            frames[fi].duration = Math.max(matchedEnd - matchedStart, 3);
-          }
+
+        // Fix durations using neighbour starts for better accuracy
+        for (let fi = 0; fi < frames.length; fi++) {
+          const nextStart = fi + 1 < frames.length ? frames[fi + 1].start : totalDuration;
+          frames[fi].duration = Math.max(nextStart - frames[fi].start, 1.0);
         }
+
+        const matchedCount = frames.filter((f: any) => f.start > 0 || f.end > 0).length;
+        console.log(`[ZvezdyTimings] Proportional timing: ${matchedCount}/${frames.length} frames have non-zero start. ` +
+          `Word distribution: ${frames.map((f: any) => `${f.start.toFixed(1)}s`).join(", ")}`);
       }
 
       const timingsData = {
@@ -8912,10 +8935,13 @@ async function assembleZvezdyVideoProcess(projectId: number, audioPathArg: strin
     const videoUrls = (project.videos as string[]) || [];
     let frames = timings?.frames || [];
 
-    // Fallback: if no timing frames, generate uniform distribution after audio duration is known
-    const needsFallbackFrames = frames.length === 0;
+    // Fallback: if no timing frames OR most non-first frames have zero start times → use uniform distribution
+    // (frame[0] can legitimately have start=0, so we check frames 1+ only)
+    const nonFirstZeroCount = frames.slice(1).filter((f: any) => !f.start || f.start === 0).length;
+    const allZero = frames.length > 1 && nonFirstZeroCount >= Math.ceil((frames.length - 1) * 0.6);
+    const needsFallbackFrames = frames.length === 0 || allZero;
     if (needsFallbackFrames) {
-      console.warn(`[ZvezdyAssemble] No timing frames — will use uniform fallback after ffprobe`);
+      console.warn(`[ZvezdyAssemble] ${allZero ? "All frames have zero timestamps" : "No timing frames"} — will use uniform fallback after ffprobe`);
     }
 
     console.log(`[ZvezdyAssemble] Project ${projectId}: ${frames.length} timing frames, ${videoUrls.length} videos, audio=${audioPath}`);
