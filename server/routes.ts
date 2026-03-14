@@ -7220,11 +7220,10 @@ async function assembleVideoProcess(
         console.log(`[Assembly] Frame ${pair.index + 1}: startOffset=${startOffset.toFixed(2)}s (Claude plan)`);
       }
 
-      // Build video filter: slow-motion stretch OR simple pts reset + fade-in/fade-out (dip to black)
-      const fadeOut = Math.max(0, segmentDuration - FADE_DURATION);
+      // Build video filter: slow-motion stretch OR simple pts reset — hard cut, no fade between clips
       const vFilter = needsSlowMo
-        ? `[0:v]setpts=${(segmentDuration / SOURCE_VIDEO_DURATION).toFixed(6)}*PTS,fade=in:st=0:d=${FADE_DURATION}:color=black,fade=out:st=${fadeOut.toFixed(3)}:d=${FADE_DURATION}:color=black[outv]`
-        : `[0:v]setpts=PTS-STARTPTS,fade=in:st=0:d=${FADE_DURATION}:color=black,fade=out:st=${fadeOut.toFixed(3)}:d=${FADE_DURATION}:color=black[outv]`;
+        ? `[0:v]setpts=${(segmentDuration / SOURCE_VIDEO_DURATION).toFixed(6)}*PTS[outv]`
+        : `[0:v]setpts=PTS-STARTPTS[outv]`;
 
       const cmd = ffmpeg(downloadPath);
       // For non-slow-motion with startOffset: seek input before decoding
