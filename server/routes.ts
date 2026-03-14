@@ -8810,19 +8810,34 @@ async function generateZvezdyVideosProcess(projectId: number) {
   }
 }
 
-async function assembleZvezdyVideoProcess(projectId: number, audioPath: string) {
+async function assembleZvezdyVideoProcess(projectId: number, audioPathArg: string) {
+  let audioPath = audioPathArg;
   const tempDir = `/tmp/zvezdy_assembly_${projectId}_${Date.now()}`;
   try {
     if (!fs.existsSync(tempDir)) fs.mkdirSync(tempDir, { recursive: true });
 
     const project = await storage.getZvezdyProject(projectId);
-    if (!project || !project.videos || !project.timings) return;
+    if (!project || !project.videos || !project.timings) {
+      console.error(`[ZvezdyAssemble] Missing data: videos=${!!project?.videos} timings=${!!project?.timings}`);
+      return;
+    }
+
+    // Resolve audio path — if it's a GCS proxy URL, download to local temp file
+    if (audioPath.startsWith("/api/project-audio/")) {
+      const audioFilename = audioPath.replace("/api/project-audio/", "");
+      const localAudioPath = path.join(tempDir, `audio_${projectId}.mp3`);
+      console.log(`[ZvezdyAssemble] Downloading audio from GCS: ${audioFilename}`);
+      await downloadProjectAudio(audioFilename, localAudioPath);
+      audioPath = localAudioPath;
+    } else if (!fs.existsSync(audioPath)) {
+      throw new Error(`Audio file not found: ${audioPath}`);
+    }
 
     const timings = project.timings as any;
     const videoUrls = (project.videos as string[]) || [];
     const frames = timings?.frames || [];
 
-    console.log(`[ZvezdyAssemble] Project ${projectId}: ${frames.length} timing frames, ${videoUrls.length} videos`);
+    console.log(`[ZvezdyAssemble] Project ${projectId}: ${frames.length} timing frames, ${videoUrls.length} videos, audio=${audioPath}`);
 
     // Build valid pairs with looping fallback (same as Stories)
     const validPairs: { videoUrl: string; duration: number; index: number; frameNumber: number; looped?: boolean }[] = [];
