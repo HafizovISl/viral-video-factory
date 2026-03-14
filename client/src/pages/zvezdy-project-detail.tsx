@@ -839,12 +839,17 @@ export default function ZvezdyProjectDetail() {
                     className="relative aspect-[9/16] rounded overflow-hidden bg-muted/30 group cursor-pointer focus:outline-none"
                     onClick={() => setLightboxIdx(i)}
                     data-testid={`img-gallery-zvezdy-${i}`}
-                    title={`Сцена ${i + 1} — нажмите для просмотра`}
+                    title={`Сцена ${i + 1}${mjVariants[String(i)]?.length > 1 ? " — есть 4 варианта MJ, нажмите выбрать" : " — нажмите для просмотра"}`}
                   >
                     <img src={url} alt={`Scene ${i + 1}`} className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-200" />
                     <div className="absolute bottom-0 left-0 right-0 bg-black/70 text-white text-[10px] text-center py-0.5 font-bold">{i + 1}</div>
+                    {mjVariants[String(i)]?.length > 1 && (
+                      <div className="absolute top-1 right-1 bg-purple-600/90 text-white text-[8px] font-bold px-1 py-0.5 rounded">MJ×4</div>
+                    )}
                     <div className="absolute inset-0 opacity-0 group-hover:opacity-100 bg-black/30 flex items-center justify-center transition-opacity">
-                      <span className="text-white text-xs bg-black/60 px-1.5 py-0.5 rounded">🔍</span>
+                      <span className="text-white text-xs bg-black/60 px-1.5 py-0.5 rounded">
+                        {mjVariants[String(i)]?.length > 1 ? "выбрать вариант" : "🔍"}
+                      </span>
                     </div>
                   </button>
                 ) : (
@@ -894,18 +899,48 @@ export default function ZvezdyProjectDetail() {
               <ChevronUp className="h-6 w-6 rotate-90" />
             </button>
           )}
-          <div className="flex flex-col items-center gap-3 max-h-screen p-4" onClick={e => e.stopPropagation()}>
+          <div className="flex flex-col items-center gap-3 max-h-screen p-4 overflow-y-auto" onClick={e => e.stopPropagation()}>
             <img
               src={images[lightboxIdx]}
               alt={`Scene ${lightboxIdx + 1}`}
-              className="max-h-[80vh] max-w-[90vw] object-contain rounded-lg shadow-2xl"
+              className="max-h-[72vh] max-w-[90vw] object-contain rounded-lg shadow-2xl"
             />
-            <div className="text-white/70 text-sm">
+            <div className="text-white/70 text-sm text-center">
               Сцена {lightboxIdx + 1} из {images.length}
               {scenes[lightboxIdx]?.voiceover_text && (
                 <span className="block text-center text-white/50 text-xs mt-1 max-w-md">"{scenes[lightboxIdx].voiceover_text}"</span>
               )}
             </div>
+            {/* MJ variant picker inside lightbox */}
+            {mjVariants[String(lightboxIdx)] && mjVariants[String(lightboxIdx)].length > 1 && (
+              <div className="flex flex-col items-center gap-2" data-testid="lightbox-mj-variants">
+                <p className="text-white/50 text-xs">Варианты Midjourney — выберите лучший:</p>
+                <div className="flex gap-2">
+                  {mjVariants[String(lightboxIdx)].map((varUrl: string, vi: number) => {
+                    const isSelected = images[lightboxIdx] === varUrl;
+                    return (
+                      <button
+                        key={vi}
+                        onClick={() => selectVariantMutation.mutate({ sceneIndex: lightboxIdx, variantIndex: vi })}
+                        disabled={selectVariantMutation.isPending}
+                        data-testid={`button-lightbox-mj-variant-${vi}`}
+                        className={`relative w-16 aspect-[9/16] rounded overflow-hidden border-2 transition-all ${
+                          isSelected
+                            ? "border-purple-400 ring-2 ring-purple-500 scale-105"
+                            : "border-white/20 hover:border-purple-400 opacity-60 hover:opacity-100"
+                        }`}
+                        title={`Вариант ${vi + 1}${isSelected ? " (выбран)" : ""}`}
+                      >
+                        <img src={varUrl} alt={`Вариант ${vi + 1}`} className="w-full h-full object-cover" />
+                        <div className="absolute bottom-0 inset-x-0 text-center text-[9px] text-white bg-black/60 py-0.5">
+                          {isSelected ? "✓" : vi + 1}
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
           </div>
         </div>
       )}
