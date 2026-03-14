@@ -57,6 +57,7 @@ export default function ZvezdyProjectDetail() {
   const [generatingSingleIdx, setGeneratingSingleIdx] = useState<number | null>(null);
   const [uploadingSceneIdx, setUploadingSceneIdx] = useState<number | null>(null);
   const sceneFileInputRef = useRef<HTMLInputElement>(null);
+  const [lightboxIdx, setLightboxIdx] = useState<number | null>(null);
 
   const { data: project, isLoading, refetch: refetchProject } = useQuery<ZvezdyProject>({
     queryKey: ["/api/zvezdy/projects", projectId],
@@ -777,6 +778,92 @@ export default function ZvezdyProjectDetail() {
           )}
         </CardContent>
       </Card>
+
+      {/* Image Gallery between step 2 and step 3 */}
+      {hasImages && (
+        <Card className="border-border/60">
+          <CardContent className="p-4">
+            <div className="flex items-center justify-between mb-3">
+              <span className="text-sm font-medium text-muted-foreground">Просмотр изображений ({images.filter(isValidUrl).length}/{images.length})</span>
+            </div>
+            <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-6 gap-2">
+              {images.map((url, i) => (
+                isValidUrl(url) ? (
+                  <button
+                    key={i}
+                    className="relative aspect-[9/16] rounded overflow-hidden bg-muted/30 group cursor-pointer focus:outline-none"
+                    onClick={() => setLightboxIdx(i)}
+                    data-testid={`img-gallery-zvezdy-${i}`}
+                    title={`Сцена ${i + 1} — нажмите для просмотра`}
+                  >
+                    <img src={url} alt={`Scene ${i + 1}`} className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-200" />
+                    <div className="absolute bottom-0 left-0 right-0 bg-black/70 text-white text-[10px] text-center py-0.5 font-bold">{i + 1}</div>
+                    <div className="absolute inset-0 opacity-0 group-hover:opacity-100 bg-black/30 flex items-center justify-center transition-opacity">
+                      <span className="text-white text-xs bg-black/60 px-1.5 py-0.5 rounded">🔍</span>
+                    </div>
+                  </button>
+                ) : (
+                  <div key={i} className="aspect-[9/16] rounded bg-muted/20 flex items-center justify-center border border-border/30">
+                    {url?.startsWith("error:") ? (
+                      <AlertCircle className="h-4 w-4 text-red-400/50" />
+                    ) : (
+                      <span className="text-[10px] text-muted-foreground/50">{i + 1}</span>
+                    )}
+                  </div>
+                )
+              ))}
+            </div>
+          </CardContent>
+        </Card>
+      )}
+
+      {/* Lightbox overlay */}
+      {lightboxIdx !== null && (
+        <div
+          className="fixed inset-0 z-50 bg-black/90 flex items-center justify-center"
+          onClick={() => setLightboxIdx(null)}
+          data-testid="lightbox-overlay"
+        >
+          <button
+            className="absolute top-4 right-4 text-white/80 hover:text-white bg-black/40 rounded-full p-2"
+            onClick={() => setLightboxIdx(null)}
+            data-testid="button-lightbox-close"
+          >
+            <X className="h-6 w-6" />
+          </button>
+          {lightboxIdx > 0 && (
+            <button
+              className="absolute left-4 top-1/2 -translate-y-1/2 text-white/80 hover:text-white bg-black/40 rounded-full p-2"
+              onClick={(e) => { e.stopPropagation(); setLightboxIdx(i => i !== null ? Math.max(0, i - 1) : null); }}
+              data-testid="button-lightbox-prev"
+            >
+              <ChevronUp className="h-6 w-6 rotate-[-90deg]" />
+            </button>
+          )}
+          {lightboxIdx < images.length - 1 && (
+            <button
+              className="absolute right-4 top-1/2 -translate-y-1/2 text-white/80 hover:text-white bg-black/40 rounded-full p-2"
+              onClick={(e) => { e.stopPropagation(); setLightboxIdx(i => i !== null ? Math.min(images.length - 1, i + 1) : null); }}
+              data-testid="button-lightbox-next"
+            >
+              <ChevronUp className="h-6 w-6 rotate-90" />
+            </button>
+          )}
+          <div className="flex flex-col items-center gap-3 max-h-screen p-4" onClick={e => e.stopPropagation()}>
+            <img
+              src={images[lightboxIdx]}
+              alt={`Scene ${lightboxIdx + 1}`}
+              className="max-h-[80vh] max-w-[90vw] object-contain rounded-lg shadow-2xl"
+            />
+            <div className="text-white/70 text-sm">
+              Сцена {lightboxIdx + 1} из {images.length}
+              {scenes[lightboxIdx]?.voiceover_text && (
+                <span className="block text-center text-white/50 text-xs mt-1 max-w-md">"{scenes[lightboxIdx].voiceover_text}"</span>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Step 3: Generate Videos */}
       <Card className={`border-border/60 ${project.status === "images_ready" ? "border-primary/40" : ""}`}>
