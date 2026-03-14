@@ -130,6 +130,18 @@ export default function ZvezdyProjectDetail() {
     onError: (e: any) => toast({ title: "Ошибка отмены", description: e.message, variant: "destructive" }),
   });
 
+  const selectVariantMutation = useMutation({
+    mutationFn: async ({ sceneIndex, variantIndex }: { sceneIndex: number; variantIndex: number }) => {
+      const res = await apiRequest("POST", `/api/zvezdy/projects/${projectId}/select-mj-variant`, { sceneIndex, variantIndex });
+      return res.json();
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/zvezdy/projects", projectId] });
+      refetchProject();
+    },
+    onError: (e: any) => toast({ title: "Ошибка выбора варианта", description: e.message, variant: "destructive" }),
+  });
+
   const generateVideosMutation = useMutation({
     mutationFn: async () => {
       const res = await apiRequest("POST", `/api/zvezdy/projects/${projectId}/generate-videos`);
@@ -265,6 +277,7 @@ export default function ZvezdyProjectDetail() {
   const timings = project.timings as any;
   const timingFrames = timings?.frames || [];
   const images = (project.images as string[]) || [];
+  const mjVariants = (project.mjVariants as Record<string, string[]>) || {};
   const videos = (project.videos as string[]) || [];
   const hasTimings = project.status !== "scenario_ready" && project.status !== "draft";
   const isValidUrl = (u: string | null | undefined) => !!(u && (u.startsWith("http") || u.startsWith("/api/")));
@@ -739,6 +752,38 @@ export default function ZvezdyProjectDetail() {
                       <p className="text-xs text-muted-foreground leading-relaxed break-words">{prompt || <span className="italic opacity-50">промпт не задан</span>}</p>
                       {scene.voiceover_text && (
                         <p className="text-xs text-foreground/60 mt-1 line-clamp-1">"{scene.voiceover_text}"</p>
+                      )}
+                      {/* MJ variant picker */}
+                      {mjVariants[String(i)] && mjVariants[String(i)].length > 1 && (
+                        <div className="mt-2">
+                          <p className="text-[10px] text-muted-foreground mb-1">Варианты Midjourney — выберите лучший:</p>
+                          <div className="flex gap-1">
+                            {mjVariants[String(i)].map((varUrl: string, vi: number) => {
+                              const isSelected = images[i] === varUrl;
+                              return (
+                                <button
+                                  key={vi}
+                                  onClick={() => selectVariantMutation.mutate({ sceneIndex: i, variantIndex: vi })}
+                                  disabled={selectVariantMutation.isPending}
+                                  data-testid={`button-zvezdy-mj-variant-${i}-${vi}`}
+                                  className={`relative w-10 aspect-[9/16] rounded overflow-hidden border-2 transition-all ${
+                                    isSelected
+                                      ? "border-purple-500 ring-1 ring-purple-500"
+                                      : "border-border/40 hover:border-purple-400 opacity-70 hover:opacity-100"
+                                  }`}
+                                  title={`Вариант ${vi + 1}${isSelected ? " (выбран)" : ""}`}
+                                >
+                                  <img src={varUrl} alt={`Вариант ${vi + 1}`} className="w-full h-full object-cover" />
+                                  {isSelected && (
+                                    <div className="absolute inset-0 flex items-center justify-center bg-purple-500/20">
+                                      <span className="text-[8px] text-white font-bold bg-purple-500 rounded px-0.5">✓</span>
+                                    </div>
+                                  )}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
                       )}
                     </div>
                   </div>

@@ -6014,6 +6014,32 @@ ${project!.celebritySlug ? `Wikipedia: ${project!.celebritySlug}` : ""}
     } catch (e: any) { res.status(500).json({ message: e.message }); }
   });
 
+  // POST select one of the 4 MJ variants as the active image for a scene
+  app.post("/api/zvezdy/projects/:id/select-mj-variant", async (req, res) => {
+    try {
+      const id = parseInt(req.params.id);
+      const { sceneIndex, variantIndex } = req.body;
+      if (sceneIndex === undefined || variantIndex === undefined) {
+        return res.status(400).json({ message: "sceneIndex and variantIndex required" });
+      }
+      const project = await storage.getZvezdyProject(id);
+      if (!project) return res.status(404).json({ message: "Проект не найден" });
+
+      const mjVariants = (project.mjVariants as Record<string, string[]>) || {};
+      const variants = mjVariants[String(sceneIndex)];
+      if (!variants || !variants[variantIndex]) {
+        return res.status(404).json({ message: `Вариант ${variantIndex + 1} не найден для сцены ${sceneIndex + 1}` });
+      }
+
+      const images: string[] = (project.images as string[]) || [];
+      images[sceneIndex] = variants[variantIndex];
+      await storage.updateZvezdyProject(id, { images });
+      res.json({ success: true, url: variants[variantIndex], sceneIndex });
+    } catch (e: any) {
+      res.status(500).json({ message: e.message });
+    }
+  });
+
   // POST cancel image generation for zvezdy project
   app.post("/api/zvezdy/projects/:id/cancel-images", async (req, res) => {
     try {
@@ -8640,7 +8666,13 @@ async function generateZvezdyImagesProcess(projectId: number, forceAll: boolean 
       }
 
       completedCount++;
-      await storage.updateZvezdyProject(projectId, { images: [...images] });
+      // Build partial mjVariants for incremental save
+      const partialMjVariants: Record<string, string[]> = {};
+      mjVariantsArr.forEach((v, idx) => { if (v) partialMjVariants[String(idx)] = v; });
+      await storage.updateZvezdyProject(projectId, {
+        images: [...images],
+        ...(Object.keys(partialMjVariants).length > 0 ? { mjVariants: partialMjVariants } : {}),
+      });
       await storage.updateZvezdyProductionStatus(projectId, {
         progress: Math.round((completedCount / totalScenes) * 90) + 5,
         currentStep: `Генерация изображений (${completedCount}/${totalScenes})...`,
