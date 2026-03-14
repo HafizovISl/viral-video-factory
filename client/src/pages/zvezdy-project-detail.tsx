@@ -4,7 +4,7 @@ import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import {
   Star, User, Image as ImageIcon, Video, Music, Download, Loader2,
   ChevronDown, ChevronUp, Play, CheckCircle, AlertCircle, RefreshCw,
-  Mic, Copy, Clock, Camera, FileText
+  Mic, Copy, Clock, Camera, FileText, X
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -112,6 +112,19 @@ export default function ZvezdyProjectDetail() {
       refetchProject();
     },
     onError: (e: any) => toast({ title: "Ошибка", description: e.message, variant: "destructive" }),
+  });
+
+  const cancelImagesMutation = useMutation({
+    mutationFn: async () => {
+      const res = await apiRequest("POST", `/api/zvezdy/projects/${projectId}/cancel-images`, {});
+      return res.json();
+    },
+    onSuccess: () => {
+      toast({ title: "Генерация остановлена", duration: 2000 });
+      queryClient.invalidateQueries({ queryKey: ["/api/zvezdy/projects", projectId] });
+      refetchProject();
+    },
+    onError: (e: any) => toast({ title: "Ошибка отмены", description: e.message, variant: "destructive" }),
   });
 
   const generateVideosMutation = useMutation({
@@ -579,20 +592,40 @@ export default function ZvezdyProjectDetail() {
                   <RefreshCw className="h-3 w-3 mr-1.5" />Все заново
                 </Button>
               )}
-              <Button
-                onClick={() => generateImagesMutation.mutate(false)}
-                disabled={generateImagesMutation.isPending || isGenerating || !scenario || !hasTimings}
-                size="sm"
-                data-testid="button-zvezdy-generate-images"
-              >
-                {project.status === "images_generating" ? (
-                  <><Loader2 className="h-3 w-3 mr-1.5 animate-spin" />Генерирую...</>
-                ) : hasImages ? (
-                  <><RefreshCw className="h-3 w-3 mr-1.5" />Заново (сбои)</>
-                ) : (
-                  <><ImageIcon className="h-3 w-3 mr-1.5" />Сгенерировать все</>
-                )}
-              </Button>
+              {project.status === "images_generating" ? (
+                <>
+                  <Button
+                    variant="destructive"
+                    size="sm"
+                    onClick={() => cancelImagesMutation.mutate()}
+                    disabled={cancelImagesMutation.isPending}
+                    data-testid="button-zvezdy-cancel-images"
+                  >
+                    {cancelImagesMutation.isPending ? (
+                      <Loader2 className="h-3 w-3 mr-1.5 animate-spin" />
+                    ) : (
+                      <X className="h-3 w-3 mr-1.5" />
+                    )}
+                    Остановить
+                  </Button>
+                  <Button size="sm" disabled data-testid="button-zvezdy-generate-images">
+                    <Loader2 className="h-3 w-3 mr-1.5 animate-spin" />Генерирую...
+                  </Button>
+                </>
+              ) : (
+                <Button
+                  onClick={() => generateImagesMutation.mutate(false)}
+                  disabled={generateImagesMutation.isPending || isGenerating || !scenario || !hasTimings}
+                  size="sm"
+                  data-testid="button-zvezdy-generate-images"
+                >
+                  {hasImages ? (
+                    <><RefreshCw className="h-3 w-3 mr-1.5" />Заново (сбои)</>
+                  ) : (
+                    <><ImageIcon className="h-3 w-3 mr-1.5" />Сгенерировать все</>
+                  )}
+                </Button>
+              )}
             </div>
           </div>
 

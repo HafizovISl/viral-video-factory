@@ -6014,6 +6014,21 @@ ${project!.celebritySlug ? `Wikipedia: ${project!.celebritySlug}` : ""}
     } catch (e: any) { res.status(500).json({ message: e.message }); }
   });
 
+  // POST cancel image generation for zvezdy project
+  app.post("/api/zvezdy/projects/:id/cancel-images", async (req, res) => {
+    try {
+      const id = parseInt(req.params.id);
+      if (isNaN(id)) return res.status(400).json({ message: "Invalid project id" });
+      const project = await storage.getZvezdyProject(id);
+      if (!project) return res.status(404).json({ message: "Проект не найден" });
+      cancelledProjects.add(id);
+      await storage.updateZvezdyProject(id, { status: "timings_ready" });
+      res.json({ success: true, message: "Генерация отменена" });
+    } catch (e: any) {
+      res.status(500).json({ message: e.message });
+    }
+  });
+
   // POST generate a single image for one zvezdy scene
   app.post("/api/zvezdy/projects/:id/generate-single-image", async (req, res) => {
     try {
