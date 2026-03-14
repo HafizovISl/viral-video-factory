@@ -6190,11 +6190,32 @@ ${project!.celebritySlug ? `Wikipedia: ${project!.celebritySlug}` : ""}
 
       let audioPath = "";
       if (req.file) {
-        audioPath = req.file.path;
+        // New audio file uploaded — save to GCS for persistence across server restarts
+        const ext = path.extname(req.file.originalname) || ".mp3";
+        const localFilename = `zvezdy_${id}_assemble_audio_${Date.now()}${ext}`;
+        const uploadsDir = path.join(process.cwd(), "uploads");
+        if (!fs.existsSync(uploadsDir)) fs.mkdirSync(uploadsDir, { recursive: true });
+        const localPath = path.join(uploadsDir, localFilename);
+        fs.copyFileSync(req.file.path, localPath);
+        try { fs.unlinkSync(req.file.path); } catch {}
+        audioPath = localPath;
+        try {
+          const gcsAudioUrl = await uploadProjectAudio(localPath, localFilename);
+          await storage.updateZvezdyProject(id, { audio: gcsAudioUrl });
+          audioPath = gcsAudioUrl;
+          console.log(`[ZvezdyAssemble] New audio saved to GCS: ${gcsAudioUrl}`);
+        } catch (gcsErr: any) {
+          console.warn(`[ZvezdyAssemble] GCS audio upload failed, using local: ${gcsErr.message}`);
+          await storage.updateZvezdyProject(id, { audio: audioPath });
+        }
       } else if (req.body.audioPath) {
         audioPath = req.body.audioPath;
       } else if (project.audio) {
         audioPath = project.audio;
+        // If local path no longer exists, error early
+        if (!audioPath.startsWith("/api/project-audio/") && !fs.existsSync(audioPath)) {
+          return res.status(400).json({ message: "Файл аудио не найден. Загрузите аудио заново через шаг 1 или кнопку «Заменить аудио»." });
+        }
       } else {
         return res.status(400).json({ message: "Аудио не найдено" });
       }
@@ -6231,13 +6252,32 @@ ${project!.celebritySlug ? `Wikipedia: ${project!.celebritySlug}` : ""}
         const ext = path.extname(req.file.originalname) || ".mp3";
         const uploadsDir = path.join(process.cwd(), "uploads");
         if (!fs.existsSync(uploadsDir)) fs.mkdirSync(uploadsDir, { recursive: true });
-        const newPath = path.join(uploadsDir, `zvezdy_${id}_audio${ext}`);
+        const localFilename = `zvezdy_${id}_audio${ext}`;
+        const newPath = path.join(uploadsDir, localFilename);
         fs.copyFileSync(req.file.path, newPath);
         try { fs.unlinkSync(req.file.path); } catch {}
         audioPath = newPath;
-        await storage.updateZvezdyProject(id, { audio: audioPath });
+        // Upload to GCS so audio persists across server restarts (deployed env has ephemeral local FS)
+        try {
+          const gcsAudioUrl = await uploadProjectAudio(newPath, localFilename);
+          await storage.updateZvezdyProject(id, { audio: gcsAudioUrl });
+          console.log(`[ZvezdyTimings] Audio uploaded to GCS: ${gcsAudioUrl}`);
+        } catch (gcsErr: any) {
+          console.warn(`[ZvezdyTimings] GCS upload failed, using local path: ${gcsErr.message}`);
+          await storage.updateZvezdyProject(id, { audio: audioPath });
+        }
       } else if (project.audio) {
-        audioPath = project.audio;
+        // Resolve audio path — if it's a GCS proxy URL, download to local temp file
+        if (project.audio.startsWith("/api/project-audio/")) {
+          const audioFilename = project.audio.replace("/api/project-audio/", "");
+          const uploadsDir = path.join(process.cwd(), "uploads");
+          if (!fs.existsSync(uploadsDir)) fs.mkdirSync(uploadsDir, { recursive: true });
+          const localPath = path.join(uploadsDir, `zvezdy_${id}_audio_dl.mp3`);
+          await downloadProjectAudio(audioFilename, localPath);
+          audioPath = localPath;
+        } else {
+          audioPath = project.audio;
+        }
       } else {
         return res.status(400).json({ message: "Аудио не найдено" });
       }
@@ -8849,8 +8889,11 @@ async function assembleZvezdyVideoProcess(projectId: number, audioPathArg: strin
     if (!fs.existsSync(tempDir)) fs.mkdirSync(tempDir, { recursive: true });
 
     const project = await storage.getZvezdyProject(projectId);
-    if (!project || !project.videos || !project.timings) {
-      console.error(`[ZvezdyAssemble] Missing data: videos=${!!project?.videos} timings=${!!project?.timings}`);
+    if (!project || !project.videos) {
+      const msg = !project ? "Проект не найден" : "Видео не сгенерированы";
+      console.error(`[ZvezdyAssemble] Missing data: ${msg}`);
+      await storage.updateZvezdyProject(projectId, { status: "error" });
+      await storage.updateZvezdyProductionStatus(projectId, { status: "failed", error: msg, currentStep: "Ошибка: " + msg });
       return;
     }
 
@@ -8867,9 +8910,51 @@ async function assembleZvezdyVideoProcess(projectId: number, audioPathArg: strin
 
     const timings = project.timings as any;
     const videoUrls = (project.videos as string[]) || [];
-    const frames = timings?.frames || [];
+    let frames = timings?.frames || [];
+
+    // Fallback: if no timing frames, generate uniform distribution after audio duration is known
+    const needsFallbackFrames = frames.length === 0;
+    if (needsFallbackFrames) {
+      console.warn(`[ZvezdyAssemble] No timing frames — will use uniform fallback after ffprobe`);
+    }
 
     console.log(`[ZvezdyAssemble] Project ${projectId}: ${frames.length} timing frames, ${videoUrls.length} videos, audio=${audioPath}`);
+
+    const SOURCE_VIDEO_DURATION = 8.0; // Seedance videos are 8s
+    const ANTICIPATORY = 0.15;
+    const MIN_SEGMENT = 1.0;
+    const MERGE_THRESHOLD = 0.8;
+
+    // Get actual audio duration via ffprobe (FIRST — needed for fallback frames)
+    const audioDuration: number = await new Promise((resolve) => {
+      (ffmpeg as any).ffprobe(audioPath, (err: any, meta: any) => {
+        const fallbackDur = (timings?.totalDuration || frames[frames.length - 1]?.end || 60) + 1.5;
+        if (err || !meta?.format?.duration) resolve(fallbackDur);
+        else resolve(meta.format.duration as number);
+      });
+    });
+    console.log(`[ZvezdyAssemble] Audio duration: ${audioDuration.toFixed(2)}s`);
+    const totalDuration = audioDuration + 0.5;
+
+    // Fallback: build uniform frames from video array when no timing data
+    if (needsFallbackFrames) {
+      const validVideoUrls = videoUrls.filter(u => u && !u.startsWith("error:") && u !== "");
+      const nVideos = validVideoUrls.length;
+      if (nVideos === 0) throw new Error("Нет видеоклипов для сборки");
+      const segDur = audioDuration / nVideos;
+      frames = validVideoUrls.map((_, i) => ({
+        frameNumber: i + 1,
+        text: "",
+        start: i * segDur,
+        end: Math.min((i + 1) * segDur, audioDuration),
+        duration: segDur,
+      }));
+      // Reindex videoUrls to match validVideoUrls
+      const reindexed = [...validVideoUrls];
+      videoUrls.length = 0;
+      reindexed.forEach(u => videoUrls.push(u));
+      console.log(`[ZvezdyAssemble] Fallback: ${nVideos} videos, ${segDur.toFixed(2)}s each`);
+    }
 
     // Build valid pairs with looping fallback (same as Stories)
     const validPairs: { videoUrl: string; duration: number; index: number; frameNumber: number; looped?: boolean }[] = [];
@@ -8888,22 +8973,6 @@ async function assembleZvezdyVideoProcess(projectId: number, audioPathArg: strin
       }
     }
     if (validPairs.length === 0) throw new Error("No valid video files to assemble");
-
-    const SOURCE_VIDEO_DURATION = 8.0; // Seedance videos are 8s
-    const ANTICIPATORY = 0.15;
-    const MIN_SEGMENT = 1.0;
-    const MERGE_THRESHOLD = 0.8;
-
-    // Get actual audio duration via ffprobe
-    const audioDuration: number = await new Promise((resolve) => {
-      (ffmpeg as any).ffprobe(audioPath, (err: any, meta: any) => {
-        const fallback = (timings.totalDuration || frames[frames.length - 1]?.end || 60) + 1.5;
-        if (err || !meta?.format?.duration) resolve(fallback);
-        else resolve(meta.format.duration as number);
-      });
-    });
-    console.log(`[ZvezdyAssemble] Audio duration: ${audioDuration.toFixed(2)}s`);
-    const totalDuration = audioDuration + 0.5;
 
     // Download all unique videos in parallel
     const uniqueUrlsToDownload = new Map<string, string>();
