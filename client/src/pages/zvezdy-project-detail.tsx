@@ -266,8 +266,9 @@ export default function ZvezdyProjectDetail() {
   const images = (project.images as string[]) || [];
   const videos = (project.videos as string[]) || [];
   const hasTimings = project.status !== "scenario_ready" && project.status !== "draft";
-  const hasImages = images.some(u => u && u.startsWith("http"));
-  const hasVideos = videos.some(v => v && v.startsWith("http"));
+  const isValidUrl = (u: string | null | undefined) => !!(u && (u.startsWith("http") || u.startsWith("/api/")));
+  const hasImages = images.some(isValidUrl);
+  const hasVideos = videos.some(isValidUrl);
   const hasAudioSaved = !!project.audio;
   const statusLabel = STATUS_LABELS[project.status] || project.status;
 
@@ -678,7 +679,7 @@ export default function ZvezdyProjectDetail() {
               />
               {scenes.map((scene: any, i: number) => {
                 const imageUrl = images[i];
-                const hasImg = imageUrl && imageUrl.startsWith("http");
+                const hasImg = isValidUrl(imageUrl);
                 const hasErr = imageUrl?.startsWith("error:");
                 const isGeneratingThis = generatingSingleIdx === i;
                 const isUploadingThis = uploadingSceneIdx === i;
@@ -748,7 +749,7 @@ export default function ZvezdyProjectDetail() {
           {hasImages && !showImagePrompts && (
             <div className="grid grid-cols-4 sm:grid-cols-6 gap-2">
               {images.map((url, i) => (
-                url && url.startsWith("http") ? (
+                isValidUrl(url) ? (
                   <div key={i} className="relative aspect-[9/16] rounded overflow-hidden bg-muted/30 group">
                     <img src={url} alt={`Scene ${i + 1}`} className="w-full h-full object-cover" />
                     <div className="absolute bottom-0 left-0 right-0 bg-black/60 text-white text-xs text-center py-0.5">
@@ -808,7 +809,7 @@ export default function ZvezdyProjectDetail() {
           {hasVideos && (
             <div className="grid grid-cols-3 sm:grid-cols-4 gap-2">
               {videos.map((url, i) => (
-                url && url.startsWith("http") ? (
+                isValidUrl(url) ? (
                   <div key={i} className="relative aspect-[9/16] rounded overflow-hidden bg-muted/30">
                     <video
                       src={url}
