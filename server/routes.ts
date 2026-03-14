@@ -1056,6 +1056,48 @@ export async function registerRoutes(
     }
   });
 
+  app.post("/api/projects/:id/paste-scenario", async (req, res) => {
+    try {
+      const id = parseInt(req.params.id);
+      if (isNaN(id)) return res.status(400).json({ message: "Invalid project id" });
+      const project = await storage.getProject(id);
+      if (!project) return res.status(404).json({ message: "Project not found" });
+      const { text } = req.body;
+      if (!text || typeof text !== "string") return res.status(400).json({ message: "text is required" });
+
+      const paragraphs = text
+        .split(/\n\s*\n/)
+        .map((p: string) => p.replace(/\n/g, " ").trim())
+        .filter((p: string) => p.length > 0);
+
+      if (paragraphs.length === 0) return res.status(400).json({ message: "Текст не содержит абзацев" });
+
+      const scenario = (project.scenario as any) || {};
+      const existingScenes: any[] = scenario.scenes || [];
+
+      const updatedScenes = paragraphs.map((voiceover_text: string, idx: number) => {
+        const existing = existingScenes[idx];
+        if (existing) {
+          return { ...existing, voiceover_text };
+        }
+        return {
+          id: idx + 1,
+          duration: 4,
+          voiceover_text,
+          image_prompt: "",
+          animation_prompt: "",
+        };
+      });
+
+      const updatedScenario = { ...scenario, scenes: updatedScenes };
+      await storage.updateProject(id, { scenario: updatedScenario });
+      res.json({ success: true, scenario: updatedScenario, scenesCount: updatedScenes.length });
+    } catch (error: any) {
+      console.error("Error pasting scenario:", error);
+      res.status(500).json({ message: error.message || "Failed to paste scenario" });
+    }
+  });
+
   app.get("/api/topics/poll/:jobId", (req, res) => {
     res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate");
     res.setHeader("Pragma", "no-cache");

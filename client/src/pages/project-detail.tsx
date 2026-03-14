@@ -30,6 +30,7 @@ import {
   Save,
   X,
   Check,
+  ClipboardPaste,
   Palette,
   Brain,
   Sliders,
@@ -3365,7 +3366,9 @@ function ErrorSection({
 function ScenarioDetailsCollapsible({ scenes, projectId }: { scenes: any[]; projectId: number }) {
   const [open, setOpen] = useState(false);
   const [editMode, setEditMode] = useState(false);
+  const [pasteMode, setPasteMode] = useState(false);
   const [drafts, setDrafts] = useState<Record<number, string>>({});
+  const [pasteText, setPasteText] = useState("");
   const { toast } = useToast();
 
   const saveMutation = useMutation({
@@ -3382,6 +3385,22 @@ function ScenarioDetailsCollapsible({ scenes, projectId }: { scenes: any[]; proj
     },
     onError: (err: Error) => {
       toast({ title: "Ошибка сохранения", description: err.message, variant: "destructive" });
+    },
+  });
+
+  const pasteMutation = useMutation({
+    mutationFn: async () => {
+      const res = await apiRequest("POST", `/api/projects/${projectId}/paste-scenario`, { text: pasteText });
+      return res.json();
+    },
+    onSuccess: (data: any) => {
+      queryClient.invalidateQueries({ queryKey: ["/api/projects", projectId] });
+      setPasteMode(false);
+      setPasteText("");
+      toast({ title: `Текст разбит на ${data.scenesCount} сцен`, duration: 2000 });
+    },
+    onError: (err: Error) => {
+      toast({ title: "Ошибка вставки", description: err.message, variant: "destructive" });
     },
   });
 
@@ -3411,6 +3430,16 @@ function ScenarioDetailsCollapsible({ scenes, projectId }: { scenes: any[]; proj
     setDrafts({});
   };
 
+  const handleCancelPaste = () => {
+    setPasteMode(false);
+    setPasteText("");
+  };
+
+  const pastePreview = pasteText
+    .split(/\n\s*\n/)
+    .map(p => p.replace(/\n/g, " ").trim())
+    .filter(p => p.length > 0);
+
   if (scenes.length === 0) return null;
 
   return (
@@ -3424,7 +3453,7 @@ function ScenarioDetailsCollapsible({ scenes, projectId }: { scenes: any[]; proj
           <ChevronDown className={`h-4 w-4 transition-transform ${open ? "rotate-0" : "-rotate-90"}`} />
           Текст озвучки ({scenes.length} сцен)
         </button>
-        {open && !editMode && (
+        {open && !editMode && !pasteMode && (
           <div className="flex items-center gap-3">
             <button
               onClick={() => regenMutation.mutate()}
@@ -3435,6 +3464,14 @@ function ScenarioDetailsCollapsible({ scenes, projectId }: { scenes: any[]; proj
             >
               <RefreshCw className={`h-3 w-3 ${regenMutation.isPending ? "animate-spin" : ""}`} />
               {regenMutation.isPending ? "Генерирую..." : "Перегенерировать"}
+            </button>
+            <button
+              onClick={() => setPasteMode(true)}
+              className="flex items-center gap-1.5 text-xs text-muted-foreground hover:text-primary transition-colors"
+              data-testid="button-paste-scenario"
+            >
+              <ClipboardPaste className="h-3 w-3" />
+              Вставить текст
             </button>
             <button
               onClick={handleEnterEdit}
@@ -3462,9 +3499,55 @@ function ScenarioDetailsCollapsible({ scenes, projectId }: { scenes: any[]; proj
             </button>
           </div>
         )}
+        {open && pasteMode && (
+          <div className="flex items-center gap-2">
+            <button onClick={handleCancelPaste} className="flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground transition-colors" data-testid="button-cancel-paste">
+              <X className="h-3 w-3" />Отмена
+            </button>
+            <button
+              onClick={() => pasteMutation.mutate()}
+              disabled={pasteMutation.isPending || pastePreview.length === 0}
+              className="flex items-center gap-1 text-xs text-primary hover:text-primary/80 font-medium transition-colors disabled:opacity-40"
+              data-testid="button-apply-paste"
+            >
+              <Check className="h-3 w-3" />
+              {pasteMutation.isPending ? "Применяю..." : `Применить${pastePreview.length > 0 ? ` (${pastePreview.length} сцен)` : ""}`}
+            </button>
+          </div>
+        )}
       </div>
 
-      {open && (
+      {open && pasteMode && (
+        <Card className="mt-4">
+          <CardContent className="p-4 flex flex-col gap-3">
+            <p className="text-xs text-muted-foreground">
+              Вставь текст целиком. Каждый абзац (разделённый пустой строкой) станет отдельной сценой.
+            </p>
+            <textarea
+              className="w-full text-sm leading-relaxed bg-muted/30 border border-border rounded-md px-3 py-2 resize-none focus:outline-none focus:ring-1 focus:ring-primary min-h-[200px] font-mono"
+              placeholder={"Первый абзац — первая сцена.\n\nВторой абзац — вторая сцена.\n\nТретий абзац — третья сцена."}
+              value={pasteText}
+              onChange={e => setPasteText(e.target.value)}
+              data-testid="textarea-paste-scenario"
+            />
+            {pastePreview.length > 0 && (
+              <div className="flex flex-col gap-1.5">
+                <p className="text-xs text-muted-foreground font-medium">Предпросмотр ({pastePreview.length} сцен):</p>
+                {pastePreview.map((p, i) => (
+                  <div key={i} className="flex gap-2 items-start">
+                    <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-primary/20 text-[9px] font-bold text-primary mt-0.5">
+                      {i + 1}
+                    </span>
+                    <p className="text-xs text-muted-foreground leading-relaxed line-clamp-2">{p}</p>
+                  </div>
+                ))}
+              </div>
+            )}
+          </CardContent>
+        </Card>
+      )}
+
+      {open && !pasteMode && (
         <Card className="mt-4">
           <CardContent className="p-4 flex flex-col gap-4">
             {scenes.map((scene: any, i: number) => (
