@@ -6506,7 +6506,7 @@ ${project!.celebritySlug ? `Wikipedia: ${project!.celebritySlug}` : ""}
       }
 
       const scenario = project.scenario as any;
-      if (!scenario) return res.status(400).json({ message: "Сценарий не создан" });
+      // scenario is optional — if absent we build frames from AssemblyAI sentences directly
 
       if (!process.env.ASSEMBLYAI_API_KEY) {
         return res.status(400).json({ message: "ASSEMBLYAI_API_KEY not configured" });
@@ -6566,29 +6566,54 @@ ${project!.celebritySlug ? `Wikipedia: ${project!.celebritySlug}` : ""}
       const totalDuration = transcriptData.audio_duration || 0;
       console.log(`[ZvezdyTimings] Got ${words.length} words, duration: ${totalDuration}s`);
 
-      const scenes = scenario.scenes || [];
-      const frames: any[] = scenes.map((scene: any, i: number) => ({
-        frameNumber: i + 1,
-        text: scene.voiceover_text || "",
-        image_prompt: scene.image_prompt || "",
-        animation_prompt: scene.animation_prompt || "",
-        start: 0,
-        end: 0,
-        duration: scene.duration || 5,
-      }));
+      const scenes = scenario?.scenes || [];
+
+      // Build initial frames either from scenario scenes or from word timestamps directly
+      let frames: any[];
+      if (scenes.length >= 2) {
+        // Scenario-based: proportional mapping by voiceover text length (existing logic)
+        frames = scenes.map((scene: any, i: number) => ({
+          frameNumber: i + 1,
+          text: scene.voiceover_text || "",
+          image_prompt: scene.image_prompt || "",
+          animation_prompt: scene.animation_prompt || "",
+          start: 0,
+          end: 0,
+          duration: scene.duration || 5,
+        }));
+      } else {
+        // No scenario: split transcript into sentences at punctuation boundaries
+        console.log(`[ZvezdyTimings] No scenario — building frames directly from transcript sentences`);
+        const rawFrames: any[] = [];
+        let sentenceWords: typeof words = [];
+        for (let wi = 0; wi < words.length; wi++) {
+          sentenceWords.push(words[wi]);
+          const isLast = wi === words.length - 1;
+          const endsPunctuation = /[.!?—…]$/.test((words[wi].word || "").trim());
+          if ((endsPunctuation || isLast) && sentenceWords.length > 0) {
+            const text = sentenceWords.map(w => w.word).join(" ").trim();
+            if (text.length > 2) {
+              rawFrames.push({
+                frameNumber: rawFrames.length + 1,
+                text,
+                image_prompt: "",
+                animation_prompt: "",
+                start: parseFloat(sentenceWords[0].start.toFixed(2)),
+                end: parseFloat(sentenceWords[sentenceWords.length - 1].end.toFixed(2)),
+                duration: parseFloat((sentenceWords[sentenceWords.length - 1].end - sentenceWords[0].start).toFixed(2)),
+              });
+            }
+            sentenceWords = [];
+          }
+        }
+        frames = rawFrames;
+      }
 
       // ─────────────────────────────────────────────────────────────────────
       // Robust timing: proportional distribution by voiceover text length
+      // Only applies when frames were built from scenario scenes (not from sentences directly)
       // ─────────────────────────────────────────────────────────────────────
-      // Strategy:
-      //   1. Count words in each scene's voiceover text
-      //   2. Calculate cumulative proportion of each scene in the total text
-      //   3. Map proportion to actual audio word timestamps from AssemblyAI
-      //   4. frame.start = first word of that scene's proportional slice
-      //      frame.end   = last word of that scene's slice
-      // This works regardless of whether the Claude-generated voiceover text
-      // matches the actual spoken audio — no word-by-word string matching.
-      {
+      if (scenes.length >= 2) {
         const sceneLengths = frames.map((f: any) => {
           const wc = f.text.trim().split(/\s+/).filter(Boolean).length;
           return Math.max(wc, 1); // minimum 1 word per scene

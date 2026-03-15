@@ -74,6 +74,8 @@ export default function ZvezdyProjectDetail() {
     },
     refetchInterval: (query) => {
       const status = (query.state.data as ZvezdyProject)?.status;
+      const scenario = (query.state.data as ZvezdyProject)?.scenario;
+      if (status === "draft" && !scenario) return 2000; // poll until scenario arrives
       return ["images_generating", "videos_generating", "assembling"].includes(status) ? 3000 : false;
     },
     refetchIntervalInBackground: true,
@@ -474,6 +476,19 @@ export default function ZvezdyProjectDetail() {
         </Card>
       )}
 
+      {/* Scenario generating banner */}
+      {!scenario && project.status === "draft" && (
+        <Card className="border-primary/30 bg-primary/5">
+          <CardContent className="p-4 flex items-center gap-3">
+            <Loader2 className="h-5 w-5 animate-spin text-primary shrink-0" />
+            <div>
+              <p className="text-sm font-medium">Claude генерирует сценарий...</p>
+              <p className="text-xs text-muted-foreground mt-0.5">Обычно 15–30 секунд. Страница обновится автоматически.</p>
+            </div>
+          </CardContent>
+        </Card>
+      )}
+
       {/* Scenario */}
       {scenario && (
         <Card className="border-border/60">
@@ -692,7 +707,7 @@ export default function ZvezdyProjectDetail() {
               <Button
                 className="w-full"
                 onClick={() => timingsMutation.mutate()}
-                disabled={timingsMutation.isPending || !scenario}
+                disabled={timingsMutation.isPending}
                 data-testid="button-zvezdy-analyze-timings"
               >
                 {timingsMutation.isPending ? <><Loader2 className="h-4 w-4 mr-2 animate-spin" />Анализирую...</> : <><Clock className="h-4 w-4 mr-2" />Обработать через AssemblyAI</>}
