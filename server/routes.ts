@@ -9183,15 +9183,33 @@ async function assembleZvezdyVideoProcess(projectId: number, audioPathArg: strin
            .run();
       });
 
-    // Trim each clip — slow-mo if segment > source duration, else hard cut
+    // Probe actual video duration of a downloaded file
+    const probeVideoDuration = (filePath: string): Promise<number> =>
+      new Promise((resolve) => {
+        (ffmpeg as any).ffprobe(filePath, (err: any, meta: any) => {
+          if (err || !meta?.format?.duration) {
+            console.warn(`[ZvezdyAssemble] ffprobe failed for ${path.basename(filePath)}, using default ${SOURCE_VIDEO_DURATION}s`);
+            resolve(SOURCE_VIDEO_DURATION);
+          } else {
+            resolve(meta.format.duration as number);
+          }
+        });
+      });
+
+    // Trim each clip — slow-mo if segment > actual source duration, else hard cut
     const processTrimTask = async (pair: ProcessedPair): Promise<void> => {
       const { segStart, segDur: segmentDuration } = pair;
-      const needsSlowMo = segmentDuration > SOURCE_VIDEO_DURATION;
-      console.log(`[ZvezdyAssemble] Frame ${pair.index + 1}: ${segStart.toFixed(2)}s = ${segmentDuration.toFixed(2)}s${needsSlowMo ? ` [slowmo]` : ""}${pair.looped ? " [looped]" : ""}`);
       const downloadPath = path.join(tempDir, `source_${pair.index}.mp4`);
       const trimmedPath = path.join(tempDir, `trimmed_${pair.index}.mp4`);
+
+      // Probe actual clip duration — Seedance gives ~8s, Grok gives ~6s, don't assume
+      const actualClipDuration = await probeVideoDuration(downloadPath);
+      const needsSlowMo = segmentDuration > actualClipDuration;
+      const slowFactor = needsSlowMo ? segmentDuration / actualClipDuration : 1.0;
+      console.log(`[ZvezdyAssemble] Frame ${pair.index + 1}: seg=${segmentDuration.toFixed(2)}s clip=${actualClipDuration.toFixed(2)}s${needsSlowMo ? ` [slowmo x${slowFactor.toFixed(2)}]` : ""}${pair.looped ? " [looped]" : ""}`);
+
       const vFilter = needsSlowMo
-        ? `[0:v]setpts=${(segmentDuration / SOURCE_VIDEO_DURATION).toFixed(6)}*PTS[outv]`
+        ? `[0:v]setpts=${slowFactor.toFixed(6)}*PTS[outv]`
         : `[0:v]setpts=PTS-STARTPTS[outv]`;
       const cmd = ffmpeg(downloadPath)
         .input("anullsrc=r=44100:cl=stereo")
