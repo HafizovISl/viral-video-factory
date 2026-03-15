@@ -4,7 +4,7 @@ import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import {
   Star, User, Image as ImageIcon, Video, Music, Download, Loader2,
   ChevronDown, ChevronUp, Play, CheckCircle, AlertCircle, RefreshCw,
-  Mic, Copy, Clock, Camera, FileText, X, Upload
+  Mic, Copy, Clock, Camera, FileText, X, Upload, Pencil, Save, ClipboardPaste, Check
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -53,6 +53,10 @@ export default function ZvezdyProjectDetail() {
   const [scenarioExpanded, setScenarioExpanded] = useState(false);
   const [timingsExpanded, setTimingsExpanded] = useState(false);
   const [showPrompts, setShowPrompts] = useState(false);
+  const [scenarioEditMode, setScenarioEditMode] = useState(false);
+  const [scenarioPasteMode, setScenarioPasteMode] = useState(false);
+  const [scenarioDrafts, setScenarioDrafts] = useState<Record<number, string>>({});
+  const [scenarioPasteText, setScenarioPasteText] = useState("");
   const [showImagePrompts, setShowImagePrompts] = useState(false);
   const [generatingSingleIdx, setGeneratingSingleIdx] = useState<number | null>(null);
   const [uploadingSceneIdx, setUploadingSceneIdx] = useState<number | null>(null);
@@ -251,6 +255,35 @@ export default function ZvezdyProjectDetail() {
     onError: (e: any) => toast({ title: "Ошибка", description: e.message, variant: "destructive" }),
   });
 
+  const saveScenarioMutation = useMutation({
+    mutationFn: async () => {
+      const edits = Object.entries(scenarioDrafts).map(([idx, text]) => ({ index: parseInt(idx), voiceover_text: text }));
+      const res = await apiRequest("PUT", `/api/zvezdy/projects/${projectId}/update-scenario`, { scenes: edits });
+      return res.json();
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/zvezdy/projects", projectId] });
+      setScenarioEditMode(false);
+      setScenarioDrafts({});
+      toast({ title: "Текст озвучки сохранён", duration: 2000 });
+    },
+    onError: (e: any) => toast({ title: "Ошибка сохранения", description: e.message, variant: "destructive" }),
+  });
+
+  const pasteScenarioMutation = useMutation({
+    mutationFn: async () => {
+      const res = await apiRequest("POST", `/api/zvezdy/projects/${projectId}/paste-scenario`, { text: scenarioPasteText });
+      return res.json();
+    },
+    onSuccess: (data: any) => {
+      queryClient.invalidateQueries({ queryKey: ["/api/zvezdy/projects", projectId] });
+      setScenarioPasteMode(false);
+      setScenarioPasteText("");
+      toast({ title: `Текст разбит на ${data.scenesCount} сцен`, duration: 2000 });
+    },
+    onError: (e: any) => toast({ title: "Ошибка вставки", description: e.message, variant: "destructive" }),
+  });
+
   const uploadPhotoMutation = useMutation({
     mutationFn: async (file: File) => {
       const formData = new FormData();
@@ -427,42 +460,121 @@ export default function ZvezdyProjectDetail() {
         <Card className="border-border/60">
           <CardHeader className="pb-2">
             <CardTitle className="text-sm font-semibold flex items-center justify-between">
-              <span>Сценарий ({scenes.length} сцен · {project.totalDuration}с)</span>
-              <div className="flex gap-2">
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => setShowPrompts(!showPrompts)}
-                  title={showPrompts ? "Скрыть промпты" : "Показать промпты"}
-                  data-testid="button-zvezdy-toggle-prompts"
-                >
-                  <FileText className="h-3.5 w-3.5" />
-                </Button>
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => regenerateScenarioMutation.mutate()}
-                  disabled={regenerateScenarioMutation.isPending || isGenerating}
-                  data-testid="button-zvezdy-regenerate-scenario"
-                >
-                  {regenerateScenarioMutation.isPending ? (
-                    <Loader2 className="h-3 w-3 animate-spin" />
-                  ) : (
-                    <RefreshCw className="h-3 w-3" />
-                  )}
-                </Button>
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => setScenarioExpanded(!scenarioExpanded)}
-                  data-testid="button-zvezdy-toggle-scenario"
-                >
-                  {scenarioExpanded ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
-                </Button>
+              <button
+                className="flex items-center gap-1.5 hover:text-primary transition-colors"
+                onClick={() => { setScenarioExpanded(!scenarioExpanded); setScenarioEditMode(false); setScenarioPasteMode(false); }}
+                data-testid="button-zvezdy-toggle-scenario"
+              >
+                <ChevronDown className={`h-4 w-4 transition-transform ${scenarioExpanded ? "rotate-0" : "-rotate-90"}`} />
+                Текст озвучки ({scenes.length} сцен)
+              </button>
+              <div className="flex items-center gap-2">
+                {scenarioExpanded && !scenarioEditMode && !scenarioPasteMode && (
+                  <>
+                    <Button variant="ghost" size="sm" onClick={() => setShowPrompts(!showPrompts)} title={showPrompts ? "Скрыть промпты" : "Показать промпты"} data-testid="button-zvezdy-toggle-prompts">
+                      <FileText className="h-3.5 w-3.5" />
+                    </Button>
+                    <button
+                      onClick={() => regenerateScenarioMutation.mutate()}
+                      disabled={regenerateScenarioMutation.isPending || isGenerating}
+                      className="flex items-center gap-1 text-xs text-muted-foreground hover:text-primary transition-colors disabled:opacity-40"
+                      data-testid="button-zvezdy-regenerate-scenario"
+                    >
+                      <RefreshCw className={`h-3 w-3 ${regenerateScenarioMutation.isPending ? "animate-spin" : ""}`} />
+                      {regenerateScenarioMutation.isPending ? "Генерирую..." : "Перегенерировать"}
+                    </button>
+                    <button
+                      onClick={() => { setScenarioPasteMode(true); setScenarioExpanded(true); }}
+                      className="flex items-center gap-1 text-xs text-muted-foreground hover:text-primary transition-colors"
+                      data-testid="button-zvezdy-paste-scenario"
+                    >
+                      <ClipboardPaste className="h-3 w-3" />
+                      Вставить текст
+                    </button>
+                    <button
+                      onClick={() => {
+                        const init: Record<number, string> = {};
+                        scenes.forEach((s: any, i: number) => { init[i] = s.voiceover_text || ""; });
+                        setScenarioDrafts(init);
+                        setScenarioEditMode(true);
+                        setScenarioExpanded(true);
+                      }}
+                      className="flex items-center gap-1 text-xs text-muted-foreground hover:text-primary transition-colors"
+                      data-testid="button-zvezdy-edit-scenario"
+                    >
+                      <Pencil className="h-3 w-3" />
+                      Редактировать
+                    </button>
+                  </>
+                )}
+                {scenarioExpanded && scenarioEditMode && (
+                  <div className="flex items-center gap-2">
+                    <button onClick={() => { setScenarioEditMode(false); setScenarioDrafts({}); }} className="flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground transition-colors" data-testid="button-zvezdy-cancel-edit">
+                      <X className="h-3 w-3" />Отмена
+                    </button>
+                    <button
+                      onClick={() => saveScenarioMutation.mutate()}
+                      disabled={saveScenarioMutation.isPending}
+                      className="flex items-center gap-1 text-xs text-primary hover:text-primary/80 font-medium transition-colors"
+                      data-testid="button-zvezdy-save-scenario"
+                    >
+                      <Save className="h-3 w-3" />
+                      {saveScenarioMutation.isPending ? "Сохраняю..." : "Сохранить"}
+                    </button>
+                  </div>
+                )}
+                {scenarioExpanded && scenarioPasteMode && (
+                  <div className="flex items-center gap-2">
+                    <button onClick={() => { setScenarioPasteMode(false); setScenarioPasteText(""); }} className="flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground transition-colors" data-testid="button-zvezdy-cancel-paste">
+                      <X className="h-3 w-3" />Отмена
+                    </button>
+                    <button
+                      onClick={() => pasteScenarioMutation.mutate()}
+                      disabled={pasteScenarioMutation.isPending || scenarioPasteText.split(/\n\s*\n/).filter(p => p.trim()).length === 0}
+                      className="flex items-center gap-1 text-xs text-primary hover:text-primary/80 font-medium transition-colors disabled:opacity-40"
+                      data-testid="button-zvezdy-apply-paste"
+                    >
+                      <Check className="h-3 w-3" />
+                      {pasteScenarioMutation.isPending ? "Применяю..." : `Применить${scenarioPasteText.split(/\n\s*\n/).filter(p => p.trim()).length > 0 ? ` (${scenarioPasteText.split(/\n\s*\n/).filter(p => p.trim()).length} сцен)` : ""}`}
+                    </button>
+                  </div>
+                )}
               </div>
             </CardTitle>
           </CardHeader>
-          {scenarioExpanded && (
+
+          {scenarioExpanded && scenarioPasteMode && (
+            <CardContent className="pt-0">
+              <div className="flex flex-col gap-3">
+                <p className="text-xs text-muted-foreground">
+                  Вставь текст целиком. Каждый абзац (разделённый пустой строкой) станет отдельной сценой.
+                </p>
+                <textarea
+                  className="w-full text-sm leading-relaxed bg-muted/30 border border-border rounded-md px-3 py-2 resize-none focus:outline-none focus:ring-1 focus:ring-primary min-h-[200px] font-mono"
+                  placeholder={"Первый абзац — первая сцена.\n\nВторой абзац — вторая сцена.\n\nТретий абзац — третья сцена."}
+                  value={scenarioPasteText}
+                  onChange={e => setScenarioPasteText(e.target.value)}
+                  data-testid="textarea-zvezdy-paste-scenario"
+                />
+                {(() => {
+                  const preview = scenarioPasteText.split(/\n\s*\n/).map(p => p.replace(/\n/g, " ").trim()).filter(p => p.length > 0);
+                  return preview.length > 0 ? (
+                    <div className="flex flex-col gap-1.5">
+                      <p className="text-xs text-muted-foreground font-medium">Предпросмотр ({preview.length} сцен):</p>
+                      {preview.map((p, i) => (
+                        <div key={i} className="flex gap-2 items-start">
+                          <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-primary/20 text-[9px] font-bold text-primary mt-0.5">{i + 1}</span>
+                          <p className="text-xs text-muted-foreground leading-relaxed line-clamp-2">{p}</p>
+                        </div>
+                      ))}
+                    </div>
+                  ) : null;
+                })()}
+              </div>
+            </CardContent>
+          )}
+
+          {scenarioExpanded && !scenarioPasteMode && (
             <CardContent className="pt-0">
               <div className="space-y-3">
                 {scenes.map((scene: any, i: number) => (
@@ -471,11 +583,20 @@ export default function ZvezdyProjectDetail() {
                       <Badge variant="outline" className="text-xs">Кадр {i + 1}</Badge>
                       <span className="text-xs text-muted-foreground">{scene.duration}с</span>
                       {timingFrames[i] && (
-                        <span className="text-xs text-primary">→ {timingFrames[i].duration?.toFixed(1)}с (Whisper)</span>
+                        <span className="text-xs text-primary">→ {timingFrames[i].duration?.toFixed(1)}с (AssemblyAI)</span>
                       )}
                     </div>
-                    <p className="text-sm">{scene.voiceover_text}</p>
-                    {showPrompts && (
+                    {scenarioEditMode ? (
+                      <textarea
+                        className="w-full text-sm leading-relaxed bg-muted/30 border border-border rounded-md px-2 py-1 resize-none focus:outline-none focus:ring-1 focus:ring-primary min-h-[60px]"
+                        value={scenarioDrafts[i] ?? scene.voiceover_text}
+                        onChange={e => setScenarioDrafts(prev => ({ ...prev, [i]: e.target.value }))}
+                        data-testid={`textarea-zvezdy-scene-${i}`}
+                      />
+                    ) : (
+                      <p className="text-sm">{scene.voiceover_text}</p>
+                    )}
+                    {!scenarioEditMode && showPrompts && (
                       <div className="mt-2 space-y-1.5">
                         {scene.image_prompt && (
                           <div className="rounded bg-primary/5 border border-primary/20 p-2">
@@ -491,7 +612,7 @@ export default function ZvezdyProjectDetail() {
                         )}
                       </div>
                     )}
-                    {!showPrompts && scene.image_prompt && (
+                    {!scenarioEditMode && !showPrompts && scene.image_prompt && (
                       <p className="text-xs text-muted-foreground mt-1 line-clamp-1 italic">{scene.image_prompt}</p>
                     )}
                   </div>
