@@ -385,6 +385,10 @@ export default function ZvezdyProjectDetail() {
   const videos = (project.videos as string[]) || [];
   const hasTimings = project.status !== "scenario_ready" && project.status !== "draft";
   const promptsGenerated = !!(timings?.promptsGenerated && timingFrames.length > 0 && timingFrames[0]?.image_prompt);
+  // Total images = max of timing frames (AssemblyAI sentences) and scenario scenes
+  const totalImagesCount = timingFrames.length > 0
+    ? Math.max(timingFrames.length, scenes.length)
+    : scenes.length;
   const isValidUrl = (u: string | null | undefined) => !!(u && (u.startsWith("http") || u.startsWith("/api/")));
   const hasImages = images.some(isValidUrl);
   const hasVideos = videos.some(isValidUrl);
@@ -955,13 +959,20 @@ export default function ZvezdyProjectDetail() {
                   }
                 }}
               />
-              {scenes.map((scene: any, i: number) => {
+              {Array.from({ length: totalImagesCount }, (_, i) => {
+                const scene = scenes[i];
+                const timingFrame = timingFrames[i];
                 const imageUrl = images[i];
                 const hasImg = isValidUrl(imageUrl);
                 const hasErr = imageUrl?.startsWith("error:");
                 const isGeneratingThis = generatingSingleIdx === i;
                 const isUploadingThis = uploadingSceneIdx === i;
-                const prompt = scene.image_prompt || "";
+                // Use timing frame prompt if prompts have been generated, else scenario scene prompt
+                const prompt = (promptsGenerated && timingFrame?.image_prompt)
+                  ? timingFrame.image_prompt
+                  : (scene?.image_prompt || "");
+                // Voiceover: prefer AssemblyAI sentence text, fall back to scenario text
+                const voiceText = timingFrame?.text || scene?.voiceover_text || "";
                 return (
                   <div key={i} className="flex gap-3 p-3 rounded-lg bg-muted/20 border border-border/40">
                     {/* Thumbnail */}
@@ -979,7 +990,7 @@ export default function ZvezdyProjectDetail() {
                     {/* Prompt + action */}
                     <div className="flex-1 min-w-0">
                       <div className="flex items-start justify-between gap-2">
-                        <span className="text-xs font-medium text-muted-foreground mb-1">Сцена {i + 1}</span>
+                        <span className="text-xs font-medium text-muted-foreground mb-1">Кадр {i + 1}</span>
                         <div className="flex gap-1 shrink-0">
                           <Button
                             size="sm"
@@ -1014,8 +1025,8 @@ export default function ZvezdyProjectDetail() {
                         </div>
                       </div>
                       <p className="text-xs text-muted-foreground leading-relaxed break-words">{prompt || <span className="italic opacity-50">промпт не задан</span>}</p>
-                      {scene.voiceover_text && (
-                        <p className="text-xs text-foreground/60 mt-1 line-clamp-1">"{scene.voiceover_text}"</p>
+                      {voiceText && (
+                        <p className="text-xs text-foreground/60 mt-1 line-clamp-1">"{voiceText}"</p>
                       )}
                       {/* MJ variant picker */}
                       {mjVariants[String(i)] && mjVariants[String(i)].length > 1 && (
