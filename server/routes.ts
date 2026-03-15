@@ -7716,8 +7716,8 @@ async function assembleVideoProcess(
 
     const FADE_DURATION = 0.3;
     const SOURCE_VIDEO_DURATION = 6.0;
-    // Anticipatory cut: show each frame 0.35s BEFORE its audio line — standard pro editing technique
-    const ANTICIPATORY = 0.15;
+    // Exact frame-by-frame sync: each clip changes exactly when its audio phrase starts
+    const ANTICIPATORY = 0.0;
     const MIN_SEGMENT = 1.0;
     const MERGE_THRESHOLD = 0.8;
 
