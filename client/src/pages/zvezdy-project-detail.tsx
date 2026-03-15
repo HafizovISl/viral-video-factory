@@ -105,6 +105,29 @@ export default function ZvezdyProjectDetail() {
     onError: (e: any) => toast({ title: "Ошибка", description: e.message, variant: "destructive" }),
   });
 
+  // Separate mutation for re-analyzing with already-stored audio (no file upload needed)
+  const reanalyzeMutation = useMutation({
+    mutationFn: async () => {
+      const formData = new FormData();
+      if (timingsAudioFile) formData.append("audio", timingsAudioFile);
+      const res = await fetch(`/api/zvezdy/projects/${projectId}/generate-timings`, {
+        method: "POST",
+        body: formData,
+      });
+      if (!res.ok) {
+        const err = await res.json();
+        throw new Error(err.message || "Ошибка анализа таймингов");
+      }
+      return res.json();
+    },
+    onSuccess: () => {
+      toast({ title: "Тайминги обновлены" });
+      refetchProject();
+      queryClient.invalidateQueries({ queryKey: ["/api/zvezdy/projects", projectId] });
+    },
+    onError: (e: any) => toast({ title: "Ошибка", description: e.message, variant: "destructive" }),
+  });
+
   const generateImagesMutation = useMutation({
     mutationFn: async (forceAll: boolean = false) => {
       const res = await apiRequest("POST", `/api/zvezdy/projects/${projectId}/generate-images`, { forceAll });
@@ -556,7 +579,7 @@ export default function ZvezdyProjectDetail() {
           )}
 
           {hasTimings && (
-            <div className="mt-3 flex items-center gap-2">
+            <div className="mt-3 flex items-center gap-2 flex-wrap">
               <input
                 ref={timingsAudioRef}
                 type="file"
@@ -571,21 +594,19 @@ export default function ZvezdyProjectDetail() {
                 onClick={() => timingsAudioRef.current?.click()}
                 data-testid="button-zvezdy-reselect-timings-audio"
               >
-                {timingsAudioFile ? timingsAudioFile.name : "Перезаписать аудио"}
+                {timingsAudioFile ? timingsAudioFile.name : project.audio ? "Заменить аудио" : "Загрузить аудио"}
               </Button>
-              {timingsAudioFile && (
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  className="text-xs h-7"
-                  onClick={() => timingsMutation.mutate()}
-                  disabled={timingsMutation.isPending}
-                  data-testid="button-zvezdy-reanalyze-timings"
-                >
-                  {timingsMutation.isPending ? <Loader2 className="h-3 w-3 animate-spin" /> : <RefreshCw className="h-3 w-3 mr-1" />}
-                  Перепроверить
-                </Button>
-              )}
+              <Button
+                variant="ghost"
+                size="sm"
+                className="text-xs h-7"
+                onClick={() => reanalyzeMutation.mutate()}
+                disabled={reanalyzeMutation.isPending || timingsMutation.isPending}
+                data-testid="button-zvezdy-reanalyze-timings"
+              >
+                {reanalyzeMutation.isPending ? <Loader2 className="h-3 w-3 animate-spin" /> : <RefreshCw className="h-3 w-3 mr-1" />}
+                Перепроверить
+              </Button>
             </div>
           )}
         </CardContent>
