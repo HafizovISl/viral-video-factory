@@ -371,7 +371,7 @@ export default function ProjectDetail() {
           <StepProgress status={status} />
 
       {status === "scenario_ready" && (
-        <WhisperUploadSection projectId={projectId!} />
+        <WhisperUploadSection projectId={projectId!} isCustom={scenario?.structure === "custom"} />
       )}
 
       {status === "timings_ready" && (
@@ -657,7 +657,7 @@ function StepProgress({ status }: { status: string }) {
   );
 }
 
-function WhisperUploadSection({ projectId }: { projectId: number }) {
+function WhisperUploadSection({ projectId, isCustom }: { projectId: number; isCustom?: boolean }) {
   const { toast } = useToast();
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [uploading, setUploading] = useState(false);
@@ -726,21 +726,32 @@ function WhisperUploadSection({ projectId }: { projectId: number }) {
           </div>
           <div>
             <h2 className="text-lg font-bold" data-testid="text-whisper-step">
-              Обработка таймингов
+              {isCustom ? "Загрузите вашу озвучку" : "Обработка таймингов"}
             </h2>
             <p className="text-sm text-muted-foreground">
-              Озвучьте сценарий в 11Labs, скачайте MP3 и загрузите сюда
+              {isCustom
+                ? "AssemblyAI разобьёт аудио на кадры по паузам"
+                : "Озвучьте сценарий в 11Labs, скачайте MP3 и загрузите сюда"}
             </p>
           </div>
         </div>
 
-        <div className="bg-muted/50 rounded-lg p-4 text-sm flex flex-col gap-2">
-          <p className="font-medium">Инструкция:</p>
-          <p>1. Скопируйте текст озвучки из сценария ниже</p>
-          <p>2. Озвучьте в ElevenLabs своим голосом</p>
-          <p>3. Скачайте MP3 файл</p>
-          <p>4. Загрузите сюда для анализа таймингов</p>
-        </div>
+        {isCustom ? (
+          <div className="bg-muted/50 rounded-lg p-4 text-sm flex flex-col gap-2">
+            <p className="font-medium">Инструкция:</p>
+            <p>1. Загрузите ваш MP3 / WAV файл с озвучкой</p>
+            <p>2. Нажмите «Проанализировать» — AssemblyAI разобьёт на кадры</p>
+            <p>3. Проверьте кадры и нажмите «Создать промпты»</p>
+          </div>
+        ) : (
+          <div className="bg-muted/50 rounded-lg p-4 text-sm flex flex-col gap-2">
+            <p className="font-medium">Инструкция:</p>
+            <p>1. Скопируйте текст озвучки из сценария ниже</p>
+            <p>2. Озвучьте в ElevenLabs своим голосом</p>
+            <p>3. Скачайте MP3 файл</p>
+            <p>4. Загрузите сюда для анализа таймингов</p>
+          </div>
+        )}
 
         <input
           ref={fileInputRef}

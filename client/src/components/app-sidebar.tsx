@@ -1,4 +1,4 @@
-import { Film, FolderOpen, Plus, Settings, Zap, Palette, BookOpen, Soup, HardHat, Star } from "lucide-react";
+import { Film, FolderOpen, Plus, Settings, Zap, Palette, BookOpen, Soup, HardHat, Star, Lightbulb } from "lucide-react";
 import { useLocation, Link } from "wouter";
 import {
   Sidebar,
@@ -17,6 +17,7 @@ import { Badge } from "@/components/ui/badge";
 
 const storiesItems = [
   { title: "Новый проект", url: "/new", icon: Plus, testId: "nav-new-project" },
+  { title: "Своя идея", url: "/new-idea", icon: Lightbulb, testId: "nav-new-idea" },
   { title: "Проекты", url: "/", icon: FolderOpen, testId: "nav-projects" },
   { title: "Стили MJ", url: "/styles", icon: Palette, testId: "nav-styles" },
 ];

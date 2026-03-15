@@ -880,6 +880,38 @@ export async function registerRoutes(
     }
   });
 
+  // Create project from user's own voiceover text + audio (no Claude scenario generation)
+  app.post("/api/projects/create-from-voiceover", async (req, res) => {
+    try {
+      const { title, voiceover_text, imageGenerator } = req.body;
+      if (!title || !voiceover_text) {
+        return res.status(400).json({ success: false, message: "Нужны заголовок и текст озвучки" });
+      }
+
+      const project = await storage.createProject({ topic: title.trim(), status: "scenario_ready" });
+
+      const scenario = {
+        title: title.trim(),
+        total_scenes: 1,
+        scenes: [{ scene_number: 1, voiceover_text: voiceover_text.trim(), section: "main", duration: 0 }],
+        structure: "custom",
+        voiceover_script: voiceover_text.trim(),
+      };
+
+      await storage.updateProject(project.id, {
+        scenario,
+        imageGenerator: imageGenerator || "nano_banana",
+      });
+
+      await storage.createProductionStatus({ projectId: project.id, status: "idle" });
+
+      return res.json({ success: true, projectId: project.id });
+    } catch (err: any) {
+      console.error("[create-from-voiceover] Error:", err);
+      return res.status(500).json({ success: false, message: err.message });
+    }
+  });
+
   app.post("/api/projects/generate", async (req, res) => {
     let project: any = null;
     try {

@@ -10,6 +10,7 @@ import { ThemeToggle } from "@/components/theme-toggle";
 import NotFound from "@/pages/not-found";
 import Dashboard from "@/pages/dashboard";
 import NewProject from "@/pages/new-project";
+import NewProjectIdea from "@/pages/new-project-idea";
 import ProjectDetail from "@/pages/project-detail";
 import Settings from "@/pages/settings";
 import StylesPage from "@/pages/styles-page";
@@ -28,6 +29,7 @@ function Router() {
     <Switch>
       <Route path="/" component={Dashboard} />
       <Route path="/new" component={NewProject} />
+      <Route path="/new-idea" component={NewProjectIdea} />
       <Route path="/project/:id" component={ProjectDetail} />
       <Route path="/settings" component={Settings} />
       <Route path="/styles" component={StylesPage} />
