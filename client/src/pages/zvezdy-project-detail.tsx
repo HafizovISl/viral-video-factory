@@ -243,19 +243,13 @@ export default function ZvezdyProjectDetail() {
 
   const regenerateScenarioMutation = useMutation({
     mutationFn: async () => {
-      const res = await apiRequest("POST", "/api/zvezdy/create-project", {
-        topic: project!.topic,
-        celebrityName: project!.celebrityName,
-        celebritySlug: project!.celebritySlug,
-        celebrityPhotoUrl: project!.celebrityPhotoUrl,
-        imageGenerator: project!.imageGenerator,
-        mjSpeed: project!.mjSpeed,
-      });
+      const res = await apiRequest("POST", `/api/zvezdy/projects/${projectId}/generate-scenario`, {});
       return res.json();
     },
     onSuccess: () => {
       toast({ title: "Сценарий обновлён" });
       refetchProject();
+      queryClient.invalidateQueries({ queryKey: ["/api/zvezdy/projects", projectId] });
     },
     onError: (e: any) => toast({ title: "Ошибка", description: e.message, variant: "destructive" }),
   });
@@ -476,15 +470,36 @@ export default function ZvezdyProjectDetail() {
         </Card>
       )}
 
-      {/* Scenario generating banner */}
+      {/* Scenario generating / error banner */}
       {!scenario && project.status === "draft" && (
         <Card className="border-primary/30 bg-primary/5">
           <CardContent className="p-4 flex items-center gap-3">
             <Loader2 className="h-5 w-5 animate-spin text-primary shrink-0" />
             <div>
               <p className="text-sm font-medium">Claude генерирует сценарий...</p>
-              <p className="text-xs text-muted-foreground mt-0.5">Обычно 15–30 секунд. Страница обновится автоматически.</p>
+              <p className="text-xs text-muted-foreground mt-0.5">Обычно 20–40 секунд. Страница обновится автоматически.</p>
             </div>
+          </CardContent>
+        </Card>
+      )}
+      {!scenario && project.status === "error" && (
+        <Card className="border-red-500/30 bg-red-500/5">
+          <CardContent className="p-4 flex items-center gap-3">
+            <AlertCircle className="h-5 w-5 text-red-400 shrink-0" />
+            <div className="flex-1">
+              <p className="text-sm font-medium text-red-400">Ошибка генерации сценария</p>
+              <p className="text-xs text-muted-foreground mt-0.5">Claude не смог создать сценарий. Попробуйте ещё раз.</p>
+            </div>
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => regenerateScenarioMutation.mutate()}
+              disabled={regenerateScenarioMutation.isPending}
+              data-testid="button-zvezdy-retry-scenario"
+            >
+              {regenerateScenarioMutation.isPending ? <Loader2 className="h-3 w-3 animate-spin" /> : <RefreshCw className="h-3 w-3 mr-1" />}
+              {regenerateScenarioMutation.isPending ? "Генерирую..." : "Попробовать снова"}
+            </Button>
           </CardContent>
         </Card>
       )}

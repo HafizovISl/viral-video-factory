@@ -6843,14 +6843,16 @@ celebrity_slug — это точный URL-slug страницы Wikipedia на 
         status: "draft",
       });
 
-      // Trigger scenario generation (async)
+      // Step 4: Generate scenario synchronously (same prompt as generate-scenario route)
       const celeb = extracted.celebrity_name || "Unknown Celebrity";
       const pid = project.id;
-      const userMessage = `Создай вирусный документальный ролик о знаменитости.
+      const topicStr = extracted.topic || text.trim();
 
-Тема: "${extracted.topic || text.trim()}"
+      const scenarioUserMessage = `Создай вирусный документальный ролик о знаменитости.
+
+Тема: "${topicStr}"
 Знаменитость: ${celeb}
-Wikipedia: ${extracted.celebrity_slug || ""}
+${extracted.celebrity_slug ? `Wikipedia: ${extracted.celebrity_slug}` : ""}
 Идея от пользователя: "${text.trim()}"
 
 Длина: 70-90 секунд
@@ -6858,41 +6860,42 @@ Wikipedia: ${extracted.celebrity_slug || ""}
 
 ТРЕБОВАНИЯ:
 1. Только РЕАЛЬНЫЕ задокументированные факты. Если не уверен — не пиши.
-2. image_prompt: Опиши КОНКРЕТНУЮ внешность знаменитости (цвет волос, телосложение, стиль) + сцену. НЕ используй имя. Стиль: "cinematic photography, realistic, 4K HDR, dramatic lighting". ЗАПРЕЩЕНЫ: prison, jail, courthouse, arrest, drug, alcohol, nude, gun, weapon, kill, blood.
-3. Первые 5 слов voiceover_text первого кадра = крюк-парадокс.
+2. image_prompt: Ты ЗНАЕШЬ как выглядит эта знаменитость. Опиши их КОНКРЕТНУЮ внешность: цвет и длина волос, телосложение, стиль одежды, характерные черты (борода, татуировки, аксессуары и т.д.) — НЕ generic "person/man/woman", а именно их особенности. + СЦЕНУ/ОБСТАНОВКУ. НЕ используй имя знаменитости — только внешность. Фото лица передаётся как reference. Стиль: "cinematic photography, realistic, 4K HDR, dramatic lighting". СТРОГО ЗАПРЕЩЕНЫ слова: prison, jail, courthouse, court, arrest, drug, alcohol, drunk, rehab, nude, gun, weapon, kill, blood — используй нейтральные эвфемизмы.
+3. Первые 5 слов voiceover_text первого кадра = крюк-парадокс (не начинай с имени/даты).
 4. Верни ТОЛЬКО чистый JSON без markdown. Начни с {.
-5. ⚠️ ЛИМИТ: СУММА ВСЕХ voiceover_text = МАКСИМУМ 200 СЛОВ.
-6. Каждая сцена — ЗАКОНЧЕННОЕ предложение.`;
+5. ⚠️ ЛИМИТ: СУММА ВСЕХ voiceover_text = МАКСИМУМ 200 СЛОВ (примерно 20-22 слова на сцену при 80-90 секундах).
+6. Каждая сцена должна иметь ЗАКОНЧЕННОЕ предложение — не обрывай текст на середине мысли.
 
-      anthropic.messages.create({
+Формат JSON — точно как в системном промпте.`;
+
+      const aiResp = await anthropic.messages.create({
         model: "claude-sonnet-4-6",
         max_tokens: 8000,
         temperature: 0.7,
         system: CLAUDE_MASTER_SYSTEM_PROMPT,
-        messages: [{ role: "user", content: userMessage }],
-      }).then(async (aiResp) => {
-        try {
-          const rawText = aiResp.content.filter((b: any) => b.type === "text").map((b: any) => b.text).join("").trim();
-          const jsonStart = rawText.indexOf("{");
-          const jsonText = jsonStart !== -1 ? rawText.slice(jsonStart) : rawText;
-          const parsed = JSON.parse(jsonText);
-          const scenes = parsed.scenes || [];
-          const totalDuration = scenes.reduce((sum: number, s: any) => sum + (s.duration || 5), 0);
-          await storage.updateZvezdyProject(pid, {
-            scenario: parsed,
-            status: "scenario_ready",
-            totalDuration: Math.round(totalDuration),
-          });
-        } catch (e: any) {
-          console.error(`[ZvezdyFromIdea] Scenario parse error for project ${pid}:`, e.message);
-          await storage.updateZvezdyProject(pid, { status: "error" });
-        }
-      }).catch(async (e: any) => {
-        console.error(`[ZvezdyFromIdea] Claude error for project ${pid}:`, e.message);
-        await storage.updateZvezdyProject(pid, { status: "error" });
+        messages: [{ role: "user", content: scenarioUserMessage }],
       });
 
-      res.json({ projectId: pid, topic: extracted.topic, celebrity_name: extracted.celebrity_name });
+      let rawText = aiResp.content.filter((b: any) => b.type === "text").map((b: any) => b.text).join("").trim();
+      const codeBlock = rawText.match(/```(?:json)?\s*([\s\S]*?)```/);
+      if (codeBlock) rawText = codeBlock[1].trim();
+      else {
+        const start = rawText.indexOf("{");
+        const end = rawText.lastIndexOf("}");
+        if (start !== -1 && end > start) rawText = rawText.substring(start, end + 1);
+      }
+
+      const parsed = JSON.parse(rawText);
+      const scenes = parsed.scenes || [];
+      const totalDuration = scenes.reduce((sum: number, s: any) => sum + (s.duration || 5), 0);
+      await storage.updateZvezdyProject(pid, {
+        scenario: parsed,
+        status: "scenario_ready",
+        totalDuration: Math.round(totalDuration),
+      });
+      console.log(`[ZvezdyFromIdea] Scenario generated: ${scenes.length} scenes, ${Math.round(totalDuration)}s`);
+
+      res.json({ projectId: pid, topic: topicStr, celebrity_name: celeb });
     } catch (error: any) {
       console.error("[ZvezdyFromIdea] Error:", error);
       res.status(500).json({ message: error.message });
