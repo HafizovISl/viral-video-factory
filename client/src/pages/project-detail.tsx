@@ -2395,16 +2395,21 @@ function ManualUploadSection({
   const scenes = scenario?.scenes || [];
   const timingFrames = timings?.frames || [];
   const hasTimingPrompts = timings?.promptsGenerated && timingFrames.length > 0 && timingFrames[0]?.image_prompt;
-  const totalScenes = hasTimingPrompts ? timingFrames.length : scenes.length;
+  // Always use the maximum of timing frames and scenario scenes so split frames aren't lost
+  const totalScenes = timingFrames.length > 0
+    ? Math.max(timingFrames.length, scenes.length)
+    : scenes.length;
   const images: string[] = (project.images as string[]) || [];
   const [uploadingFrames, setUploadingFrames] = useState<Set<number>>(new Set());
   const [localImages, setLocalImages] = useState<Map<number, string>>(new Map());
   const [open, setOpen] = useState(!collapsed);
 
   const getPrompt = (i: number) => {
-    return (hasTimingPrompts && timingFrames[i]?.image_prompt)
-      ? timingFrames[i].image_prompt
-      : (scenes[i]?.image_prompt || "");
+    // Priority: 1) timing frame image_prompt (after prompts generated)
+    // 2) scenario scene image_prompt, 3) empty string
+    if (hasTimingPrompts && timingFrames[i]?.image_prompt) return timingFrames[i].image_prompt;
+    if (scenes[i]?.image_prompt) return scenes[i].image_prompt;
+    return "";
   };
 
   const getSceneTitle = (i: number) => {

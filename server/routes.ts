@@ -2595,8 +2595,11 @@ russia_dark=4, russia_hero=4, sacred=4, dark_system=3, dark_everyday=3, conspira
       const scenarioData = project.scenario as any;
       const timingsData = project.timings as any;
       const timingFramesData = timingsData?.frames || [];
-      const hasTimingPrompts = timingsData?.promptsGenerated && timingFramesData.length > 0 && timingFramesData[0]?.image_prompt;
-      const totalScenes = hasTimingPrompts ? timingFramesData.length : (scenarioData?.scenes?.length || 0);
+      const scenariosCount = scenarioData?.scenes?.length || 0;
+      // Always use maximum of timing frames and scenario scenes (split frames must not be lost)
+      const totalScenes = timingFramesData.length > 0
+        ? Math.max(timingFramesData.length, scenariosCount)
+        : scenariosCount;
       const images: string[] = [...((project.images as string[]) || [])];
       while (images.length < totalScenes) images.push("");
       images[frameIndex] = gcsUrl;
@@ -3970,7 +3973,10 @@ ${nbPreset.atmosphere ? `Атмосфера: ${nbPreset.atmosphere}` : ""}
       } catch {
         return res.status(500).json({ message: "Claude did not return valid JSON array" });
       }
-      console.log(`[FramePrompts] Got ${promptsArray.length} prompts from Claude`);
+      console.log(`[FramePrompts] Got ${promptsArray.length} prompts from Claude (expected ${timings.frames.length})`);
+      if (promptsArray.length < timings.frames.length) {
+        console.warn(`[FramePrompts] Claude returned fewer prompts (${promptsArray.length}) than frames (${timings.frames.length}) — extra frames will have no image_prompt`);
+      }
 
       const updatedFrames = timings.frames.map((frame: any, i: number) => {
         const prompt = promptsArray[i] || promptsArray.find((p: any) => p.frameNumber === frame.frameNumber);
@@ -3982,6 +3988,9 @@ ${nbPreset.atmosphere ? `Атмосфера: ${nbPreset.atmosphere}` : ""}
             shot_type: prompt.shot_type || "medium",
           };
         }
+        // Fallback: keep existing prompt if any, otherwise mark frame as needing a prompt
+        if (frame.image_prompt) return frame;
+        console.warn(`[FramePrompts] Frame ${frame.frameNumber} (index ${i}) got no prompt from Claude`);
         return frame;
       });
 
