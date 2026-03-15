@@ -4,7 +4,8 @@ import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import {
   Star, User, Image as ImageIcon, Video, Music, Download, Loader2,
   ChevronDown, ChevronUp, Play, CheckCircle, AlertCircle, RefreshCw,
-  Mic, Copy, Clock, Camera, FileText, X, Upload, Pencil, Save, ClipboardPaste, Check
+  Mic, Copy, Clock, Camera, FileText, X, Upload, Pencil, Save, ClipboardPaste, Check,
+  Wand2, CheckCircle2, Table, EyeOff, AlertTriangle
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -58,6 +59,8 @@ export default function ZvezdyProjectDetail() {
   const [scenarioDrafts, setScenarioDrafts] = useState<Record<number, string>>({});
   const [scenarioPasteText, setScenarioPasteText] = useState("");
   const [showImagePrompts, setShowImagePrompts] = useState(false);
+  const [showTimingsTable, setShowTimingsTable] = useState(false);
+  const [generatingPrompts, setGeneratingPrompts] = useState(false);
   const [generatingSingleIdx, setGeneratingSingleIdx] = useState<number | null>(null);
   const [uploadingSceneIdx, setUploadingSceneIdx] = useState<number | null>(null);
   const sceneFileInputRef = useRef<HTMLInputElement>(null);
@@ -284,6 +287,21 @@ export default function ZvezdyProjectDetail() {
     onError: (e: any) => toast({ title: "Ошибка вставки", description: e.message, variant: "destructive" }),
   });
 
+  const handleGeneratePrompts = async () => {
+    setGeneratingPrompts(true);
+    try {
+      const res = await apiRequest("POST", `/api/zvezdy/projects/${projectId}/generate-frame-prompts`, {});
+      const data = await res.json();
+      if (!data.success) throw new Error(data.message);
+      queryClient.invalidateQueries({ queryKey: ["/api/zvezdy/projects", projectId] });
+      toast({ title: "Промпты по озвучке созданы!", description: `${data.frameCount} кадров обновлены` });
+    } catch (err: any) {
+      toast({ title: "Ошибка генерации промптов", description: err.message, variant: "destructive" });
+    } finally {
+      setGeneratingPrompts(false);
+    }
+  };
+
   const uploadPhotoMutation = useMutation({
     mutationFn: async (file: File) => {
       const formData = new FormData();
@@ -370,6 +388,7 @@ export default function ZvezdyProjectDetail() {
   const mjVariants = (project.mjVariants as Record<string, string[]>) || {};
   const videos = (project.videos as string[]) || [];
   const hasTimings = project.status !== "scenario_ready" && project.status !== "draft";
+  const promptsGenerated = !!(timings?.promptsGenerated && timingFrames.length > 0 && timingFrames[0]?.image_prompt);
   const isValidUrl = (u: string | null | undefined) => !!(u && (u.startsWith("http") || u.startsWith("/api/")));
   const hasImages = images.some(isValidUrl);
   const hasVideos = videos.some(isValidUrl);
@@ -623,145 +642,184 @@ export default function ZvezdyProjectDetail() {
         </Card>
       )}
 
-      {/* Step 1: Timings */}
+      {/* Timings — upload audio */}
       <Card className={`border-border/60 ${project.status === "scenario_ready" ? "border-primary/40" : ""}`}>
         <CardContent className="p-4">
-          <div className="flex items-center gap-2 mb-3">
-            <div className={`flex h-7 w-7 items-center justify-center rounded-full text-xs font-bold ${
-              hasTimings ? "bg-green-500/20 text-green-400" : "bg-primary/20 text-primary"
-            }`}>
-              {hasTimings ? <CheckCircle className="h-4 w-4" /> : "1"}
+          {/* Header */}
+          <div className="flex items-center gap-3 mb-4">
+            <div className={`flex h-10 w-10 items-center justify-center rounded-full ${hasTimings ? "bg-green-500/20" : "bg-primary/10"}`}>
+              <Mic className={`h-5 w-5 ${hasTimings ? "text-green-400" : "text-primary"}`} />
             </div>
             <div>
-              <span className="text-sm font-medium">Тайминги (AssemblyAI)</span>
-              <div className="text-xs text-muted-foreground">
-                {hasTimings
-                  ? `Проанализировано ${timingFrames.length} сцен · ${timings?.totalDuration?.toFixed(1)}с`
-                  : "Озвучьте сценарий в ElevenLabs и загрузите MP3"}
-              </div>
+              <p className="text-sm font-semibold">Обработка таймингов</p>
+              <p className="text-xs text-muted-foreground">
+                {hasTimings ? "Аудио проанализировано — тайминги готовы" : "Озвучьте сценарий в 11Labs, скачайте MP3 и загрузите сюда"}
+              </p>
             </div>
-            {hasTimings && timingFrames.length > 0 && (
-              <Button
-                variant="ghost"
-                size="sm"
-                className="ml-auto"
-                onClick={() => setTimingsExpanded(!timingsExpanded)}
-                data-testid="button-zvezdy-toggle-timings"
-              >
-                {timingsExpanded ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
-              </Button>
-            )}
           </div>
 
-          {!hasTimings && (
+          {/* Upload section (no audio yet) */}
+          {!hasAudioSaved && !timingsAudioFile && (
             <div className="space-y-3">
               <div className="rounded-lg bg-muted/30 border border-border/40 p-3 text-xs text-muted-foreground space-y-1">
                 <p className="font-medium text-foreground">Инструкция:</p>
-                <p>1. Скопируйте текст озвучки ниже</p>
+                <p>1. Скопируйте текст озвучки из сценария ниже</p>
                 <p>2. Озвучьте в ElevenLabs своим голосом</p>
                 <p>3. Скачайте MP3 файл</p>
                 <p>4. Загрузите сюда для анализа таймингов</p>
               </div>
+              <input ref={timingsAudioRef} type="file" accept="audio/*" className="hidden" onChange={e => setTimingsAudioFile(e.target.files?.[0] || null)} />
+              <Button variant="outline" className="w-full" onClick={() => timingsAudioRef.current?.click()} data-testid="button-zvezdy-select-timings-audio">
+                <Upload className="h-4 w-4 mr-2" />
+                Загрузить MP3 из ElevenLabs
+              </Button>
+            </div>
+          )}
 
-              {voiceoverText && (
-                <div className="rounded-lg bg-muted/20 border border-border/40 p-3 space-y-2">
-                  <div className="flex items-center justify-between">
-                    <span className="text-xs font-medium text-muted-foreground">Текст озвучки ({scenes.length} сцен)</span>
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      className="h-6 px-2 text-xs"
-                      onClick={() => {
-                        navigator.clipboard.writeText(voiceoverText);
-                        toast({ title: "Текст скопирован!" });
-                      }}
-                      data-testid="button-zvezdy-copy-voiceover"
-                    >
-                      <Copy className="h-3 w-3 mr-1" />
-                      Копировать
-                    </Button>
-                  </div>
-                  <div className="text-xs text-muted-foreground leading-relaxed max-h-36 overflow-y-auto pr-1 whitespace-pre-wrap">{voiceoverText}</div>
+          {/* Audio selected but not yet processed */}
+          {(hasAudioSaved || timingsAudioFile) && !hasTimings && (
+            <div className="space-y-3">
+              <input ref={timingsAudioRef} type="file" accept="audio/*" className="hidden" onChange={e => setTimingsAudioFile(e.target.files?.[0] || null)} />
+              <div className="flex items-center gap-2">
+                <CheckCircle className="h-4 w-4 text-green-400 shrink-0" />
+                <span className="text-sm text-green-400 truncate flex-1">
+                  {timingsAudioFile ? timingsAudioFile.name : (project.audio ? project.audio.split("/").pop() : "Аудио загружено")}
+                </span>
+                <button onClick={() => timingsAudioRef.current?.click()} className="text-xs text-muted-foreground hover:text-foreground flex items-center gap-1" data-testid="button-zvezdy-reselect-audio">
+                  <RefreshCw className="h-3 w-3" /> Заменить
+                </button>
+              </div>
+              <Button
+                className="w-full"
+                onClick={() => timingsMutation.mutate()}
+                disabled={timingsMutation.isPending || !scenario}
+                data-testid="button-zvezdy-analyze-timings"
+              >
+                {timingsMutation.isPending ? <><Loader2 className="h-4 w-4 mr-2 animate-spin" />Анализирую...</> : <><Clock className="h-4 w-4 mr-2" />Обработать через AssemblyAI</>}
+              </Button>
+            </div>
+          )}
+
+          {/* Timings ready — summary */}
+          {hasTimings && (
+            <div className="space-y-4">
+              <div className="rounded-lg bg-green-500/10 border border-green-500/30 p-4">
+                <div className="flex items-center gap-2 mb-3">
+                  <CheckCircle2 className="h-5 w-5 text-green-500" />
+                  <span className="text-sm font-semibold text-green-400">Тайминги готовы!</span>
                 </div>
+                <div className="grid grid-cols-2 gap-x-6 gap-y-2 text-sm">
+                  <div>
+                    <p className="text-xs text-muted-foreground">Общая длина</p>
+                    <p className="font-semibold">{timings?.totalDuration ? `${Math.round(timings.totalDuration)} сек` : `${project.totalDuration || "?"} сек`}</p>
+                  </div>
+                  <div>
+                    <p className="text-xs text-muted-foreground">Кадров</p>
+                    <p className="font-semibold">{timingFrames.length}</p>
+                  </div>
+                  {timingFrames.length > 0 && (
+                    <div>
+                      <p className="text-xs text-muted-foreground">Сред. длина кадра</p>
+                      <p className="font-semibold">
+                        {(timingFrames.reduce((s: number, f: any) => s + (f.duration || 0), 0) / timingFrames.length).toFixed(2)} сек
+                      </p>
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              {/* Table toggle + reanalyze + replace audio */}
+              <div className="flex items-center gap-3 flex-wrap">
+                <input ref={timingsAudioRef} type="file" accept="audio/*" className="hidden" onChange={e => setTimingsAudioFile(e.target.files?.[0] || null)} />
+                <button
+                  onClick={() => setShowTimingsTable(!showTimingsTable)}
+                  className="flex items-center gap-2 text-sm text-muted-foreground hover:text-foreground"
+                  data-testid="button-zvezdy-toggle-timings-table"
+                >
+                  {showTimingsTable ? <EyeOff className="h-4 w-4" /> : <Table className="h-4 w-4" />}
+                  {showTimingsTable ? "Скрыть таблицу" : "Показать таблицу таймингов"}
+                </button>
+                <a href={`/api/zvezdy/projects/${projectId}/download-timings-csv`} className="flex items-center gap-2 text-sm text-muted-foreground hover:text-foreground" data-testid="link-zvezdy-download-csv">
+                  <Download className="h-4 w-4" />
+                  Скачать CSV
+                </a>
+                <button
+                  onClick={() => reanalyzeMutation.mutate()}
+                  disabled={reanalyzeMutation.isPending}
+                  className="flex items-center gap-2 text-sm text-muted-foreground hover:text-foreground ml-auto disabled:opacity-40"
+                  data-testid="button-zvezdy-reanalyze-timings"
+                >
+                  <RefreshCw className={`h-4 w-4 ${reanalyzeMutation.isPending ? "animate-spin" : ""}`} />
+                  Перепроверить
+                </button>
+              </div>
+
+              {/* Timings table */}
+              {showTimingsTable && timingFrames.length > 0 && (
+                <Card>
+                  <CardContent className="p-4 overflow-x-auto">
+                    <table className="w-full text-xs">
+                      <thead>
+                        <tr className="border-b">
+                          <th className="text-left p-2">#</th>
+                          <th className="text-left p-2">Начало</th>
+                          <th className="text-left p-2">Конец</th>
+                          <th className="text-left p-2">Длит.</th>
+                          <th className="text-left p-2">Текст</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {timingFrames.map((frame: any, i: number) => (
+                          <tr key={i} className="border-b border-muted">
+                            <td className="p-2 font-mono">{frame.frameNumber || i + 1}</td>
+                            <td className="p-2 font-mono">{frame.start?.toFixed(1)}с</td>
+                            <td className="p-2 font-mono">{frame.end?.toFixed(1)}с</td>
+                            <td className="p-2 font-mono">{frame.duration?.toFixed(1)}с</td>
+                            <td className="p-2 max-w-[280px] truncate">{frame.text}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </CardContent>
+                </Card>
               )}
 
-              <div className="flex items-center gap-2">
-                <input
-                  ref={timingsAudioRef}
-                  type="file"
-                  accept="audio/*"
-                  className="hidden"
-                  onChange={e => setTimingsAudioFile(e.target.files?.[0] || null)}
-                />
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={() => timingsAudioRef.current?.click()}
-                  data-testid="button-zvezdy-select-timings-audio"
-                >
-                  <Music className="h-3.5 w-3.5 mr-1.5" />
-                  {timingsAudioFile ? timingsAudioFile.name : "Загрузить MP3 из ElevenLabs"}
-                </Button>
-
-                <Button
-                  size="sm"
-                  onClick={() => timingsMutation.mutate()}
-                  disabled={timingsMutation.isPending || !timingsAudioFile || !scenario}
-                  data-testid="button-zvezdy-analyze-timings"
-                >
-                  {timingsMutation.isPending ? (
-                    <><Loader2 className="h-3 w-3 mr-1.5 animate-spin" />Анализирую...</>
-                  ) : (
-                    <><Mic className="h-3 w-3 mr-1.5" />Анализировать тайминги</>
+              {/* Generate prompts from voiceover */}
+              <Card className={promptsGenerated ? "border-green-500/30 bg-green-500/5" : ""}>
+                <CardContent className="p-4 flex flex-col gap-3">
+                  <div className="flex items-center gap-2">
+                    {promptsGenerated ? <CheckCircle2 className="h-4 w-4 text-green-500" /> : <Wand2 className="h-4 w-4 text-primary" />}
+                    <span className="text-sm font-medium">
+                      {promptsGenerated ? "Промпты по тексту озвучки созданы" : "Создать промпты по тексту озвучки"}
+                    </span>
+                  </div>
+                  <p className="text-xs text-muted-foreground">
+                    Claude проанализирует текст каждого кадра и создаст изображения, точно соответствующие озвучке
+                  </p>
+                  {!promptsGenerated && (
+                    <Button
+                      variant="outline"
+                      onClick={handleGeneratePrompts}
+                      disabled={generatingPrompts}
+                      className="w-full"
+                      data-testid="button-zvezdy-generate-prompts"
+                    >
+                      {generatingPrompts ? <><Loader2 className="h-4 w-4 mr-2 animate-spin" />Генерирую промпты...</> : <><Wand2 className="h-4 w-4 mr-2" />Создать промпты по озвучке (Claude AI)</>}
+                    </Button>
                   )}
-                </Button>
-              </div>
-            </div>
-          )}
+                </CardContent>
+              </Card>
 
-          {hasTimings && timingsExpanded && timingFrames.length > 0 && (
-            <div className="mt-3 space-y-1.5">
-              {timingFrames.map((frame: any, i: number) => (
-                <div key={i} className="flex items-center gap-2 text-xs">
-                  <Badge variant="outline" className="shrink-0">Сцена {frame.frameNumber || i + 1}</Badge>
-                  <Clock className="h-3 w-3 text-muted-foreground shrink-0" />
-                  <span className="text-muted-foreground">{frame.start?.toFixed(1)}с → {frame.end?.toFixed(1)}с</span>
-                  <span className="text-primary font-medium">{frame.duration?.toFixed(1)}с (AssemblyAI)</span>
-                  <span className="text-muted-foreground line-clamp-1 flex-1">{frame.text}</span>
+              {!promptsGenerated && (
+                <div className="flex items-start gap-2 rounded-md border border-amber-500/40 bg-amber-500/10 p-3 text-xs text-amber-300">
+                  <AlertTriangle className="h-4 w-4 mt-0.5 shrink-0 text-amber-400" />
+                  <div>
+                    <span className="font-semibold">Рекомендуется создать промпты по озвучке</span>
+                    <br />
+                    Без этого шага изображения генерируются по сценарию, а не по реальному тексту аудио — кадры могут не совпасть с тем, что звучит на записи.
+                  </div>
                 </div>
-              ))}
-            </div>
-          )}
-
-          {hasTimings && (
-            <div className="mt-3 flex items-center gap-2 flex-wrap">
-              <input
-                ref={timingsAudioRef}
-                type="file"
-                accept="audio/*"
-                className="hidden"
-                onChange={e => setTimingsAudioFile(e.target.files?.[0] || null)}
-              />
-              <Button
-                variant="ghost"
-                size="sm"
-                className="text-xs h-7"
-                onClick={() => timingsAudioRef.current?.click()}
-                data-testid="button-zvezdy-reselect-timings-audio"
-              >
-                {timingsAudioFile ? timingsAudioFile.name : project.audio ? "Заменить аудио" : "Загрузить аудио"}
-              </Button>
-              <Button
-                variant="ghost"
-                size="sm"
-                className="text-xs h-7"
-                onClick={() => reanalyzeMutation.mutate()}
-                disabled={reanalyzeMutation.isPending || timingsMutation.isPending}
-                data-testid="button-zvezdy-reanalyze-timings"
-              >
-                {reanalyzeMutation.isPending ? <Loader2 className="h-3 w-3 animate-spin" /> : <RefreshCw className="h-3 w-3 mr-1" />}
-                Перепроверить
-              </Button>
+              )}
             </div>
           )}
         </CardContent>

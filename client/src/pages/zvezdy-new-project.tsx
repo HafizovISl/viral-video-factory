@@ -53,11 +53,7 @@ export default function ZvezdyNewProject() {
   const [photoError, setPhotoError] = useState(false);
 
   // Custom idea state
-  const [customTitle, setCustomTitle] = useState("");
-  const [customCelebrityName, setCustomCelebrityName] = useState("");
-  const [customCelebritySlug, setCustomCelebritySlug] = useState("");
-  const [customDescription, setCustomDescription] = useState("");
-  const [customCategory, setCustomCategory] = useState<string>("scandal");
+  const [customText, setCustomText] = useState("");
 
   const topicsQuery = useMutation({
     mutationFn: async () => {
@@ -116,24 +112,16 @@ export default function ZvezdyNewProject() {
     }
   };
 
-  const handleCustomNext = () => {
-    if (!customTitle.trim() || !customCelebrityName.trim()) {
-      toast({ title: "Заполните тему и имя звезды", variant: "destructive" });
-      return;
-    }
-    const slug = customCelebritySlug.trim() || slugify(customCelebrityName);
-    const topic: ZvezdyTopic = {
-      title: customTitle.trim(),
-      description: customDescription.trim(),
-      celebrity_name: customCelebrityName.trim(),
-      celebrity_slug: slug,
-      viral_potential: 90,
-      category: customCategory,
-    };
-    handleSelectTopic(topic);
-    setStep("celebrity");
-    photoQuery.mutate(slug);
-  };
+  const createFromIdeaMutation = useMutation({
+    mutationFn: async (idea: string) => {
+      const res = await apiRequest("POST", "/api/zvezdy/create-from-idea", { idea });
+      return res.json();
+    },
+    onSuccess: (data) => {
+      navigate(`/zvezdy/${data.id}`);
+    },
+    onError: () => toast({ title: "Ошибка создания проекта", variant: "destructive" }),
+  });
 
   if (step === "topics") {
     return (
@@ -255,112 +243,33 @@ export default function ZvezdyNewProject() {
           /* Custom idea form */
           <div className="space-y-4">
             <Card className="border-border/60">
-              <CardContent className="p-5 space-y-4">
-                <div>
-                  <label className="text-sm font-medium block mb-1.5">Тема / заголовок видео *</label>
-                  <input
-                    type="text"
-                    value={customTitle}
-                    onChange={e => setCustomTitle(e.target.value)}
-                    placeholder="Например: Как Мэрилин Монро стала жертвой своей же легенды"
-                    className="w-full rounded-md border border-border bg-muted/30 px-3 py-2 text-sm placeholder:text-muted-foreground focus:outline-none focus:ring-1 focus:ring-primary"
-                    data-testid="input-zvezdy-custom-title"
-                  />
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                  <div>
-                    <label className="text-sm font-medium block mb-1.5">Имя знаменитости *</label>
-                    <input
-                      type="text"
-                      value={customCelebrityName}
-                      onChange={e => {
-                        setCustomCelebrityName(e.target.value);
-                        setCustomCelebritySlug(slugify(e.target.value));
-                      }}
-                      placeholder="Marilyn Monroe"
-                      className="w-full rounded-md border border-border bg-muted/30 px-3 py-2 text-sm placeholder:text-muted-foreground focus:outline-none focus:ring-1 focus:ring-primary"
-                      data-testid="input-zvezdy-custom-celebrity"
-                    />
-                  </div>
-                  <div>
-                    <label className="text-sm font-medium block mb-1.5">
-                      Wikipedia slug
-                      <span className="text-xs text-muted-foreground ml-1">(для поиска фото)</span>
-                    </label>
-                    <input
-                      type="text"
-                      value={customCelebritySlug}
-                      onChange={e => setCustomCelebritySlug(e.target.value)}
-                      placeholder="marilyn-monroe"
-                      className="w-full rounded-md border border-border bg-muted/30 px-3 py-2 text-sm placeholder:text-muted-foreground focus:outline-none focus:ring-1 focus:ring-primary font-mono"
-                      data-testid="input-zvezdy-custom-slug"
-                    />
-                    <p className="text-xs text-muted-foreground mt-1">
-                      Автозаполняется из имени. Найти slug:{" "}
-                      <a
-                        href={`https://en.wikipedia.org/wiki/${encodeURIComponent(customCelebritySlug || customCelebrityName)}`}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="text-primary hover:underline"
-                      >
-                        Wikipedia ↗
-                      </a>
-                    </p>
-                  </div>
-                </div>
-
-                <div>
-                  <label className="text-sm font-medium block mb-1.5">Описание истории</label>
-                  <textarea
-                    value={customDescription}
-                    onChange={e => setCustomDescription(e.target.value)}
-                    placeholder="Кратко опишите суть истории, ключевые события, драму..."
-                    rows={3}
-                    className="w-full rounded-md border border-border bg-muted/30 px-3 py-2 text-sm placeholder:text-muted-foreground focus:outline-none focus:ring-1 focus:ring-primary resize-none"
-                    data-testid="input-zvezdy-custom-description"
-                  />
-                </div>
-
-                <div>
-                  <label className="text-sm font-medium block mb-1.5">Категория</label>
-                  <div className="flex flex-wrap gap-2">
-                    {Object.entries(CATEGORY_LABELS).map(([key, label]) => (
-                      <button
-                        key={key}
-                        onClick={() => setCustomCategory(key)}
-                        data-testid={`button-zvezdy-category-${key}`}
-                        className={`px-3 py-1.5 rounded-full text-xs font-medium border transition-all ${
-                          customCategory === key
-                            ? "border-primary bg-primary/10 text-primary"
-                            : "border-border text-muted-foreground hover:border-primary/40"
-                        }`}
-                      >
-                        <span className={customCategory === key ? "" : CATEGORY_COLORS[key]}>{label}</span>
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              </CardContent>
-            </Card>
-
-            <Card className="border-border/60 bg-muted/20">
-              <CardContent className="p-4">
+              <CardContent className="p-5 space-y-3">
+                <label className="text-sm font-medium block">Опишите свою идею</label>
+                <textarea
+                  value={customText}
+                  onChange={e => setCustomText(e.target.value)}
+                  rows={5}
+                  placeholder="Например: Хочу видео про Мэрилин Монро — как она стала жертвой своей же легенды. Или просто: скандал Арнольда Шварценеггера с домработницей."
+                  className="w-full rounded-md border border-border bg-muted/30 px-3 py-2 text-sm placeholder:text-muted-foreground focus:outline-none focus:ring-1 focus:ring-primary resize-none"
+                  data-testid="input-zvezdy-custom-text"
+                />
                 <p className="text-xs text-muted-foreground">
-                  💡 Claude AI создаст сценарий на основе вашей идеи. Если описание подробное — сценарий будет точнее.
-                  Wikipedia slug нужен только для поиска фото знаменитости как референса лица.
+                  Claude AI сам выделит знаменитость, тему, категорию и найдёт фото из Wikipedia
                 </p>
               </CardContent>
             </Card>
 
             <Button
               className="w-full"
-              disabled={!customTitle.trim() || !customCelebrityName.trim()}
-              onClick={handleCustomNext}
-              data-testid="button-zvezdy-custom-next"
+              disabled={!customText.trim() || createFromIdeaMutation.isPending}
+              onClick={() => createFromIdeaMutation.mutate(customText.trim())}
+              data-testid="button-zvezdy-custom-create"
             >
-              Далее — поиск фото
-              <ChevronRight className="h-4 w-4 ml-1" />
+              {createFromIdeaMutation.isPending ? (
+                <><Loader2 className="h-4 w-4 mr-2 animate-spin" />Claude анализирует идею...</>
+              ) : (
+                <><Sparkles className="h-4 w-4 mr-2" />Создать проект</>
+              )}
             </Button>
           </div>
         )}

@@ -5707,6 +5707,22 @@ ${celebritySlug ? `Wikipedia: ${celebritySlug}` : ""}
     } catch (e: any) { res.status(500).json({ message: e.message }); }
   });
 
+  // GET download timings CSV for zvezdy project
+  app.get("/api/zvezdy/projects/:id/download-timings-csv", async (req, res) => {
+    try {
+      const id = parseInt(req.params.id);
+      const project = await storage.getZvezdyProject(id);
+      if (!project || !project.timings) return res.status(404).json({ message: "Тайминги не найдены" });
+      const timings = project.timings as any;
+      const frames = timings?.frames || [];
+      const csv = ["#,Начало,Конец,Длительность,Текст", ...frames.map((f: any, i: number) =>
+        `${i + 1},${f.start?.toFixed(2) || 0},${f.end?.toFixed(2) || 0},${f.duration?.toFixed(2) || 0},"${(f.text || "").replace(/"/g, "'")}"`)].join("\n");
+      res.setHeader("Content-Type", "text/csv; charset=utf-8");
+      res.setHeader("Content-Disposition", `attachment; filename=timings_zvezdy_${id}.csv`);
+      res.send("\uFEFF" + csv);
+    } catch (e: any) { res.status(500).json({ message: e.message }); }
+  });
+
   // GET celebrity photo from Wikipedia
   app.get("/api/zvezdy/celebrity-photo", async (req, res) => {
     try {
@@ -6539,6 +6555,217 @@ ${project!.celebritySlug ? `Wikipedia: ${project!.celebritySlug}` : ""}
       const updated = await storage.updateZvezdyProject(id, { celebrityName, celebritySlug, celebrityPhotoUrl });
       res.json(updated);
     } catch (e: any) { res.status(500).json({ message: e.message }); }
+  });
+
+  // POST generate frame prompts from voiceover text (Звёзды)
+  app.post("/api/zvezdy/projects/:id/generate-frame-prompts", async (req, res) => {
+    try {
+      const id = parseInt(req.params.id);
+      const project = await storage.getZvezdyProject(id);
+      if (!project) return res.status(404).json({ message: "Проект не найден" });
+      if (!project.timings) return res.status(400).json({ message: "Нет таймингов — сначала обработайте аудио" });
+
+      const timings = project.timings as any;
+      const scenario = project.scenario as any;
+      const frameTexts = (timings.frames || []).map((f: any) => ({
+        frameNumber: f.frameNumber,
+        text: f.text || f.voiceover_text || "",
+        duration: f.duration,
+      }));
+      if (frameTexts.length === 0) return res.status(400).json({ message: "Нет кадров в таймингах" });
+
+      const topic = project.topic || scenario?.topic || "Hollywood celebrity documentary";
+      const celebrity = project.celebrityName || "Celebrity";
+      const visualStyle = "cinematic documentary photography, realistic 4K HDR, dramatic lighting, photographic";
+      const colorAccent = "deep shadows, warm highlights, cinematic color grading";
+      const characterDesc = `${celebrity} — see appearance from face reference image`;
+
+      // Analyze NB style if selected
+      let nbStyleAnalysis: string | null = null;
+      if (project.selectedNbStyleId) {
+        try {
+          const nbPreset = await storage.getNbStylePreset(project.selectedNbStyleId);
+          if (nbPreset) {
+            const collectionImages = await storage.getNbStyleImages(nbPreset.id);
+            const imageUrlsToAnalyze: string[] = [];
+            if (nbPreset.imageUrl) imageUrlsToAnalyze.push(nbPreset.imageUrl);
+            for (const img of collectionImages.slice(0, 3)) {
+              if (img.imageUrl && !imageUrlsToAnalyze.includes(img.imageUrl)) imageUrlsToAnalyze.push(img.imageUrl);
+            }
+            const visionContent: any[] = [];
+            for (const imgUrl of imageUrlsToAnalyze.slice(0, 4)) {
+              const result = await downloadNbStyleImageAsBuffer(imgUrl);
+              if (result) visionContent.push({ type: "image", source: { type: "base64", media_type: result.mimeType, data: result.buffer.toString("base64") } });
+            }
+            if (visionContent.length > 0) {
+              visionContent.push({ type: "text", text: `Стиль "${nbPreset.name}". Опиши технику, цвета, освещение, и дай 1-2 строки на английском для добавления в конец каждого промпта.` });
+              const vr = await anthropic.messages.create({ model: "claude-sonnet-4-6", max_tokens: 600, messages: [{ role: "user", content: visionContent }] });
+              nbStyleAnalysis = (vr.content.find((b: any) => b.type === "text") as any)?.text || null;
+            }
+          }
+        } catch (e: any) { console.warn(`[ZvezdyFramePrompts] NB style analysis failed: ${e.message}`); }
+      }
+
+      const systemPrompt = getFramePromptsSystemPrompt(topic, visualStyle, colorAccent, characterDesc, nbStyleAnalysis);
+
+      const SHOT_ROTATION = ["extreme_close_up", "medium", "wide", "close_up", "detail", "medium", "extreme_wide", "close_up", "overhead", "medium", "detail", "wide", "pov", "close_up", "extreme_close_up", "medium", "wide", "detail", "medium", "close_up"];
+      const SUBJECT_ROTATION = ["character_face", "environment", "object", "character_action", "crowd", "architecture", "character_face", "nature_element", "object", "character_action", "environment", "symbolic", "character_face", "object", "crowd", "character_action", "architecture", "character_face", "environment", "detail"];
+
+      const shotPlan = frameTexts.map((f: any, i: number) => ({
+        frameNumber: f.frameNumber,
+        shot_type: SHOT_ROTATION[i % SHOT_ROTATION.length],
+        subject_focus: SUBJECT_ROTATION[i % SUBJECT_ROTATION.length],
+      }));
+
+      const userMessage = `Тема: ${topic}\nЗнаменитость: ${celebrity}\n\nВАЖНО: Это документальный ролик о реальном человеке. Промпты должны показывать КОНКРЕТНЫЕ сцены из воскрешённого текста озвучки — не абстрактные. Если в тексте "люди с цветами у дворца" — изображение должно быть "crowd of people laying flowers outside palace gates". Если "молодая актриса на красной дорожке" — изображай именно это.\n\nОБЯЗАТЕЛЬНЫЙ ПЛАН ЧЕРЕДОВАНИЯ:\n${shotPlan.map(s => `Кадр ${s.frameNumber}: shot_type="${s.shot_type}", subject_focus="${s.subject_focus}"`).join("\n")}\n\nКадры (${frameTexts.length} штук):\n\n${frameTexts.map((f: any) => `Кадр ${f.frameNumber} (${f.duration?.toFixed(1)}с): "${f.text}"`).join("\n")}`;
+
+      console.log(`[ZvezdyFramePrompts] Generating prompts for ${frameTexts.length} frames, project ${id}`);
+      const response = await anthropic.messages.create({ model: "claude-sonnet-4-6", max_tokens: 16000, system: systemPrompt, messages: [{ role: "user", content: userMessage }] });
+      const text = response.content.filter((b: any) => b.type === "text").map((b: any) => b.text).join("");
+      const jsonMatch = text.match(/\[[\s\S]*\]/);
+      if (!jsonMatch) return res.status(500).json({ message: "Claude не вернул JSON массив" });
+
+      let promptsArray: any[];
+      try { promptsArray = JSON.parse(jsonMatch[0]); } catch { return res.status(500).json({ message: "Ошибка парсинга JSON от Claude" }); }
+      console.log(`[ZvezdyFramePrompts] Got ${promptsArray.length} prompts from Claude`);
+
+      // Update timings.frames with new prompts
+      const updatedFrames = timings.frames.map((frame: any, i: number) => {
+        const prompt = promptsArray[i] || promptsArray.find((p: any) => p.frameNumber === frame.frameNumber);
+        if (prompt) return { ...frame, image_prompt: prompt.image_prompt, animation_prompt: prompt.animation_prompt, shot_type: prompt.shot_type || "medium" };
+        return frame;
+      });
+      const updatedTimings = { ...timings, frames: updatedFrames, promptsGenerated: true };
+      await storage.updateZvezdyProject(id, { timings: updatedTimings });
+
+      // Also update scenario.scenes so prompts show in scenario card
+      if (scenario?.scenes) {
+        const updatedScenes = scenario.scenes.map((scene: any, i: number) => {
+          const prompt = promptsArray[i] || promptsArray.find((p: any) => p.frameNumber === (i + 1));
+          if (prompt) return { ...scene, image_prompt: prompt.image_prompt, animation_prompt: prompt.animation_prompt };
+          return scene;
+        });
+        await storage.updateZvezdyProject(id, { scenario: { ...scenario, scenes: updatedScenes } });
+      }
+
+      res.json({ success: true, frameCount: updatedFrames.length });
+    } catch (error: any) {
+      console.error("[ZvezdyFramePrompts] Error:", error);
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  // POST create project from free-form idea text (simplified "своя идея" mode)
+  app.post("/api/zvezdy/create-from-idea", async (req, res) => {
+    try {
+      const { text, imageGenerator, mjSpeed } = req.body;
+      if (!text?.trim()) return res.status(400).json({ message: "text required" });
+
+      // Step 1: Claude extracts celebrity info from free-form text
+      const extractResp = await anthropic.messages.create({
+        model: "claude-haiku-4-5",
+        max_tokens: 500,
+        messages: [{
+          role: "user",
+          content: `Из этого текста извлеки информацию о знаменитости для создания видео-ролика.
+
+Текст: "${text.trim()}"
+
+Верни ТОЛЬКО JSON (без markdown):
+{
+  "topic": "заголовок видео в виде вирусного хука на русском",
+  "celebrity_name": "Имя Фамилия знаменитости на английском (полное официальное имя для Wikipedia)",
+  "celebrity_slug": "wikipedia-slug-через-дефис-на-английском-строчными",
+  "category": "tragedy|scandal|redemption|mystery|irony"
+}
+
+celebrity_slug — это точный URL-slug страницы Wikipedia на английском (например: "marilyn-monroe", "michael-jackson", "diana-princess-of-wales")`,
+        }],
+      });
+      const extractText = extractResp.content.filter((b: any) => b.type === "text").map((b: any) => b.text).join("");
+      const extractJson = extractText.match(/\{[\s\S]*\}/);
+      if (!extractJson) return res.status(500).json({ message: "Claude не смог определить знаменитость из текста" });
+
+      let extracted: any;
+      try { extracted = JSON.parse(extractJson[0]); } catch { return res.status(500).json({ message: "Ошибка парсинга ответа Claude" }); }
+      console.log(`[ZvezdyFromIdea] Extracted: topic="${extracted.topic}", celebrity="${extracted.celebrity_name}", slug="${extracted.celebrity_slug}"`);
+
+      // Step 2: Fetch Wikipedia photo
+      let celebrityPhotoUrl: string | undefined;
+      try {
+        const wikiRes = await fetch(`https://en.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(extracted.celebrity_slug)}`);
+        if (wikiRes.ok) {
+          const wikiData = await wikiRes.json() as any;
+          const rawPhotoUrl = wikiData?.thumbnail?.source || wikiData?.originalimage?.source || null;
+          if (rawPhotoUrl) celebrityPhotoUrl = buildCelebrityProxyUrl(rawPhotoUrl);
+        }
+      } catch (e: any) { console.warn(`[ZvezdyFromIdea] Wikipedia photo fetch failed: ${e.message}`); }
+
+      // Step 3: Create project and generate scenario (same as create-project)
+      const project = await storage.createZvezdyProject({
+        topic: extracted.topic || text.trim(),
+        celebrityName: extracted.celebrity_name,
+        celebritySlug: extracted.celebrity_slug,
+        celebrityPhotoUrl: celebrityPhotoUrl || null,
+        imageGenerator: imageGenerator || "nano_banana",
+        mjSpeed: mjSpeed || "relaxed",
+        status: "draft",
+      });
+
+      // Trigger scenario generation (async)
+      const celeb = extracted.celebrity_name || "Unknown Celebrity";
+      const pid = project.id;
+      const userMessage = `Создай вирусный документальный ролик о знаменитости.
+
+Тема: "${extracted.topic || text.trim()}"
+Знаменитость: ${celeb}
+Wikipedia: ${extracted.celebrity_slug || ""}
+Идея от пользователя: "${text.trim()}"
+
+Длина: 70-90 секунд
+Стиль: документальный, кинематографический, с нарративным напряжением
+
+ТРЕБОВАНИЯ:
+1. Только РЕАЛЬНЫЕ задокументированные факты. Если не уверен — не пиши.
+2. image_prompt: Опиши КОНКРЕТНУЮ внешность знаменитости (цвет волос, телосложение, стиль) + сцену. НЕ используй имя. Стиль: "cinematic photography, realistic, 4K HDR, dramatic lighting". ЗАПРЕЩЕНЫ: prison, jail, courthouse, arrest, drug, alcohol, nude, gun, weapon, kill, blood.
+3. Первые 5 слов voiceover_text первого кадра = крюк-парадокс.
+4. Верни ТОЛЬКО чистый JSON без markdown. Начни с {.
+5. ⚠️ ЛИМИТ: СУММА ВСЕХ voiceover_text = МАКСИМУМ 200 СЛОВ.
+6. Каждая сцена — ЗАКОНЧЕННОЕ предложение.`;
+
+      anthropic.messages.create({
+        model: "claude-sonnet-4-6",
+        max_tokens: 8000,
+        temperature: 0.7,
+        system: CLAUDE_MASTER_SYSTEM_PROMPT,
+        messages: [{ role: "user", content: userMessage }],
+      }).then(async (aiResp) => {
+        try {
+          const rawText = aiResp.content.filter((b: any) => b.type === "text").map((b: any) => b.text).join("").trim();
+          const jsonStart = rawText.indexOf("{");
+          const jsonText = jsonStart !== -1 ? rawText.slice(jsonStart) : rawText;
+          const parsed = JSON.parse(jsonText);
+          const scenes = parsed.scenes || [];
+          const totalDuration = scenes.reduce((sum: number, s: any) => sum + (s.duration || 5), 0);
+          await storage.updateZvezdyProject(pid, {
+            scenario: parsed,
+            status: "scenario_ready",
+            totalDuration: Math.round(totalDuration),
+          });
+        } catch (e: any) {
+          console.error(`[ZvezdyFromIdea] Scenario parse error for project ${pid}:`, e.message);
+          await storage.updateZvezdyProject(pid, { status: "error" });
+        }
+      }).catch(async (e: any) => {
+        console.error(`[ZvezdyFromIdea] Claude error for project ${pid}:`, e.message);
+        await storage.updateZvezdyProject(pid, { status: "error" });
+      });
+
+      res.json({ projectId: pid, topic: extracted.topic, celebrity_name: extracted.celebrity_name });
+    } catch (error: any) {
+      console.error("[ZvezdyFromIdea] Error:", error);
+      res.status(500).json({ message: error.message });
+    }
   });
 
   // POST upload a custom image for a specific scene
