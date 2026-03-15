@@ -3946,37 +3946,55 @@ ${nbPreset.atmosphere ? `Атмосфера: ${nbPreset.atmosphere}` : ""}
         subject_focus: SUBJECT_ROTATION[i % SUBJECT_ROTATION.length],
       }));
 
-      const userMessage = `Тема: ${topic}\n\nОБЯЗАТЕЛЬНЫЙ ПЛАН ЧЕРЕДОВАНИЯ — используй ТОЧНО эти shot_type и subject_focus для каждого кадра:\n${shotPlan.map(s => `Кадр ${s.frameNumber}: shot_type="${s.shot_type}", subject_focus="${s.subject_focus}"`).join("\n")}\n\nКадры (${frameTexts.length} штук):\n\n${frameTexts.map((f: any) => `Кадр ${f.frameNumber} (${f.duration}с): "${f.text}"`).join("\n")}`;
-
       console.log(`[FramePrompts] Generating prompts for ${frameTexts.length} frames, project ${id}`);
 
-      const response = await anthropic.messages.create({
-        model: "claude-sonnet-4-6",
-        max_tokens: 16000,
-        system: systemPrompt,
-        messages: [{ role: "user", content: userMessage }],
-      });
+      // Batch Claude calls: max 10 frames per request to prevent output truncation
+      const BATCH_SIZE = 10;
+      const promptsArray: any[] = [];
 
-      const text = response.content
-        .filter((b: any) => b.type === "text")
-        .map((b: any) => b.text)
-        .join("");
+      for (let batchStart = 0; batchStart < frameTexts.length; batchStart += BATCH_SIZE) {
+        const batchFrames = frameTexts.slice(batchStart, batchStart + BATCH_SIZE);
+        const batchShots = shotPlan.slice(batchStart, batchStart + BATCH_SIZE);
+        const batchNum = Math.floor(batchStart / BATCH_SIZE) + 1;
+        const totalBatches = Math.ceil(frameTexts.length / BATCH_SIZE);
 
-      const jsonMatch = text.match(/\[[\s\S]*\]/);
-      if (!jsonMatch) {
-        return res.status(500).json({ message: "Claude did not return valid JSON array" });
+        const userMessage = `Тема: ${topic}\n\nОБЯЗАТЕЛЬНЫЙ ПЛАН ЧЕРЕДОВАНИЯ — используй ТОЧНО эти shot_type и subject_focus для каждого кадра:\n${batchShots.map((s: any) => `Кадр ${s.frameNumber}: shot_type="${s.shot_type}", subject_focus="${s.subject_focus}"`).join("\n")}\n\nКадры (${batchFrames.length} штук, батч ${batchNum}/${totalBatches}):\n\n${batchFrames.map((f: any) => `Кадр ${f.frameNumber} (${f.duration}с): "${f.text}"`).join("\n")}\n\nВерни JSON-массив ТОЛЬКО для этих ${batchFrames.length} кадров (номера ${batchFrames[0].frameNumber}–${batchFrames[batchFrames.length - 1].frameNumber}).`;
+
+        console.log(`[FramePrompts] Batch ${batchNum}/${totalBatches}: frames ${batchFrames[0].frameNumber}–${batchFrames[batchFrames.length - 1].frameNumber}`);
+
+        const response = await anthropic.messages.create({
+          model: "claude-sonnet-4-6",
+          max_tokens: 8000,
+          system: systemPrompt,
+          messages: [{ role: "user", content: userMessage }],
+        });
+
+        const text = response.content
+          .filter((b: any) => b.type === "text")
+          .map((b: any) => b.text)
+          .join("");
+
+        const jsonMatch = text.match(/\[[\s\S]*\]/);
+        if (!jsonMatch) {
+          console.error(`[FramePrompts] Batch ${batchNum} returned no valid JSON. Raw: ${text.slice(0, 300)}`);
+          return res.status(500).json({ message: `Батч ${batchNum}: Claude не вернул корректный JSON` });
+        }
+
+        let batchPrompts: any[];
+        try {
+          batchPrompts = JSON.parse(jsonMatch[0]);
+        } catch {
+          return res.status(500).json({ message: `Батч ${batchNum}: ошибка парсинга JSON` });
+        }
+
+        console.log(`[FramePrompts] Batch ${batchNum}: got ${batchPrompts.length}/${batchFrames.length} prompts`);
+        if (batchPrompts.length < batchFrames.length) {
+          console.warn(`[FramePrompts] Batch ${batchNum} truncated: expected ${batchFrames.length}, got ${batchPrompts.length}`);
+        }
+        promptsArray.push(...batchPrompts);
       }
 
-      let promptsArray: any[];
-      try {
-        promptsArray = JSON.parse(jsonMatch[0]);
-      } catch {
-        return res.status(500).json({ message: "Claude did not return valid JSON array" });
-      }
-      console.log(`[FramePrompts] Got ${promptsArray.length} prompts from Claude (expected ${timings.frames.length})`);
-      if (promptsArray.length < timings.frames.length) {
-        console.warn(`[FramePrompts] Claude returned fewer prompts (${promptsArray.length}) than frames (${timings.frames.length}) — extra frames will have no image_prompt`);
-      }
+      console.log(`[FramePrompts] Total prompts collected: ${promptsArray.length}/${timings.frames.length}`);
 
       const updatedFrames = timings.frames.map((frame: any, i: number) => {
         const prompt = promptsArray[i] || promptsArray.find((p: any) => p.frameNumber === frame.frameNumber);
@@ -6756,17 +6774,40 @@ ${project!.celebritySlug ? `Wikipedia: ${project!.celebritySlug}` : ""}
         subject_focus: SUBJECT_ROTATION[i % SUBJECT_ROTATION.length],
       }));
 
-      const userMessage = `Тема: ${topic}\nЗнаменитость: ${celebrity}\n\nВАЖНО: Это документальный ролик о реальном человеке. Промпты должны показывать КОНКРЕТНЫЕ сцены из воскрешённого текста озвучки — не абстрактные. Если в тексте "люди с цветами у дворца" — изображение должно быть "crowd of people laying flowers outside palace gates". Если "молодая актриса на красной дорожке" — изображай именно это.\n\nОБЯЗАТЕЛЬНЫЙ ПЛАН ЧЕРЕДОВАНИЯ:\n${shotPlan.map(s => `Кадр ${s.frameNumber}: shot_type="${s.shot_type}", subject_focus="${s.subject_focus}"`).join("\n")}\n\nКадры (${frameTexts.length} штук):\n\n${frameTexts.map((f: any) => `Кадр ${f.frameNumber} (${f.duration?.toFixed(1)}с): "${f.text}"`).join("\n")}`;
-
       console.log(`[ZvezdyFramePrompts] Generating prompts for ${frameTexts.length} frames, project ${id}`);
-      const response = await anthropic.messages.create({ model: "claude-sonnet-4-6", max_tokens: 16000, system: systemPrompt, messages: [{ role: "user", content: userMessage }] });
-      const text = response.content.filter((b: any) => b.type === "text").map((b: any) => b.text).join("");
-      const jsonMatch = text.match(/\[[\s\S]*\]/);
-      if (!jsonMatch) return res.status(500).json({ message: "Claude не вернул JSON массив" });
 
-      let promptsArray: any[];
-      try { promptsArray = JSON.parse(jsonMatch[0]); } catch { return res.status(500).json({ message: "Ошибка парсинга JSON от Claude" }); }
-      console.log(`[ZvezdyFramePrompts] Got ${promptsArray.length} prompts from Claude`);
+      // Batch Claude calls: max 10 frames per request to prevent output truncation
+      const BATCH_SIZE = 10;
+      const promptsArray: any[] = [];
+
+      for (let batchStart = 0; batchStart < frameTexts.length; batchStart += BATCH_SIZE) {
+        const batchFrames = frameTexts.slice(batchStart, batchStart + BATCH_SIZE);
+        const batchShots = shotPlan.slice(batchStart, batchStart + BATCH_SIZE);
+        const batchNum = Math.floor(batchStart / BATCH_SIZE) + 1;
+        const totalBatches = Math.ceil(frameTexts.length / BATCH_SIZE);
+
+        const userMessage = `Тема: ${topic}\nЗнаменитость: ${celebrity}\n\nВАЖНО: Это документальный ролик о реальном человеке. Промпты должны показывать КОНКРЕТНЫЕ сцены из текста озвучки — не абстрактные.\n\nОБЯЗАТЕЛЬНЫЙ ПЛАН ЧЕРЕДОВАНИЯ:\n${batchShots.map((s: any) => `Кадр ${s.frameNumber}: shot_type="${s.shot_type}", subject_focus="${s.subject_focus}"`).join("\n")}\n\nКадры (${batchFrames.length} штук, батч ${batchNum}/${totalBatches}):\n\n${batchFrames.map((f: any) => `Кадр ${f.frameNumber} (${f.duration?.toFixed(1)}с): "${f.text}"`).join("\n")}\n\nВерни JSON-массив ТОЛЬКО для этих ${batchFrames.length} кадров (номера ${batchFrames[0].frameNumber}–${batchFrames[batchFrames.length - 1].frameNumber}).`;
+
+        console.log(`[ZvezdyFramePrompts] Batch ${batchNum}/${totalBatches}: frames ${batchFrames[0].frameNumber}–${batchFrames[batchFrames.length - 1].frameNumber}`);
+
+        const response = await anthropic.messages.create({ model: "claude-sonnet-4-6", max_tokens: 8000, system: systemPrompt, messages: [{ role: "user", content: userMessage }] });
+        const text = response.content.filter((b: any) => b.type === "text").map((b: any) => b.text).join("");
+        const jsonMatch = text.match(/\[[\s\S]*\]/);
+        if (!jsonMatch) {
+          console.error(`[ZvezdyFramePrompts] Batch ${batchNum} returned no JSON. Raw: ${text.slice(0, 300)}`);
+          return res.status(500).json({ message: `Батч ${batchNum}: Claude не вернул JSON` });
+        }
+
+        let batchPrompts: any[];
+        try { batchPrompts = JSON.parse(jsonMatch[0]); } catch { return res.status(500).json({ message: `Батч ${batchNum}: ошибка парсинга JSON` }); }
+        console.log(`[ZvezdyFramePrompts] Batch ${batchNum}: got ${batchPrompts.length}/${batchFrames.length} prompts`);
+        if (batchPrompts.length < batchFrames.length) {
+          console.warn(`[ZvezdyFramePrompts] Batch ${batchNum} truncated: expected ${batchFrames.length}, got ${batchPrompts.length}`);
+        }
+        promptsArray.push(...batchPrompts);
+      }
+
+      console.log(`[ZvezdyFramePrompts] Total prompts collected: ${promptsArray.length}/${timings.frames.length}`);
 
       // Update timings.frames with new prompts
       const updatedFrames = timings.frames.map((frame: any, i: number) => {
