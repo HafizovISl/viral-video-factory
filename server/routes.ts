@@ -6178,6 +6178,71 @@ ${project!.celebritySlug ? `Wikipedia: ${project!.celebritySlug}` : ""}
     } catch (e: any) { res.status(500).json({ message: e.message }); }
   });
 
+  // POST regenerate single video clip for zvezdy project
+  app.post("/api/zvezdy/projects/:id/regenerate-video/:sceneIndex", async (req, res) => {
+    try {
+      const id = parseInt(req.params.id);
+      const sceneIndex = parseInt(req.params.sceneIndex);
+      const project = await storage.getZvezdyProject(id);
+      if (!project) return res.status(404).json({ message: "Проект не найден" });
+
+      const imageUrls = (project.images as string[]) || [];
+      const imageUrl = imageUrls[sceneIndex];
+      if (!imageUrl || imageUrl.startsWith("error:")) {
+        return res.status(400).json({ message: "Нет изображения для этой сцены" });
+      }
+
+      const scenario = project.scenario as any;
+      const allScenes = scenario?.scenes || [];
+      const timings = project.timings as any;
+      const timingFrames = timings?.frames || [];
+      const hasFramePrompts = timings?.promptsGenerated && timingFrames.length > 0 && timingFrames[0]?.animation_prompt;
+
+      let animationPrompt = "Slow cinematic push in, atmospheric particles floating, subtle film grain, noir aesthetic, smooth fluid motion, professional color grading";
+      if (hasFramePrompts && timingFrames[sceneIndex]?.animation_prompt) animationPrompt = timingFrames[sceneIndex].animation_prompt;
+      else if (allScenes[sceneIndex]?.animation_prompt) animationPrompt = allScenes[sceneIndex].animation_prompt;
+
+      const resolveImageUrl = (url: string) => {
+        if (url.startsWith("https://") || url.startsWith("http://")) return url;
+        return `${getServerBaseUrl()}${url}`;
+      };
+      const resolvedUrl = resolveImageUrl(imageUrl);
+      const videoDuration = 6;
+
+      res.json({ success: true, message: "Regeneration started" });
+
+      // Run generation in background
+      (async () => {
+        try {
+          const currentVideos: string[] = ((await storage.getZvezdyProject(id))?.videos as string[]) || [];
+          const videos = currentVideos.length === imageUrls.length ? [...currentVideos] : new Array(imageUrls.length).fill("");
+          const prompts = [animationPrompt, "Slow cinematic push in, atmospheric particles floating, subtle ambient light shift"];
+          const MAX_RETRIES = 2;
+          for (let attempt = 0; attempt <= MAX_RETRIES; attempt++) {
+            const promptToUse = prompts[Math.min(attempt, prompts.length - 1)];
+            try {
+              const taskId = await createVideoTask([resolvedUrl], promptToUse, videoDuration);
+              const kieaiUrl = await pollVideoTask(taskId);
+              const url = await persistVideoToGcs(kieaiUrl, id, sceneIndex);
+              videos[sceneIndex] = url;
+              await storage.updateZvezdyProject(id, { videos: [...videos], status: "videos_ready" });
+              console.log(`[ZvezdyRegen] Scene ${sceneIndex + 1} regenerated: ${url}`);
+              break;
+            } catch (err: any) {
+              console.warn(`[ZvezdyRegen] Scene ${sceneIndex + 1} attempt ${attempt} failed: ${err.message}`);
+              if (attempt === MAX_RETRIES) {
+                videos[sceneIndex] = `error:${err.message.slice(0, 80)}`;
+                await storage.updateZvezdyProject(id, { videos: [...videos] });
+              } else await new Promise(r => setTimeout(r, 5000));
+            }
+          }
+        } catch (e: any) {
+          console.error(`[ZvezdyRegen] Scene ${sceneIndex + 1} error:`, e);
+        }
+      })();
+    } catch (e: any) { res.status(500).json({ message: e.message }); }
+  });
+
   // POST assemble zvezdy video (with uploaded audio)
   app.post("/api/zvezdy/projects/:id/assemble", upload.single("audio"), async (req, res) => {
     try {

@@ -177,6 +177,40 @@ export default function ZvezdyProjectDetail() {
     onError: (e: any) => toast({ title: "Ошибка", description: e.message, variant: "destructive" }),
   });
 
+  const [regenVideoScenes, setRegenVideoScenes] = useState<Set<number>>(new Set());
+
+  const regenSingleVideo = async (sceneIndex: number) => {
+    setRegenVideoScenes(prev => new Set(prev).add(sceneIndex));
+    const stopRegen = () => setRegenVideoScenes(prev => { const s = new Set(prev); s.delete(sceneIndex); return s; });
+    try {
+      const res = await fetch(`/api/zvezdy/projects/${projectId}/regenerate-video/${sceneIndex}`, { method: "POST" });
+      if (!res.ok) {
+        const err = await res.json();
+        throw new Error(err.message || "Ошибка");
+      }
+      toast({ title: `Сцена ${sceneIndex + 1}: переген запущен` });
+      const originalUrl = (project.videos as string[] || [])[sceneIndex] || "";
+      const start = Date.now();
+      const interval = setInterval(async () => {
+        const result = await refetchProject();
+        const newVideos = (result?.data as any)?.videos as string[] || [];
+        const newUrl = newVideos[sceneIndex] || "";
+        const isDone = newUrl !== originalUrl && newUrl && !newUrl.startsWith("error:");
+        const isFailed = newUrl !== originalUrl && newUrl.startsWith("error:");
+        const timedOut = Date.now() - start > 5 * 60 * 1000;
+        if (isDone || isFailed || timedOut) {
+          clearInterval(interval);
+          stopRegen();
+          if (isDone) toast({ title: `Сцена ${sceneIndex + 1} перегенерирована` });
+          else if (isFailed) toast({ title: `Сцена ${sceneIndex + 1}: ошибка`, variant: "destructive" });
+        }
+      }, 4000);
+    } catch (e: any) {
+      toast({ title: "Ошибка", description: e.message, variant: "destructive" });
+      stopRegen();
+    }
+  };
+
   const assembleMutation = useMutation({
     mutationFn: async () => {
       const formData = new FormData();
@@ -996,9 +1030,10 @@ export default function ZvezdyProjectDetail() {
 
           {hasVideos && (
             <div className="grid grid-cols-3 sm:grid-cols-4 gap-2">
-              {videos.map((url, i) => (
-                isValidUrl(url) ? (
-                  <div key={i} className="relative aspect-[9/16] rounded overflow-hidden bg-muted/30">
+              {videos.map((url, i) => {
+                const isRegen = regenVideoScenes.has(i);
+                return isValidUrl(url) ? (
+                  <div key={i} className="group relative aspect-[9/16] rounded overflow-hidden bg-muted/30">
                     <video
                       src={url}
                       className="w-full h-full object-cover"
@@ -1011,17 +1046,46 @@ export default function ZvezdyProjectDetail() {
                     <div className="absolute bottom-0 left-0 right-0 bg-black/60 text-white text-xs text-center py-0.5">
                       {i + 1}
                     </div>
-                  </div>
-                ) : (
-                  <div key={i} className="aspect-[9/16] rounded bg-muted/30 flex items-center justify-center">
-                    {url?.startsWith("error:") ? (
-                      <AlertCircle className="h-4 w-4 text-red-400" />
+                    {isRegen ? (
+                      <div className="absolute inset-0 bg-black/60 flex flex-col items-center justify-center gap-1">
+                        <Loader2 className="h-5 w-5 animate-spin text-white" />
+                        <span className="text-white text-xs">Генерирую...</span>
+                      </div>
                     ) : (
-                      <span className="text-xs text-muted-foreground">—</span>
+                      <button
+                        className="absolute top-1 right-1 opacity-0 group-hover:opacity-100 transition-opacity bg-black/70 hover:bg-primary/80 rounded p-1"
+                        title={`Перегенерировать клип ${i + 1}`}
+                        onClick={() => regenSingleVideo(i)}
+                        data-testid={`button-zvezdy-regen-video-${i}`}
+                      >
+                        <RefreshCw className="h-3 w-3 text-white" />
+                      </button>
                     )}
                   </div>
-                )
-              ))}
+                ) : (
+                  <div key={i} className="relative aspect-[9/16] rounded bg-muted/30 flex items-center justify-center">
+                    {isRegen ? (
+                      <div className="flex flex-col items-center gap-1">
+                        <Loader2 className="h-4 w-4 animate-spin text-primary" />
+                        <span className="text-xs text-muted-foreground">Генерирую...</span>
+                      </div>
+                    ) : url?.startsWith("error:") ? (
+                      <div className="flex flex-col items-center gap-1 p-1">
+                        <AlertCircle className="h-4 w-4 text-red-400" />
+                        <button
+                          className="text-xs text-primary hover:underline"
+                          onClick={() => regenSingleVideo(i)}
+                          data-testid={`button-zvezdy-regen-video-error-${i}`}
+                        >
+                          Повтор
+                        </button>
+                      </div>
+                    ) : (
+                      <span className="text-xs text-muted-foreground">{i + 1}</span>
+                    )}
+                  </div>
+                );
+              })}
             </div>
           )}
         </CardContent>
