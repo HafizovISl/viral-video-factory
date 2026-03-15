@@ -6763,8 +6763,9 @@ ${project!.celebritySlug ? `Wikipedia: ${project!.celebritySlug}` : ""}
   // POST create project from free-form idea text (simplified "своя идея" mode)
   app.post("/api/zvezdy/create-from-idea", async (req, res) => {
     try {
-      const { text, imageGenerator, mjSpeed } = req.body;
-      if (!text?.trim()) return res.status(400).json({ message: "text required" });
+      const { idea, text: bodyText, imageGenerator, mjSpeed } = req.body;
+      const text = (idea || bodyText || "").toString();
+      if (!text?.trim()) return res.status(400).json({ message: "idea required" });
 
       // Step 1: Claude extracts celebrity info from free-form text
       const extractResp = await anthropic.messages.create({
