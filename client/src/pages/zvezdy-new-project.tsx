@@ -118,7 +118,7 @@ export default function ZvezdyNewProject() {
       return res.json();
     },
     onSuccess: (data) => {
-      navigate(`/zvezdy/${data.id}`);
+      navigate(`/zvezdy/project/${data.projectId || data.id}`);
     },
     onError: () => toast({ title: "Ошибка создания проекта", variant: "destructive" }),
   });
