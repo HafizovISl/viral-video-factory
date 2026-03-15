@@ -3899,8 +3899,13 @@ startOffset НЕ должен превышать maxOffset кадра.`;
         duration: f.duration,
       }));
 
-      const visualStyle = scenario.visual_style || "dark graphic novel illustration, noir cinematography, 9:16 vertical format";
-      const colorAccent = scenario.color_accent || scenario.color_palette || "cold blue and deep red lighting";
+      const isCustomProject = scenario.structure === "custom";
+      const visualStyle = scenario.visual_style ||
+        (isCustomProject
+          ? "cinematic documentary photography, sharp focus, dramatic natural lighting, 9:16 vertical format"
+          : "dark graphic novel illustration, noir cinematography, 9:16 vertical format");
+      const colorAccent = scenario.color_accent || scenario.color_palette ||
+        (isCustomProject ? "rich warm tones, deep shadows, cinematic contrast" : "cold blue and deep red lighting");
       const characterDesc = scenario.character?.description || null;
       const topic = scenario.topic || project.topic;
 

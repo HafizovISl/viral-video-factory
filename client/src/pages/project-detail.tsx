@@ -325,7 +325,7 @@ export default function ProjectDetail() {
             {project.topic}
           </h1>
           <div className="flex items-center gap-3 flex-wrap mt-1">
-            {scenes.length > 0 && (
+            {scenes.length > 0 && scenario?.structure !== "custom" && (
               <span className="text-sm text-muted-foreground">
                 {scenes.length} сцен
               </span>
@@ -335,12 +335,14 @@ export default function ProjectDetail() {
                 {project.totalDuration}с
               </span>
             ) : null}
-            {scenario?.structure && (
+            {scenario?.structure === "custom" ? (
+              <Badge variant="secondary">Своя идея</Badge>
+            ) : scenario?.structure ? (
               <Badge variant="secondary">{scenario.structure}</Badge>
-            )}
+            ) : null}
           </div>
         </div>
-        {(status === "scenario_ready" || status === "timings_ready" || status === "draft" || status === "error") && (
+        {(status === "scenario_ready" || status === "timings_ready" || status === "draft" || status === "error") && scenario?.structure !== "custom" && (
           <Button
             variant="outline"
             size="sm"
@@ -569,7 +571,7 @@ export default function ProjectDetail() {
         />
       )}
 
-          {scenes.length > 0 && (
+          {scenes.length > 0 && scenario?.structure !== "custom" && (
             <ScenarioDetailsCollapsible scenes={scenes} projectId={projectId!} />
           )}
         </TabsContent>
