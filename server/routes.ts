@@ -5975,6 +5975,49 @@ ${project!.celebritySlug ? `Wikipedia: ${project!.celebritySlug}` : ""}
     }
   });
 
+  // PUT update voiceover text for individual scenes (zvezdy)
+  app.put("/api/zvezdy/projects/:id/update-scenario", async (req, res) => {
+    try {
+      const id = parseInt(req.params.id);
+      const project = await storage.getZvezdyProject(id);
+      if (!project) return res.status(404).json({ message: "Проект не найден" });
+      const { scenes } = req.body;
+      if (!Array.isArray(scenes)) return res.status(400).json({ message: "scenes must be array" });
+      const scenario = (project.scenario as any) || {};
+      const updatedScenes = (scenario.scenes || []).map((scene: any, idx: number) => {
+        const edit = scenes.find((s: any) => s.index === idx);
+        if (edit && typeof edit.voiceover_text === "string") return { ...scene, voiceover_text: edit.voiceover_text };
+        return scene;
+      });
+      const updatedScenario = { ...scenario, scenes: updatedScenes };
+      await storage.updateZvezdyProject(id, { scenario: updatedScenario });
+      res.json({ success: true, scenario: updatedScenario });
+    } catch (e: any) { res.status(500).json({ message: e.message }); }
+  });
+
+  // POST paste scenario text (zvezdy) — split paragraphs into scenes
+  app.post("/api/zvezdy/projects/:id/paste-scenario", async (req, res) => {
+    try {
+      const id = parseInt(req.params.id);
+      const project = await storage.getZvezdyProject(id);
+      if (!project) return res.status(404).json({ message: "Проект не найден" });
+      const { text } = req.body;
+      if (!text || typeof text !== "string") return res.status(400).json({ message: "text is required" });
+      const paragraphs = text.split(/\n\s*\n/).map((p: string) => p.replace(/\n/g, " ").trim()).filter((p: string) => p.length > 0);
+      if (paragraphs.length === 0) return res.status(400).json({ message: "Текст не содержит абзацев" });
+      const scenario = (project.scenario as any) || {};
+      const existingScenes: any[] = scenario.scenes || [];
+      const updatedScenes = paragraphs.map((voiceover_text: string, idx: number) => {
+        const existing = existingScenes[idx];
+        if (existing) return { ...existing, voiceover_text };
+        return { id: idx + 1, duration: 5, voiceover_text, image_prompt: "", animation_prompt: "" };
+      });
+      const updatedScenario = { ...scenario, scenes: updatedScenes };
+      await storage.updateZvezdyProject(id, { scenario: updatedScenario });
+      res.json({ success: true, scenario: updatedScenario, scenesCount: updatedScenes.length });
+    } catch (e: any) { res.status(500).json({ message: e.message }); }
+  });
+
   // POST generate images for zvezdy project (with celebrity photo reference)
   app.post("/api/zvezdy/projects/:id/generate-images", async (req, res) => {
     try {
