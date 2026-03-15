@@ -6310,7 +6310,7 @@ ${project!.celebritySlug ? `Wikipedia: ${project!.celebritySlug}` : ""}
         body: JSON.stringify({
           audio_url: upload_url,
           language_code: "ru",
-          speech_models: "universal",
+          speech_models: ["universal-2"],
         }),
       });
       if (!transcriptRes.ok) throw new Error(`AssemblyAI transcript create failed: ${transcriptRes.status} ${await transcriptRes.text()}`);
