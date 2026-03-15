@@ -718,6 +718,97 @@ function getFallbackTopics(excludeTopics: string[] = []) {
   return result;
 }
 
+/**
+ * Split frames that are too long into smaller sub-frames at sentence boundaries.
+ * Uses word-level timing data from AssemblyAI/Whisper.
+ * @param frames  - Array of timing frames (each has start, end, duration, text, ...)
+ * @param words   - Array of words with {word, start, end} from transcription
+ * @param maxDuration - Maximum allowed frame duration in seconds (default 6s)
+ */
+function splitLongFrames(
+  frames: any[],
+  words: { word: string; start: number; end: number }[],
+  maxDuration = 6.0
+): any[] {
+  const result: any[] = [];
+
+  for (const frame of frames) {
+    if (frame.duration <= maxDuration || !frame.duration) {
+      result.push(frame);
+      continue;
+    }
+
+    // Collect words within this frame's time window (with small tolerance)
+    const fw = words.filter(w => w.start >= frame.start - 0.15 && w.end <= frame.end + 0.15);
+    if (fw.length < 4) {
+      result.push(frame);
+      continue;
+    }
+
+    // Find sentence-end indices: word ending with . ! ? — …
+    const sentenceEnds: number[] = [];
+    for (let i = 0; i < fw.length - 1; i++) {
+      if (/[.!?—…]$/.test((fw[i].word || "").trim())) {
+        const splitTime = fw[i].end;
+        const prevBoundary = sentenceEnds.length > 0 ? fw[sentenceEnds[sentenceEnds.length - 1]].end : frame.start;
+        // Both resulting subframes must be at least 1.5s
+        if (splitTime - prevBoundary >= 1.5 && frame.end - splitTime >= 1.5) {
+          sentenceEnds.push(i);
+        }
+      }
+    }
+
+    if (sentenceEnds.length === 0) {
+      // No valid sentence boundary — try splitting by dash/comma if still very long
+      if (frame.duration > 10) {
+        for (let i = 0; i < fw.length - 1; i++) {
+          if (/[,;]$/.test((fw[i].word || "").trim())) {
+            const splitTime = fw[i].end;
+            const prevBoundary = sentenceEnds.length > 0 ? fw[sentenceEnds[sentenceEnds.length - 1]].end : frame.start;
+            if (splitTime - prevBoundary >= 2.0 && frame.end - splitTime >= 2.0) {
+              sentenceEnds.push(i);
+            }
+          }
+        }
+      }
+      if (sentenceEnds.length === 0) {
+        result.push(frame);
+        continue;
+      }
+    }
+
+    // Build subframes from boundaries
+    const boundaries: { wordIdx: number; time: number }[] = [
+      { wordIdx: -1, time: frame.start },
+      ...sentenceEnds.map(i => ({ wordIdx: i, time: fw[i].end })),
+      { wordIdx: fw.length - 1, time: frame.end },
+    ];
+
+    for (let bi = 0; bi < boundaries.length - 1; bi++) {
+      const subStart = boundaries[bi].time;
+      const subEnd = boundaries[bi + 1].time;
+      const subDur = parseFloat((subEnd - subStart).toFixed(2));
+      const startWi = bi === 0 ? 0 : boundaries[bi].wordIdx + 1;
+      const endWi = bi + 1 === boundaries.length - 1 ? fw.length - 1 : boundaries[bi + 1].wordIdx;
+      const subWords = fw.slice(startWi, endWi + 1);
+      const subText = subWords.map(w => w.word).join(" ").trim() || frame.text;
+
+      result.push({
+        ...frame,
+        text: subText,
+        start: parseFloat(subStart.toFixed(2)),
+        end: parseFloat(subEnd.toFixed(2)),
+        duration: subDur,
+      });
+    }
+
+    console.log(`[splitLongFrames] Frame ${frame.frameNumber} (${frame.duration?.toFixed(1)}s) → ${boundaries.length - 1} sub-frames`);
+  }
+
+  // Renumber
+  return result.map((f, i) => ({ ...f, frameNumber: i + 1 }));
+}
+
 export async function registerRoutes(
   httpServer: Server,
   app: Express
@@ -3277,7 +3368,15 @@ ${rawSentences.map((s, i) => `[${i + 1}] ${s.start.toFixed(1)}-${s.end.toFixed(1
 
       }  // end if (!usedScenarioGrouping)
 
-      const validFrames = frames.filter((f: any) => f.duration > 0.3);
+      const rawValidFrames = frames.filter((f: any) => f.duration > 0.3);
+
+      // Split long frames (>6s) at sentence boundaries using word-level timing
+      const normalizedWords = words.map((w: any) => ({ word: (w.word || "").trim(), start: w.start, end: w.end }));
+      const splitValid = splitLongFrames(rawValidFrames, normalizedWords, 6.0);
+      if (splitValid.length !== rawValidFrames.length) {
+        console.log(`[Whisper] splitLongFrames: ${rawValidFrames.length} → ${splitValid.length} frames`);
+      }
+      const validFrames = splitValid;
       for (let i = 0; i < validFrames.length; i++) {
         validFrames[i].frameNumber = i + 1;
       }
@@ -3302,7 +3401,7 @@ ${rawSentences.map((s, i) => `[${i + 1}] ${s.start.toFixed(1)}-${s.end.toFixed(1
         frameCount: validFrames.length,
         avgFrameDuration: parseFloat((totalDuration / validFrames.length).toFixed(2)),
         frames: validFrames,
-        words: words.map((w: any) => ({ word: (w.word || "").trim(), start: w.start, end: w.end })),
+        words: normalizedWords,
       };
 
       // Only advance to timings_ready if the project hasn't progressed further.
@@ -6526,9 +6625,15 @@ ${project!.celebritySlug ? `Wikipedia: ${project!.celebritySlug}` : ""}
           `Word distribution: ${frames.map((f: any) => `${f.start.toFixed(1)}s`).join(", ")}`);
       }
 
+      // Split long frames (>6s) at sentence boundaries using word-level timing
+      const splitFrames = splitLongFrames(frames, words, 6.0);
+      if (splitFrames.length !== frames.length) {
+        console.log(`[ZvezdyTimings] splitLongFrames: ${frames.length} → ${splitFrames.length} frames`);
+      }
+
       const timingsData = {
-        frames,
-        frameCount: frames.length,
+        frames: splitFrames,
+        frameCount: splitFrames.length,
         totalDuration,
         promptsGenerated: false,
         words,
@@ -6539,7 +6644,7 @@ ${project!.celebritySlug ? `Wikipedia: ${project!.celebritySlug}` : ""}
         status: "timings_ready",
       });
 
-      res.json({ success: true, frames, totalDuration });
+      res.json({ success: true, frames: splitFrames, totalDuration });
     } catch (e: any) {
       console.error("[Zvezdy Timings] Error:", e);
       res.status(500).json({ message: e.message });
