@@ -7848,10 +7848,10 @@ async function assembleVideoProcess(
 
     const FADE_DURATION = 0.3;
     const SOURCE_VIDEO_DURATION = 6.0;
-    // Exact frame-by-frame sync: each clip changes exactly when its audio phrase starts
     const ANTICIPATORY = 0.0;
     const MIN_SEGMENT = 1.0;
     const MERGE_THRESHOLD = 0.8;
+    const OUTPUT_FPS = 30;
 
     // Get the actual audio file duration via ffprobe — more accurate than Whisper totalDuration
     const audioDuration: number = await new Promise((resolve) => {
@@ -7972,6 +7972,27 @@ async function assembleVideoProcess(
     }
     console.log(`[Assembly] ${processingPairs.length} segments after merge (was ${validPairs.length})`);
 
+    // Frame-accurate duration snapping: snap each segment to exact frame boundaries
+    // using error distribution (Bresenham-style) to prevent cumulative timing drift.
+    // At 30fps each frame = 33.3ms; without this fix, ~17ms error per clip accumulates
+    // to 300-600ms drift over 19 clips.
+    {
+      let accumulatedError = 0;
+      for (const pair of processingPairs) {
+        const idealFrames = pair.segDur * OUTPUT_FPS + accumulatedError;
+        const roundedFrames = Math.round(idealFrames);
+        accumulatedError = idealFrames - roundedFrames;
+        const oldDur = pair.segDur;
+        pair.segDur = roundedFrames / OUTPUT_FPS;
+        (pair as any).exactFrames = roundedFrames;
+        if (Math.abs(oldDur - pair.segDur) > 0.001) {
+          console.log(`[Assembly] Frame ${pair.index + 1}: ${oldDur.toFixed(3)}s → ${roundedFrames}fr = ${pair.segDur.toFixed(3)}s (drift=${(accumulatedError * 1000 / OUTPUT_FPS).toFixed(1)}ms)`);
+        }
+      }
+      const totalClipDur = processingPairs.reduce((s, p) => s + p.segDur, 0);
+      console.log(`[Assembly] Total clip duration after frame-snap: ${totalClipDur.toFixed(3)}s (target: ${totalDuration.toFixed(3)}s, diff: ${((totalClipDur - totalDuration) * 1000).toFixed(1)}ms)`);
+    }
+
     // Helper: run FFmpeg with a hard timeout
     const runFfmpegWithTimeout = (cmd: any, timeoutMs: number): Promise<void> => {
       return new Promise<void>((resolve, reject) => {
@@ -7990,40 +8011,57 @@ async function assembleVideoProcess(
       });
     };
 
+    // Probe actual video duration (Grok clips are ~6s but may vary)
+    const probeVideoDuration = (filePath: string): Promise<number> =>
+      new Promise((resolve) => {
+        (ffmpeg as any).ffprobe(filePath, (err: any, meta: any) => {
+          if (err || !meta?.format?.duration) {
+            resolve(SOURCE_VIDEO_DURATION);
+          } else {
+            resolve(meta.format.duration as number);
+          }
+        });
+      });
+
     // Process single trim task — always re-encode for frame-accurate cuts (no fades, ultrafast)
     const processTrimTask = async (pair: ProcessedPair): Promise<void> => {
       const { segStart, segEnd, segDur: segmentDuration } = pair;
-      const needsSlowMo = segmentDuration > SOURCE_VIDEO_DURATION;
-      console.log(`[Assembly] Frame ${pair.index + 1}: ${segStart.toFixed(2)}s→${segEnd.toFixed(2)}s = ${segmentDuration.toFixed(2)}s${needsSlowMo ? ` [slow x${(segmentDuration / SOURCE_VIDEO_DURATION).toFixed(2)}]` : ""}${pair.looped ? " [looped]" : ""}`);
+      const exactFrames = (pair as any).exactFrames as number;
+      const exactDur = exactFrames / OUTPUT_FPS;
 
       const downloadPath = path.join(tempDir, `source_${pair.index}.mp4`);
       const trimmedPath = path.join(tempDir, `trimmed_${pair.index}.mp4`);
 
+      const actualClipDuration = await probeVideoDuration(downloadPath);
+      const needsSlowMo = exactDur > actualClipDuration;
+      const slowFactor = needsSlowMo ? exactDur / actualClipDuration : 1.0;
+      console.log(`[Assembly] Frame ${pair.index + 1}: ${segStart.toFixed(2)}s→${segEnd.toFixed(2)}s = ${exactDur.toFixed(3)}s (${exactFrames}fr) clip=${actualClipDuration.toFixed(2)}s${needsSlowMo ? ` [slow x${slowFactor.toFixed(2)}]` : ""}${pair.looped ? " [looped]" : ""}`);
+
       const planEntry = assemblyPlan?.find(p => p.frameIndex === pair.index);
       const startOffset = (!needsSlowMo && planEntry && planEntry.startOffset > 0)
-        ? Math.min(planEntry.startOffset, SOURCE_VIDEO_DURATION - segmentDuration - 0.1)
+        ? Math.min(planEntry.startOffset, actualClipDuration - exactDur - 0.1)
         : 0;
       if (startOffset > 0) {
         console.log(`[Assembly] Frame ${pair.index + 1}: startOffset=${startOffset.toFixed(2)}s (Claude plan)`);
       }
 
-      // Build video filter: slow-motion stretch OR simple pts reset — hard cut, no fade between clips
+      // Build video filter: slow-motion stretch OR simple pts reset
+      // Always use (PTS-STARTPTS) to handle source files where PTS doesn't start at 0
       const vFilter = needsSlowMo
-        ? `[0:v]setpts=${(segmentDuration / SOURCE_VIDEO_DURATION).toFixed(6)}*PTS[outv]`
+        ? `[0:v]setpts=${slowFactor.toFixed(6)}*(PTS-STARTPTS)[outv]`
         : `[0:v]setpts=PTS-STARTPTS[outv]`;
 
       const cmd = ffmpeg(downloadPath);
-      // For non-slow-motion with startOffset: seek input before decoding
       if (startOffset > 0) cmd.inputOptions(["-ss", startOffset.toFixed(2)]);
       cmd
         .input("anullsrc=r=44100:cl=stereo")
-        .inputOptions(["-f", "lavfi", "-t", segmentDuration.toFixed(2)])
+        .inputOptions(["-f", "lavfi", "-t", exactDur.toFixed(6)])
         .complexFilter([vFilter, `[1:a]aresample=44100[outa]`])
         .outputOptions([
           "-map", "[outv]", "-map", "[outa]",
           "-c:v", "libx264", "-c:a", "aac",
-          "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-r", "30",
-          "-t", segmentDuration.toFixed(2),
+          "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-r", String(OUTPUT_FPS),
+          "-frames:v", String(exactFrames),
         ])
         .output(trimmedPath);
 
@@ -9598,9 +9636,10 @@ async function assembleZvezdyVideoProcess(projectId: number, audioPathArg: strin
     console.log(`[ZvezdyAssemble] Project ${projectId}: ${frames.length} timing frames, ${videoUrls.length} videos, audio=${audioPath}`);
 
     const SOURCE_VIDEO_DURATION = 8.0; // Seedance videos are 8s
-    const ANTICIPATORY = 0.15;
+    const ANTICIPATORY = 0.0;
     const MIN_SEGMENT = 1.0;
     const MERGE_THRESHOLD = 0.8;
+    const OUTPUT_FPS = 30;
 
     // Get actual audio duration via ffprobe (FIRST — needed for fallback frames)
     const audioDuration: number = await new Promise((resolve) => {
@@ -9716,6 +9755,24 @@ async function assembleZvezdyVideoProcess(projectId: number, audioPathArg: strin
       }
     }
 
+    // Frame-accurate duration snapping (Bresenham-style error distribution)
+    {
+      let accumulatedError = 0;
+      for (const pair of processingPairs) {
+        const idealFrames = pair.segDur * OUTPUT_FPS + accumulatedError;
+        const roundedFrames = Math.round(idealFrames);
+        accumulatedError = idealFrames - roundedFrames;
+        const oldDur = pair.segDur;
+        pair.segDur = roundedFrames / OUTPUT_FPS;
+        (pair as any).exactFrames = roundedFrames;
+        if (Math.abs(oldDur - pair.segDur) > 0.001) {
+          console.log(`[ZvezdyAssemble] Frame ${pair.index + 1}: ${oldDur.toFixed(3)}s → ${roundedFrames}fr = ${pair.segDur.toFixed(3)}s (drift=${(accumulatedError * 1000 / OUTPUT_FPS).toFixed(1)}ms)`);
+        }
+      }
+      const totalClipDur = processingPairs.reduce((s, p) => s + p.segDur, 0);
+      console.log(`[ZvezdyAssemble] Total clip duration after frame-snap: ${totalClipDur.toFixed(3)}s (target: ${totalDuration.toFixed(3)}s, diff: ${((totalClipDur - totalDuration) * 1000).toFixed(1)}ms)`);
+    }
+
     // FFmpeg timeout helper
     const runFfmpegWithTimeout = (cmd: any, timeoutMs: number): Promise<void> =>
       new Promise<void>((resolve, reject) => {
@@ -9742,27 +9799,28 @@ async function assembleZvezdyVideoProcess(projectId: number, audioPathArg: strin
     // Trim each clip — slow-mo if segment > actual source duration, else hard cut
     const processTrimTask = async (pair: ProcessedPair): Promise<void> => {
       const { segStart, segDur: segmentDuration } = pair;
+      const exactFrames = (pair as any).exactFrames as number;
+      const exactDur = exactFrames / OUTPUT_FPS;
       const downloadPath = path.join(tempDir, `source_${pair.index}.mp4`);
       const trimmedPath = path.join(tempDir, `trimmed_${pair.index}.mp4`);
 
-      // Probe actual clip duration — Seedance gives ~8s, Grok gives ~6s, don't assume
       const actualClipDuration = await probeVideoDuration(downloadPath);
       const needsSlowMo = segmentDuration > actualClipDuration;
-      const slowFactor = needsSlowMo ? segmentDuration / actualClipDuration : 1.0;
-      console.log(`[ZvezdyAssemble] Frame ${pair.index + 1}: seg=${segmentDuration.toFixed(2)}s clip=${actualClipDuration.toFixed(2)}s${needsSlowMo ? ` [slowmo x${slowFactor.toFixed(2)}]` : ""}${pair.looped ? " [looped]" : ""}`);
+      const slowFactor = needsSlowMo ? exactDur / actualClipDuration : 1.0;
+      console.log(`[ZvezdyAssemble] Frame ${pair.index + 1}: ${exactDur.toFixed(3)}s (${exactFrames}fr) clip=${actualClipDuration.toFixed(2)}s${needsSlowMo ? ` [slowmo x${slowFactor.toFixed(2)}]` : ""}${pair.looped ? " [looped]" : ""}`);
 
       const vFilter = needsSlowMo
-        ? `[0:v]setpts=${slowFactor.toFixed(6)}*PTS[outv]`
+        ? `[0:v]setpts=${slowFactor.toFixed(6)}*(PTS-STARTPTS)[outv]`
         : `[0:v]setpts=PTS-STARTPTS[outv]`;
       const cmd = ffmpeg(downloadPath)
         .input("anullsrc=r=44100:cl=stereo")
-        .inputOptions(["-f", "lavfi", "-t", segmentDuration.toFixed(2)])
+        .inputOptions(["-f", "lavfi", "-t", exactDur.toFixed(6)])
         .complexFilter([vFilter, `[1:a]aresample=44100[outa]`])
         .outputOptions([
           "-map", "[outv]", "-map", "[outa]",
           "-c:v", "libx264", "-c:a", "aac",
-          "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-r", "30",
-          "-t", segmentDuration.toFixed(2),
+          "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-r", String(OUTPUT_FPS),
+          "-frames:v", String(exactFrames),
         ])
         .output(trimmedPath);
       await runFfmpegWithTimeout(cmd, needsSlowMo ? 600000 : 300000);
