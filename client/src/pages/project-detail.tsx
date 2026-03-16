@@ -2899,7 +2899,36 @@ function VideosGalleryCollapsible({
   const [manualUrlFrame, setManualUrlFrame] = useState<number | null>(null);
   const [manualUrlInput, setManualUrlInput] = useState("");
   const [manualUrlSaving, setManualUrlSaving] = useState(false);
+  const [downloadingZip, setDownloadingZip] = useState(false);
   const { toast } = useToast();
+
+  const handleDownloadAllVideos = async () => {
+    if (!projectId) return;
+    setDownloadingZip(true);
+    try {
+      const resp = await fetch(`/api/projects/${projectId}/download-videos-zip`);
+      if (!resp.ok) {
+        const err = await resp.json();
+        throw new Error(err.message || "Ошибка скачивания");
+      }
+      const blob = await resp.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      const disp = resp.headers.get("Content-Disposition") || "";
+      const match = disp.match(/filename="?([^"]+)"?/);
+      a.download = match ? decodeURIComponent(match[1]) : `clips_${projectId}.zip`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+      toast({ title: "ZIP скачан", description: `${validCount} клипов в архиве` });
+    } catch (err: any) {
+      toast({ title: "Ошибка скачивания", description: err.message, variant: "destructive" });
+    } finally {
+      setDownloadingZip(false);
+    }
+  };
 
   const handleSetVideoUrl = async (frameIndex: number) => {
     if (!projectId || !manualUrlInput.trim()) return;
@@ -3012,14 +3041,28 @@ function VideosGalleryCollapsible({
 
   return (
     <div>
-      <button
-        onClick={() => setOpen(!open)}
-        className="flex items-center gap-2 text-sm text-muted-foreground transition-colors"
-        data-testid="button-toggle-video-gallery"
-      >
-        {open ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-        {open ? "Скрыть видео" : `Показать видео (${validCount}/${videos.length}${failedCount > 0 ? ` · ⚠️ ${failedCount} с ошибкой` : ""})`}
-      </button>
+      <div className="flex items-center gap-3">
+        <button
+          onClick={() => setOpen(!open)}
+          className="flex items-center gap-2 text-sm text-muted-foreground transition-colors"
+          data-testid="button-toggle-video-gallery"
+        >
+          {open ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+          {open ? "Скрыть видео" : `Показать видео (${validCount}/${videos.length}${failedCount > 0 ? ` · ⚠️ ${failedCount} с ошибкой` : ""})`}
+        </button>
+        {validCount > 0 && (
+          <button
+            onClick={handleDownloadAllVideos}
+            disabled={downloadingZip}
+            className="flex items-center gap-1.5 text-xs text-primary hover:text-primary/80 disabled:opacity-50 transition-colors"
+            data-testid="button-download-all-videos"
+            title={`Скачать все ${validCount} клипов ZIP-архивом`}
+          >
+            {downloadingZip ? <Loader2 className="h-3 w-3 animate-spin" /> : <Download className="h-3 w-3" />}
+            {downloadingZip ? "Готовлю архив..." : `Скачать все (${validCount})`}
+          </button>
+        )}
+      </div>
 
       {open && (
         <div className="mt-3 space-y-4">

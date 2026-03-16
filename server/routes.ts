@@ -880,6 +880,101 @@ export async function registerRoutes(
     }
   });
 
+  // Download all valid video clips for a project as a ZIP archive
+  app.get("/api/projects/:id/download-videos-zip", async (req, res) => {
+    try {
+      const id = parseInt(req.params.id);
+      if (isNaN(id)) return res.status(400).json({ message: "Invalid ID" });
+      const project = await storage.getProject(id);
+      if (!project) return res.status(404).json({ message: "Project not found" });
+
+      const videos: string[] = (project.videos as string[] || []);
+      const validVideos = videos.map((url, i) => ({ url, i }))
+        .filter(({ url }) => url && !url.startsWith("error:") && url.trim() !== "");
+
+      if (validVideos.length === 0) {
+        return res.status(400).json({ message: "Нет готовых видео для скачивания" });
+      }
+
+      const AdmZip = (await import("adm-zip")).default;
+      const zip = new AdmZip();
+
+      console.log(`[VideoZip] Downloading ${validVideos.length} videos for project ${id}...`);
+
+      await Promise.all(validVideos.map(async ({ url, i }) => {
+        try {
+          const fullUrl = url.startsWith("http") ? url : `${getServerBaseUrl()}${url}`;
+          const resp = await fetch(fullUrl);
+          if (!resp.ok) {
+            console.warn(`[VideoZip] Failed to fetch clip ${i + 1}: HTTP ${resp.status}`);
+            return;
+          }
+          const buffer = Buffer.from(await resp.arrayBuffer());
+          const fileName = `clip_${String(i + 1).padStart(2, "0")}.mp4`;
+          zip.addFile(fileName, buffer);
+          console.log(`[VideoZip] Added ${fileName} (${(buffer.length / 1024).toFixed(0)}kb)`);
+        } catch (e: any) {
+          console.warn(`[VideoZip] Error fetching clip ${i + 1}: ${e.message}`);
+        }
+      }));
+
+      const zipBuffer = zip.toBuffer();
+      const safeTitle = (project.topic || `project_${id}`).replace(/[^a-zA-Zа-яА-Я0-9_\- ]/g, "").trim().slice(0, 40);
+      const zipName = `clips_${safeTitle}_${id}.zip`;
+
+      res.setHeader("Content-Type", "application/zip");
+      res.setHeader("Content-Disposition", `attachment; filename="${encodeURIComponent(zipName)}"`);
+      res.setHeader("Content-Length", zipBuffer.length);
+      res.send(zipBuffer);
+      console.log(`[VideoZip] Sent ZIP (${(zipBuffer.length / 1024 / 1024).toFixed(1)}MB) for project ${id}`);
+    } catch (err: any) {
+      console.error("[VideoZip] Error:", err);
+      res.status(500).json({ message: err.message });
+    }
+  });
+
+  // Download all valid video clips for a Zvezdy project as a ZIP archive
+  app.get("/api/zvezdy/projects/:id/download-videos-zip", async (req, res) => {
+    try {
+      const id = parseInt(req.params.id);
+      if (isNaN(id)) return res.status(400).json({ message: "Invalid ID" });
+      const project = await storage.getZvezdyProject(id);
+      if (!project) return res.status(404).json({ message: "Project not found" });
+
+      const videos: string[] = (project.videos as string[] || []);
+      const validVideos = videos.map((url, i) => ({ url, i }))
+        .filter(({ url }) => url && !url.startsWith("error:") && url.trim() !== "");
+
+      if (validVideos.length === 0) {
+        return res.status(400).json({ message: "Нет готовых видео для скачивания" });
+      }
+
+      const AdmZip = (await import("adm-zip")).default;
+      const zip = new AdmZip();
+
+      console.log(`[VideoZip-Zvezdy] Downloading ${validVideos.length} videos for project ${id}...`);
+
+      await Promise.all(validVideos.map(async ({ url, i }) => {
+        try {
+          const fullUrl = url.startsWith("http") ? url : `${getServerBaseUrl()}${url}`;
+          const resp = await fetch(fullUrl);
+          if (!resp.ok) return;
+          const buffer = Buffer.from(await resp.arrayBuffer());
+          zip.addFile(`clip_${String(i + 1).padStart(2, "0")}.mp4`, buffer);
+        } catch {}
+      }));
+
+      const zipBuffer = zip.toBuffer();
+      const safeTitle = (project.topic || `zvezdy_${id}`).replace(/[^a-zA-Zа-яА-Я0-9_\- ]/g, "").trim().slice(0, 40);
+      res.setHeader("Content-Type", "application/zip");
+      res.setHeader("Content-Disposition", `attachment; filename="${encodeURIComponent(`clips_${safeTitle}_${id}.zip`)}"`);
+      res.setHeader("Content-Length", zipBuffer.length);
+      res.send(zipBuffer);
+    } catch (err: any) {
+      res.status(500).json({ message: err.message });
+    }
+  });
+
   // Create project from user's own voiceover text + audio (no Claude scenario generation)
   app.post("/api/projects/create-from-voiceover", async (req, res) => {
     try {
