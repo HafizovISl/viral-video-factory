@@ -2899,35 +2899,12 @@ function VideosGalleryCollapsible({
   const [manualUrlFrame, setManualUrlFrame] = useState<number | null>(null);
   const [manualUrlInput, setManualUrlInput] = useState("");
   const [manualUrlSaving, setManualUrlSaving] = useState(false);
-  const [downloadingZip, setDownloadingZip] = useState(false);
   const { toast } = useToast();
 
-  const handleDownloadAllVideos = async () => {
+  const handleDownloadAllVideos = () => {
     if (!projectId) return;
-    setDownloadingZip(true);
-    try {
-      const resp = await fetch(`/api/projects/${projectId}/download-videos-zip`);
-      if (!resp.ok) {
-        const err = await resp.json();
-        throw new Error(err.message || "Ошибка скачивания");
-      }
-      const blob = await resp.blob();
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      const disp = resp.headers.get("Content-Disposition") || "";
-      const match = disp.match(/filename="?([^"]+)"?/);
-      a.download = match ? decodeURIComponent(match[1]) : `clips_${projectId}.zip`;
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      URL.revokeObjectURL(url);
-      toast({ title: "ZIP скачан", description: `${validCount} клипов в архиве` });
-    } catch (err: any) {
-      toast({ title: "Ошибка скачивания", description: err.message, variant: "destructive" });
-    } finally {
-      setDownloadingZip(false);
-    }
+    window.location.href = `/api/projects/${projectId}/download-videos-zip`;
+    toast({ title: "Скачивание началось", description: `ZIP с ${validCount} клипами` });
   };
 
   const handleSetVideoUrl = async (frameIndex: number) => {
@@ -3053,13 +3030,12 @@ function VideosGalleryCollapsible({
         {validCount > 0 && (
           <button
             onClick={handleDownloadAllVideos}
-            disabled={downloadingZip}
-            className="flex items-center gap-1.5 text-xs text-primary hover:text-primary/80 disabled:opacity-50 transition-colors"
+            className="flex items-center gap-1.5 text-xs text-primary hover:text-primary/80 transition-colors"
             data-testid="button-download-all-videos"
             title={`Скачать все ${validCount} клипов ZIP-архивом`}
           >
-            {downloadingZip ? <Loader2 className="h-3 w-3 animate-spin" /> : <Download className="h-3 w-3" />}
-            {downloadingZip ? "Готовлю архив..." : `Скачать все (${validCount})`}
+            <Download className="h-3 w-3" />
+            {`Скачать все (${validCount})`}
           </button>
         )}
       </div>
