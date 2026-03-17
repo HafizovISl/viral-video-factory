@@ -4455,15 +4455,17 @@ ${frameDescriptions.map((f: any) => `Кадр ${f.frameNumber} (${f.duration.toF
             currentStep: "Микширование звуковых эффектов с видео...",
           });
 
-          let videoPath = project.finalVideo;
-          const isGcsPath = !videoPath.startsWith("/tmp/") && !videoPath.startsWith("/");
-          if (isGcsPath) {
+          let videoPath = project.finalVideo!;
+          const isLocalTmp = videoPath.startsWith("/tmp/") && fs.existsSync(videoPath);
+          if (!isLocalTmp) {
             const tmpVideoPath = path.join(os.tmpdir(), `sfx_input_${projectId}.mp4`);
+            console.log(`[SFX] Downloading video from storage: ${videoPath.slice(0, 80)}...`);
             const signedUrl = await getSignedDownloadUrl(videoPath, 600);
             const videoResponse = await fetch(signedUrl);
-            if (!videoResponse.ok) throw new Error("Failed to download video from storage");
+            if (!videoResponse.ok) throw new Error(`Failed to download video from storage: ${videoResponse.status}`);
             const videoBuffer = Buffer.from(await videoResponse.arrayBuffer());
             fs.writeFileSync(tmpVideoPath, videoBuffer);
+            console.log(`[SFX] Downloaded video: ${(videoBuffer.length / 1024 / 1024).toFixed(1)}MB`);
             videoPath = tmpVideoPath;
           }
 
@@ -4515,7 +4517,7 @@ ${frameDescriptions.map((f: any) => `Кадр ${f.frameNumber} (${f.duration.toF
             try { fs.unlinkSync(sfx.sfxPath); } catch {}
           }
           try { fs.rmdirSync(path.join(os.tmpdir(), `sfx_project_${projectId}`)); } catch {}
-          if (isGcsPath && videoPath.startsWith("/tmp/")) {
+          if (!isLocalTmp && videoPath.startsWith("/tmp/")) {
             try { fs.unlinkSync(videoPath); } catch {}
           }
 
