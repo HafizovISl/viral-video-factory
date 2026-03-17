@@ -2027,28 +2027,56 @@ function AssemblySection({
 
 function SfxSection({ project, projectId }: { project: Project; projectId: number }) {
   const { toast } = useToast();
-  const [generating, setGenerating] = useState(false);
+  const [sfxRunning, setSfxRunning] = useState(false);
   const [sfxVolume, setSfxVolume] = useState(12);
   const sfxData = project.sfxData as any;
   const hasSfx = !!project.sfxVideo;
 
+  const { data: sfxStatus } = useQuery<any>({
+    queryKey: ["/api/production-status", projectId, "sfx"],
+    queryFn: async () => {
+      const res = await fetch(`/api/production-status/${projectId}`);
+      if (!res.ok) return null;
+      return res.json();
+    },
+    enabled: sfxRunning,
+    refetchInterval: sfxRunning ? 2000 : false,
+    refetchIntervalInBackground: true,
+  });
+
+  useEffect(() => {
+    if (sfxRunning && sfxStatus) {
+      if (sfxStatus.progress >= 100 || sfxStatus.error) {
+        setSfxRunning(false);
+        queryClient.invalidateQueries({ queryKey: ["/api/projects", projectId] });
+        if (sfxStatus.error) {
+          toast({ title: "Ошибка SFX", description: sfxStatus.error, variant: "destructive" });
+        } else {
+          toast({ title: "SFX готов!", description: sfxStatus.currentStep || sfxStatus.current_step });
+        }
+      }
+    }
+  }, [sfxStatus, sfxRunning]);
+
   const handleGenerateSfx = async () => {
-    setGenerating(true);
+    setSfxRunning(true);
     try {
       const res = await apiRequest("POST", `/api/projects/${projectId}/generate-sfx`, { volume: sfxVolume / 100 });
       const data = await res.json();
-      if (!data.success) throw new Error(data.message);
-      queryClient.invalidateQueries({ queryKey: ["/api/projects", projectId] });
-      queryClient.invalidateQueries({ queryKey: ["/api/production-status", projectId] });
-      toast({ title: "Генерация SFX запущена!", description: "Claude подберёт звуки, ElevenLabs сгенерирует" });
+      if (!data.success) {
+        setSfxRunning(false);
+        throw new Error(data.message);
+      }
     } catch (err: any) {
+      setSfxRunning(false);
       toast({ title: "Ошибка", description: err.message, variant: "destructive" });
-    } finally {
-      setGenerating(false);
     }
   };
 
   if (!project.finalVideo) return null;
+
+  const sfxProgress = sfxStatus?.progress || 0;
+  const sfxStep = sfxStatus?.currentStep || sfxStatus?.current_step || "";
 
   return (
     <Card className="border-primary/30">
@@ -2067,41 +2095,56 @@ function SfxSection({ project, projectId }: { project: Project; projectId: numbe
           </div>
         </div>
 
-        <div className="border border-dashed border-orange-500/30 rounded-lg p-4 flex flex-col gap-3 bg-orange-500/5">
-          <p className="text-xs text-muted-foreground">
-            Claude анализирует каждый кадр и подбирает звуковой эффект (кипящее масло, шум толпы, ветер и т.д.). ElevenLabs генерирует уникальные звуки. FFmpeg микширует их поверх видео на выбранной громкости.
-          </p>
-          <div className="flex items-center gap-3">
-            <span className="text-xs text-muted-foreground whitespace-nowrap">Громкость SFX:</span>
-            <input
-              type="range"
-              min={5}
-              max={30}
-              value={sfxVolume}
-              onChange={(e) => setSfxVolume(parseInt(e.target.value))}
-              className="flex-1 h-2 accent-orange-500"
-              data-testid="input-sfx-volume"
-            />
-            <span className="text-xs font-mono text-orange-400 w-8">{sfxVolume}%</span>
+        {sfxRunning && (
+          <div className="flex flex-col gap-2 rounded-lg border border-orange-500/30 bg-orange-500/5 p-4">
+            <div className="flex items-center gap-2">
+              <Loader2 className="h-4 w-4 animate-spin text-orange-500" />
+              <span className="text-sm font-medium">{sfxStep || "Запуск генерации SFX..."}</span>
+            </div>
+            <div className="w-full bg-muted rounded-full h-2 overflow-hidden">
+              <div
+                className="bg-orange-500 h-2 rounded-full transition-all duration-500"
+                style={{ width: `${sfxProgress}%` }}
+              />
+            </div>
+            <span className="text-xs text-muted-foreground text-right">{sfxProgress}%</span>
           </div>
-        </div>
+        )}
 
-        <Button
-          onClick={handleGenerateSfx}
-          disabled={generating}
-          variant={hasSfx ? "outline" : "default"}
-          className="w-full"
-          data-testid="button-generate-sfx"
-        >
-          {generating ? (
-            <Loader2 className="h-4 w-4 mr-2 animate-spin" />
-          ) : (
+        {!sfxRunning && (
+          <div className="border border-dashed border-orange-500/30 rounded-lg p-4 flex flex-col gap-3 bg-orange-500/5">
+            <p className="text-xs text-muted-foreground">
+              Claude анализирует каждый кадр и подбирает звуковой эффект (кипящее масло, шум толпы, ветер и т.д.). ElevenLabs генерирует уникальные звуки. FFmpeg микширует их поверх видео на выбранной громкости.
+            </p>
+            <div className="flex items-center gap-3">
+              <span className="text-xs text-muted-foreground whitespace-nowrap">Громкость SFX:</span>
+              <input
+                type="range"
+                min={5}
+                max={30}
+                value={sfxVolume}
+                onChange={(e) => setSfxVolume(parseInt(e.target.value))}
+                className="flex-1 h-2 accent-orange-500"
+                data-testid="input-sfx-volume"
+              />
+              <span className="text-xs font-mono text-orange-400 w-8">{sfxVolume}%</span>
+            </div>
+          </div>
+        )}
+
+        {!sfxRunning && (
+          <Button
+            onClick={handleGenerateSfx}
+            variant={hasSfx ? "outline" : "default"}
+            className="w-full"
+            data-testid="button-generate-sfx"
+          >
             <Volume2 className="h-4 w-4 mr-2" />
-          )}
-          {hasSfx ? "Перегенерировать SFX" : "Добавить звуковые эффекты"}
-        </Button>
+            {hasSfx ? "Перегенерировать SFX" : "Добавить звуковые эффекты"}
+          </Button>
+        )}
 
-        {hasSfx && (
+        {hasSfx && !sfxRunning && (
           <div className="flex flex-col gap-2">
             <div className="flex items-center gap-2 text-sm text-green-400">
               <CheckCircle2 className="h-4 w-4" />
