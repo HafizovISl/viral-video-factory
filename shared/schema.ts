@@ -14,6 +14,8 @@ export const projects = pgTable("projects", {
   audio: text("audio"),
   finalVideo: text("final_video"),
   subtitledVideo: text("subtitled_video"),
+  sfxVideo: text("sfx_video"),
+  sfxData: jsonb("sfx_data"),
   totalScenes: integer("total_scenes").default(0),
   totalDuration: integer("total_duration").default(0),
   imageGenerator: text("image_generator").default("nano_banana"),

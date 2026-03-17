@@ -40,6 +40,7 @@ import {
   Newspaper,
   Clapperboard,
   Trash2,
+  Volume2,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -2024,6 +2025,119 @@ function AssemblySection({
   );
 }
 
+function SfxSection({ project, projectId }: { project: Project; projectId: number }) {
+  const { toast } = useToast();
+  const [generating, setGenerating] = useState(false);
+  const [sfxVolume, setSfxVolume] = useState(12);
+  const sfxData = project.sfxData as any;
+  const hasSfx = !!project.sfxVideo;
+
+  const handleGenerateSfx = async () => {
+    setGenerating(true);
+    try {
+      const res = await apiRequest("POST", `/api/projects/${projectId}/generate-sfx`, { volume: sfxVolume / 100 });
+      const data = await res.json();
+      if (!data.success) throw new Error(data.message);
+      queryClient.invalidateQueries({ queryKey: ["/api/projects", projectId] });
+      queryClient.invalidateQueries({ queryKey: ["/api/production-status", projectId] });
+      toast({ title: "Генерация SFX запущена!", description: "Claude подберёт звуки, ElevenLabs сгенерирует" });
+    } catch (err: any) {
+      toast({ title: "Ошибка", description: err.message, variant: "destructive" });
+    } finally {
+      setGenerating(false);
+    }
+  };
+
+  if (!project.finalVideo) return null;
+
+  return (
+    <Card className="border-primary/30">
+      <CardContent className="p-6 flex flex-col gap-4">
+        <div className="flex items-center gap-3">
+          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-orange-500/20">
+            <Volume2 className="h-5 w-5 text-orange-500" />
+          </div>
+          <div>
+            <h2 className="text-lg font-bold" data-testid="text-sfx-step">
+              Звуковые эффекты (SFX)
+            </h2>
+            <p className="text-sm text-muted-foreground">
+              AI подберёт атмосферные звуки для каждого кадра
+            </p>
+          </div>
+        </div>
+
+        <div className="border border-dashed border-orange-500/30 rounded-lg p-4 flex flex-col gap-3 bg-orange-500/5">
+          <p className="text-xs text-muted-foreground">
+            Claude анализирует каждый кадр и подбирает звуковой эффект (кипящее масло, шум толпы, ветер и т.д.). ElevenLabs генерирует уникальные звуки. FFmpeg микширует их поверх видео на выбранной громкости.
+          </p>
+          <div className="flex items-center gap-3">
+            <span className="text-xs text-muted-foreground whitespace-nowrap">Громкость SFX:</span>
+            <input
+              type="range"
+              min={5}
+              max={30}
+              value={sfxVolume}
+              onChange={(e) => setSfxVolume(parseInt(e.target.value))}
+              className="flex-1 h-2 accent-orange-500"
+              data-testid="input-sfx-volume"
+            />
+            <span className="text-xs font-mono text-orange-400 w-8">{sfxVolume}%</span>
+          </div>
+        </div>
+
+        <Button
+          onClick={handleGenerateSfx}
+          disabled={generating}
+          variant={hasSfx ? "outline" : "default"}
+          className="w-full"
+          data-testid="button-generate-sfx"
+        >
+          {generating ? (
+            <Loader2 className="h-4 w-4 mr-2 animate-spin" />
+          ) : (
+            <Volume2 className="h-4 w-4 mr-2" />
+          )}
+          {hasSfx ? "Перегенерировать SFX" : "Добавить звуковые эффекты"}
+        </Button>
+
+        {hasSfx && (
+          <div className="flex flex-col gap-2">
+            <div className="flex items-center gap-2 text-sm text-green-400">
+              <CheckCircle2 className="h-4 w-4" />
+              <span>SFX готов! {sfxData?.totalEffects || "?"} эффектов добавлено</span>
+            </div>
+            <a
+              href={`/api/projects/${projectId}/download-sfx`}
+              data-testid="button-download-sfx"
+            >
+              <Button variant="outline" className="w-full">
+                <Download className="h-4 w-4 mr-2" />
+                Скачать видео с SFX
+              </Button>
+            </a>
+            {sfxData?.descriptions && (
+              <details className="text-xs">
+                <summary className="cursor-pointer text-muted-foreground hover:text-foreground">
+                  Список эффектов ({sfxData.descriptions.length})
+                </summary>
+                <div className="mt-2 max-h-48 overflow-y-auto rounded border border-border p-2 space-y-1">
+                  {sfxData.descriptions.map((d: any, i: number) => (
+                    <div key={i} className="flex gap-2">
+                      <span className="text-primary font-mono">#{d.frameNumber}</span>
+                      <span className="text-muted-foreground">{d.sfx_prompt}</span>
+                    </div>
+                  ))}
+                </div>
+              </details>
+            )}
+          </div>
+        )}
+      </CardContent>
+    </Card>
+  );
+}
+
 function CompletedSection({
   project,
   scenesCount,
@@ -2172,6 +2286,8 @@ function CompletedSection({
           </CardContent>
         </Card>
       )}
+
+      <SfxSection project={project} projectId={projectId} />
 
       <Card>
         <CardContent className="p-6 flex flex-col gap-4">

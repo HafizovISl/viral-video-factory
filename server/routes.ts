@@ -32,6 +32,8 @@ import ffmpeg from "fluent-ffmpeg";
 import { uploadVideoToStorage, getSignedDownloadUrl, videoExistsInStorage } from "./video-storage";
 import { uploadNbStyleImage, deleteNbStyleImage, streamNbStyleImage, downloadNbStyleImageAsBuffer, downloadNbStyleImageAsDataUrl, getNbStylePublicGcsUrl, tryMakeNbStylePublic, uploadProjectImage, streamProjectImage, uploadProjectVideo, streamProjectVideo, getProjectImagePublicGcsUrl, ensureProjectImagePublic, uploadProjectAudio, downloadProjectAudio, streamProjectAudio } from "./nb-image-storage";
 import os from "os";
+import { generateSoundEffect, generateAllSfx, buildSfxMixCommand, type SfxFrameDescription } from "./elevenlabs-sfx";
+import { execFile } from "child_process";
 
 const cancelledProjects = new Set<number>();
 const runningStroykaAssembles = new Map<number, any>(); // projectId → fluent-ffmpeg command
@@ -4334,6 +4336,226 @@ Output: ONE paragraph, 2-4 sentences, English only. Be SPECIFIC — name the act
       name: style.name,
     }));
     res.json(styles);
+  });
+
+  app.post("/api/projects/:id/generate-sfx", async (req, res) => {
+    try {
+      const projectId = parseInt(req.params.id);
+      if (isNaN(projectId)) return res.status(400).json({ message: "Invalid project ID" });
+
+      const project = await storage.getProject(projectId);
+      if (!project) return res.status(404).json({ message: "Project not found" });
+      if (!project.finalVideo) return res.status(400).json({ message: "Сначала соберите видео (финальная склейка)" });
+      if (!project.timings) return res.status(400).json({ message: "Нет таймингов" });
+
+      if (!process.env.ELEVENLABS_API_KEY) {
+        return res.status(400).json({ message: "ELEVENLABS_API_KEY not configured" });
+      }
+
+      const sfxVolume = parseFloat(req.body.volume || "0.12");
+      const timings = project.timings as any;
+      const frames = timings.frames || [];
+      const scenario = project.scenario as any;
+      const topic = scenario?.topic || project.topic;
+
+      await storage.updateProductionStatus(projectId, {
+        status: "assembling",
+        progress: 5,
+        currentStep: "Claude анализирует кадры для звуковых эффектов...",
+        error: null,
+      });
+
+      res.json({ success: true, message: "SFX generation started" });
+
+      (async () => {
+        try {
+          const frameDescriptions = frames.map((f: any, i: number) => {
+            const nextFrame = frames[i + 1];
+            const end = nextFrame ? nextFrame.start : (f.end + 1.5);
+            return {
+              frameNumber: f.frameNumber,
+              text: f.text,
+              imagePrompt: f.image_prompt || "",
+              start: f.start,
+              end: end,
+              duration: Math.max(0.5, end - f.start),
+            };
+          });
+
+          const claudePrompt = `Ты — саунд-дизайнер для коротких вирусных видео. Тебе дали список кадров из ролика про "${topic}".
+
+Для КАЖДОГО кадра создай короткое описание звукового эффекта (SFX) на АНГЛИЙСКОМ. Этот промпт пойдёт в ElevenLabs Sound Effects API.
+
+ПРАВИЛА:
+1. SFX должен ТОЧНО соответствовать визуальному содержанию кадра
+2. Описание 5-15 слов, конкретное и атмосферное
+3. НЕ используй музыку — только звуковые эффекты и атмосферу
+4. Примеры хороших описаний:
+   - Сковородка с маслом: "hot oil sizzling and crackling in a frying pan"
+   - Вода из трубы: "water gushing and splashing from a large industrial pipe"
+   - Толпа: "distant crowd murmuring in a large hall"
+   - Лаборатория: "eerie laboratory ambient with quiet electronic hum"
+   - Документы/бумаги: "papers rustling and shuffling on wooden desk"
+   - Завод: "industrial factory ambient noise with distant machinery"
+   - Ветер/природа: "cold wind howling through empty field"
+
+КАДРЫ:
+${frameDescriptions.map((f: any) => `Кадр ${f.frameNumber} (${f.duration.toFixed(1)}с): Текст: "${f.text}" | Визуал: "${f.imagePrompt.slice(0, 120)}"`).join("\n")}
+
+Верни JSON массив, ТОЛЬКО JSON:
+[{"frameNumber": 1, "sfx_prompt": "...описание звука на английском..."}, ...]
+
+Количество элементов = ${frameDescriptions.length}.`;
+
+          const anthropic = new Anthropic();
+          const claudeResponse = await anthropic.messages.create({
+            model: "claude-haiku-4-5",
+            max_tokens: 4000,
+            messages: [{ role: "user", content: claudePrompt }],
+          });
+
+          const claudeText = (claudeResponse.content.find((b: any) => b.type === "text") as any)?.text || "[]";
+          const jsonMatch = claudeText.match(/\[[\s\S]*\]/);
+          if (!jsonMatch) throw new Error("Claude не вернул JSON с описаниями звуков");
+
+          const sfxDescriptions = JSON.parse(jsonMatch[0]) as Array<{ frameNumber: number; sfx_prompt: string }>;
+          console.log(`[SFX] Claude generated ${sfxDescriptions.length} SFX descriptions`);
+
+          await storage.updateProductionStatus(projectId, {
+            progress: 15,
+            currentStep: `Генерация ${sfxDescriptions.length} звуковых эффектов через ElevenLabs...`,
+          });
+
+          const sfxFrames: SfxFrameDescription[] = sfxDescriptions.map((desc) => {
+            const frameInfo = frameDescriptions.find((f: any) => f.frameNumber === desc.frameNumber);
+            return {
+              frameNumber: desc.frameNumber,
+              sfxPrompt: desc.sfx_prompt,
+              duration: frameInfo?.duration || 3,
+              start: frameInfo?.start || 0,
+              end: frameInfo?.end || 3,
+            };
+          });
+
+          const sfxFiles = await generateAllSfx(sfxFrames, projectId, (done, total) => {
+            const progress = 15 + Math.round((done / total) * 60);
+            storage.updateProductionStatus(projectId, {
+              progress,
+              currentStep: `Сгенерировано ${done}/${total} звуковых эффектов...`,
+            });
+          });
+
+          if (sfxFiles.length === 0) {
+            throw new Error("Не удалось сгенерировать ни одного звукового эффекта");
+          }
+
+          console.log(`[SFX] Generated ${sfxFiles.length}/${sfxFrames.length} SFX files`);
+
+          await storage.updateProductionStatus(projectId, {
+            progress: 80,
+            currentStep: "Микширование звуковых эффектов с видео...",
+          });
+
+          let videoPath = project.finalVideo;
+          const isGcsPath = !videoPath.startsWith("/tmp/") && !videoPath.startsWith("/");
+          if (isGcsPath) {
+            const tmpVideoPath = path.join(os.tmpdir(), `sfx_input_${projectId}.mp4`);
+            const signedUrl = await getSignedDownloadUrl(videoPath, 600);
+            const videoResponse = await fetch(signedUrl);
+            if (!videoResponse.ok) throw new Error("Failed to download video from storage");
+            const videoBuffer = Buffer.from(await videoResponse.arrayBuffer());
+            fs.writeFileSync(tmpVideoPath, videoBuffer);
+            videoPath = tmpVideoPath;
+          }
+
+          const outputPath = path.join(os.tmpdir(), `sfx_final_${projectId}.mp4`);
+          const { cmd, args } = buildSfxMixCommand(videoPath, sfxFiles, outputPath, sfxVolume);
+
+          await new Promise<void>((resolve, reject) => {
+            console.log(`[SFX] Running: ${cmd} ${args.slice(0, 5).join(" ")}...`);
+            execFile(cmd, args, { maxBuffer: 50 * 1024 * 1024 }, (error, stdout, stderr) => {
+              if (error) {
+                console.error(`[SFX] FFmpeg error: ${stderr}`);
+                reject(new Error(`FFmpeg SFX mix failed: ${error.message}`));
+              } else {
+                console.log(`[SFX] FFmpeg mix completed: ${outputPath}`);
+                resolve();
+              }
+            });
+          });
+
+          if (!fs.existsSync(outputPath)) {
+            throw new Error("SFX output file not found after FFmpeg");
+          }
+
+          let sfxVideoPath = outputPath;
+          try {
+            const storageKey = `videos/project_${projectId}/sfx_video.mp4`;
+            const gcsUrl = await uploadVideoToStorage(outputPath, storageKey);
+            sfxVideoPath = gcsUrl || outputPath;
+            console.log(`[SFX] Uploaded to storage: ${sfxVideoPath}`);
+          } catch (uploadErr: any) {
+            console.warn(`[SFX] Storage upload failed, using local: ${uploadErr.message}`);
+          }
+
+          const sfxData = {
+            generatedAt: new Date().toISOString(),
+            volume: sfxVolume,
+            totalEffects: sfxFiles.length,
+            descriptions: sfxDescriptions,
+          };
+
+          await storage.updateProject(projectId, { sfxVideo: sfxVideoPath, sfxData });
+          await storage.updateProductionStatus(projectId, {
+            status: "completed",
+            progress: 100,
+            currentStep: `SFX готов! ${sfxFiles.length} звуковых эффектов добавлено.`,
+          });
+
+          for (const sfx of sfxFiles) {
+            try { fs.unlinkSync(sfx.sfxPath); } catch {}
+          }
+          try { fs.rmdirSync(path.join(os.tmpdir(), `sfx_project_${projectId}`)); } catch {}
+          if (isGcsPath && videoPath.startsWith("/tmp/")) {
+            try { fs.unlinkSync(videoPath); } catch {}
+          }
+
+        } catch (err: any) {
+          console.error(`[SFX] Error for project ${projectId}:`, err);
+          await storage.updateProductionStatus(projectId, {
+            status: "completed",
+            progress: 100,
+            currentStep: "SFX: ошибка",
+            error: err.message,
+          });
+        }
+      })();
+
+    } catch (error: any) {
+      console.error("[SFX] Route error:", error);
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  app.get("/api/projects/:id/download-sfx", async (req, res) => {
+    try {
+      const projectId = parseInt(req.params.id);
+      if (isNaN(projectId)) return res.status(400).json({ message: "Invalid project ID" });
+      const project = await storage.getProject(projectId);
+      if (!project || !project.sfxVideo) return res.status(404).json({ message: "SFX видео не найдено" });
+
+      const isLocalPath = project.sfxVideo.startsWith("/tmp/");
+      if (!isLocalPath) {
+        const signedUrl = await getSignedDownloadUrl(project.sfxVideo, 1800);
+        return res.redirect(signedUrl);
+      }
+      if (!fs.existsSync(project.sfxVideo)) {
+        return res.status(404).json({ message: "SFX файл не найден на диске" });
+      }
+      res.download(project.sfxVideo, `sfx_video_${projectId}.mp4`);
+    } catch (error: any) {
+      res.status(500).json({ message: error.message });
+    }
   });
 
   app.post("/api/add-subtitles", videoUpload.single("video"), async (req, res) => {

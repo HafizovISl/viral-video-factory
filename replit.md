@@ -59,5 +59,6 @@ The project aims to simplify and automate the creation of engaging, high-quality
     -   **Nano Banana**: For text-to-image generation (`nano-banana-2` model, 9:16, 1K resolution).
     -   **Midjourney**: For high-quality image generation (`mj_txt2img`, version 7, with sref support).
     -   **Grok Imagine**: For video animation from images (`grok-imagine/image-to-video` model, 6s, 720p, 20 tokens vs Seedance's 60 tokens).
--   **FFmpeg**: Open-source multimedia framework used for all video assembly, trimming, concatenation, audio overlay, and subtitle burning tasks.
+-   **ElevenLabs Sound Effects API**: For AI-generated sound effects per frame (sizzling oil, water, crowd noise, etc.). Module: `server/elevenlabs-sfx.ts`. Route: `POST /api/projects/:id/generate-sfx`. DB fields: `sfx_video`, `sfx_data`. Volume adjustable (5-30%, default 12%). Claude Haiku picks SFX descriptions, ElevenLabs generates audio, FFmpeg mixes with `amix` filter using `adelay` per frame timing.
+-   **FFmpeg**: Open-source multimedia framework used for all video assembly, trimming, concatenation, audio overlay, SFX mixing, and subtitle burning tasks.
 -   **PostgreSQL**: Relational database for persistent storage of project data, production status, sref presets, and NB style presets.
