@@ -12,10 +12,15 @@ export interface SfxFrameDescription {
   end: number;
 }
 
+async function sleep(ms: number) {
+  return new Promise(resolve => setTimeout(resolve, ms));
+}
+
 export async function generateSoundEffect(
   prompt: string,
   durationSeconds: number,
-  outputPath: string
+  outputPath: string,
+  maxRetries: number = 3
 ): Promise<string> {
   const apiKey = process.env.ELEVENLABS_API_KEY;
   if (!apiKey) {
@@ -24,31 +29,50 @@ export async function generateSoundEffect(
 
   const safeDuration = Math.max(0.5, Math.min(durationSeconds, 22));
 
-  console.log(`[ElevenLabs SFX] Generating: "${prompt.slice(0, 60)}..." (${safeDuration}s)`);
+  for (let attempt = 1; attempt <= maxRetries; attempt++) {
+    console.log(`[ElevenLabs SFX] Generating (attempt ${attempt}): "${prompt.slice(0, 60)}..." (${safeDuration}s)`);
 
-  const response = await fetch(ELEVENLABS_API_URL, {
-    method: "POST",
-    headers: {
-      "xi-api-key": apiKey,
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify({
-      text: prompt,
-      duration_seconds: safeDuration,
-      prompt_influence: 0.5,
-    }),
-  });
+    const response = await fetch(ELEVENLABS_API_URL, {
+      method: "POST",
+      headers: {
+        "xi-api-key": apiKey,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        text: prompt,
+        duration_seconds: safeDuration,
+        prompt_influence: 0.5,
+      }),
+    });
 
-  if (!response.ok) {
-    const errorText = await response.text();
-    throw new Error(`ElevenLabs SFX error ${response.status}: ${errorText}`);
+    if (response.status === 429) {
+      const waitSec = attempt * 5;
+      console.warn(`[ElevenLabs SFX] Rate limited, waiting ${waitSec}s before retry...`);
+      await sleep(waitSec * 1000);
+      continue;
+    }
+
+    if (!response.ok) {
+      const errorText = await response.text();
+      if (attempt < maxRetries) {
+        console.warn(`[ElevenLabs SFX] Error ${response.status}, retrying in ${attempt * 2}s...`);
+        await sleep(attempt * 2000);
+        continue;
+      }
+      throw new Error(`ElevenLabs SFX error ${response.status}: ${errorText}`);
+    }
+
+    const arrayBuffer = await response.arrayBuffer();
+    const buffer = Buffer.from(arrayBuffer);
+    if (buffer.length < 100) {
+      throw new Error(`ElevenLabs returned empty/tiny response (${buffer.length} bytes)`);
+    }
+    fs.writeFileSync(outputPath, buffer);
+    console.log(`[ElevenLabs SFX] Saved: ${outputPath} (${(buffer.length / 1024).toFixed(1)}KB)`);
+    return outputPath;
   }
 
-  const arrayBuffer = await response.arrayBuffer();
-  const buffer = Buffer.from(arrayBuffer);
-  fs.writeFileSync(outputPath, buffer);
-  console.log(`[ElevenLabs SFX] Saved: ${outputPath} (${(buffer.length / 1024).toFixed(1)}KB)`);
-  return outputPath;
+  throw new Error(`ElevenLabs SFX failed after ${maxRetries} retries`);
 }
 
 export async function generateAllSfx(
@@ -62,32 +86,26 @@ export async function generateAllSfx(
   }
 
   const results: Array<{ frameNumber: number; sfxPath: string; start: number; duration: number }> = [];
-  const CONCURRENCY = 3;
 
-  for (let i = 0; i < frames.length; i += CONCURRENCY) {
-    const batch = frames.slice(i, i + CONCURRENCY);
-    const batchResults = await Promise.all(
-      batch.map(async (frame) => {
-        const outputPath = path.join(sfxDir, `sfx_frame_${frame.frameNumber}.mp3`);
-        try {
-          await generateSoundEffect(frame.sfxPrompt, frame.duration, outputPath);
-          return {
-            frameNumber: frame.frameNumber,
-            sfxPath: outputPath,
-            start: frame.start,
-            duration: frame.duration,
-          };
-        } catch (err: any) {
-          console.error(`[ElevenLabs SFX] Frame ${frame.frameNumber} failed: ${err.message}`);
-          return null;
-        }
-      })
-    );
-    for (const r of batchResults) {
-      if (r) results.push(r);
+  for (let i = 0; i < frames.length; i++) {
+    const frame = frames[i];
+    const outputPath = path.join(sfxDir, `sfx_frame_${frame.frameNumber}.mp3`);
+    try {
+      await generateSoundEffect(frame.sfxPrompt, frame.duration, outputPath);
+      results.push({
+        frameNumber: frame.frameNumber,
+        sfxPath: outputPath,
+        start: frame.start,
+        duration: frame.duration,
+      });
+    } catch (err: any) {
+      console.error(`[ElevenLabs SFX] Frame ${frame.frameNumber} failed after retries: ${err.message}`);
     }
     if (onProgress) {
-      onProgress(Math.min(i + CONCURRENCY, frames.length), frames.length);
+      onProgress(i + 1, frames.length);
+    }
+    if (i < frames.length - 1) {
+      await sleep(500);
     }
   }
 
@@ -125,7 +143,7 @@ export function buildSfxMixCommand(
     mixInputs += `[sfx${i}]`;
   }
   const totalInputs = validSfx.length + 1;
-  filterParts.push(`${mixInputs}amix=inputs=${totalInputs}:duration=first:dropout_transition=0[aout]`);
+  filterParts.push(`${mixInputs}amix=inputs=${totalInputs}:duration=first:dropout_transition=0:normalize=0[aout]`);
 
   const filterComplex = filterParts.join(";");
 
