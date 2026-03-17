@@ -4407,7 +4407,6 @@ ${frameDescriptions.map((f: any) => `Кадр ${f.frameNumber} (${f.duration.toF
 
 Количество элементов = ${frameDescriptions.length}.`;
 
-          const anthropic = new Anthropic();
           const claudeResponse = await anthropic.messages.create({
             model: "claude-haiku-4-5",
             max_tokens: 4000,
