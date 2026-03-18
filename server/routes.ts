@@ -4341,6 +4341,7 @@ Output: ONE paragraph, 2-4 sentences, English only. Be SPECIFIC — name the act
   app.post("/api/projects/:id/generate-sfx", async (req, res) => {
     try {
       const projectId = parseInt(req.params.id);
+      console.log(`[SFX] Starting SFX generation for project ${projectId}`);
       if (isNaN(projectId)) return res.status(400).json({ message: "Invalid project ID" });
 
       const project = await storage.getProject(projectId);

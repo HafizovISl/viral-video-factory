@@ -2029,6 +2029,7 @@ function SfxSection({ project, projectId }: { project: Project; projectId: numbe
   const { toast } = useToast();
   const [sfxRunning, setSfxRunning] = useState(false);
   const [sfxVolume, setSfxVolume] = useState(12);
+  const [sfxStartedAt, setSfxStartedAt] = useState(0);
   const sfxData = project.sfxData as any;
   const hasSfx = !!project.sfxVideo;
 
@@ -2046,6 +2047,9 @@ function SfxSection({ project, projectId }: { project: Project; projectId: numbe
 
   useEffect(() => {
     if (sfxRunning && sfxStatus) {
+      const elapsed = Date.now() - sfxStartedAt;
+      if (elapsed < 3000) return;
+
       if (sfxStatus.progress >= 100 || sfxStatus.error) {
         setSfxRunning(false);
         queryClient.invalidateQueries({ queryKey: ["/api/projects", projectId] });
@@ -2056,9 +2060,10 @@ function SfxSection({ project, projectId }: { project: Project; projectId: numbe
         }
       }
     }
-  }, [sfxStatus, sfxRunning]);
+  }, [sfxStatus, sfxRunning, sfxStartedAt]);
 
   const handleGenerateSfx = async () => {
+    setSfxStartedAt(Date.now());
     setSfxRunning(true);
     try {
       const res = await apiRequest("POST", `/api/projects/${projectId}/generate-sfx`, { volume: sfxVolume / 100 });
