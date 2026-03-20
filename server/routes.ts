@@ -8091,8 +8091,8 @@ async function assembleVideoProcess(
     });
     console.log(`[Assembly] Audio duration: ${audioDuration.toFixed(2)}s (ffprobe)`);
 
-    // Video covers slightly beyond audio so the last word isn't clipped
-    const totalDuration = audioDuration + 0.5;
+    // Video covers beyond audio so the last word isn't clipped
+    const totalDuration = audioDuration + 1.5;
 
     // Download all videos in parallel first (deduplicate looped URLs)
     const uniqueUrlsToDownload = new Map<string, string>(); // url → downloadPath
@@ -8341,7 +8341,7 @@ async function assembleVideoProcess(
     const finalPath = path.join(outputDir, "final_video.mp4");
 
     const globalFadeIn = 0.7;
-    const globalFadeOut = Math.max(0, totalDuration - 0.7);
+    const globalFadeOut = Math.max(0, audioDuration);
     const videoPostFilter = `fade=in:st=0:d=${globalFadeIn},fade=out:st=${globalFadeOut.toFixed(2)}:d=0.7,vignette=angle=PI/5`;
 
     await storage.updateProductionStatus(projectId, { progress: 83, currentStep: "Наложение аудио и финальная обработка..." });
@@ -8374,7 +8374,7 @@ async function assembleVideoProcess(
           .input(combinedPath)
           .input(audioPath)
           .outputOptions([
-            "-filter_complex", `[0:v]${videoPostFilter}[outv];[0:a]volume=0.5[amb];[1:a]volume=1.0[vo];[amb][vo]amix=inputs=2:duration=shortest:dropout_transition=1[outa]`,
+            "-filter_complex", `[0:v]${videoPostFilter}[outv];[0:a]volume=0.5[amb];[1:a]volume=1.0[vo];[amb][vo]amix=inputs=2:duration=first:dropout_transition=1[outa]`,
             "-map", "[outv]",
             "-map", "[outa]",
             "-c:v", "libx264",
@@ -8382,7 +8382,7 @@ async function assembleVideoProcess(
             "-crf", "23",
             "-c:a", "aac",
             "-b:a", "192k",
-            "-t", audioDuration.toFixed(3),
+            "-t", (audioDuration + 0.5).toFixed(3),
             "-movflags", "+faststart",
           ])
           .output(finalPath)
@@ -8403,7 +8403,7 @@ async function assembleVideoProcess(
             "-crf", "23",
             "-c:a", "aac",
             "-b:a", "192k",
-            "-t", audioDuration.toFixed(3),
+            "-t", (audioDuration + 0.5).toFixed(3),
             "-map", "0:v:0",
             "-map", "1:a:0",
             "-movflags", "+faststart",
@@ -9874,7 +9874,7 @@ async function assembleZvezdyVideoProcess(projectId: number, audioPathArg: strin
       });
     });
     console.log(`[ZvezdyAssemble] Audio duration: ${audioDuration.toFixed(2)}s`);
-    const totalDuration = audioDuration + 0.5;
+    const totalDuration = audioDuration + 1.5;
 
     // Fallback: build uniform frames from video array when no timing data
     if (needsFallbackFrames) {
@@ -10077,7 +10077,7 @@ async function assembleZvezdyVideoProcess(projectId: number, audioPathArg: strin
     // Final pass: fade-in/out + vignette + audio mix
     const finalPath = path.join(tempDir, "final.mp4");
     const globalFadeIn = 0.7;
-    const globalFadeOut = Math.max(0, totalDuration - 0.7);
+    const globalFadeOut = Math.max(0, audioDuration);
     const videoPostFilter = `fade=in:st=0:d=${globalFadeIn},fade=out:st=${globalFadeOut.toFixed(2)}:d=0.7,vignette=angle=PI/5`;
     await storage.updateZvezdyProductionStatus(projectId, { progress: 83, currentStep: "Наложение аудио и финальная обработка..." });
 
@@ -10096,11 +10096,11 @@ async function assembleZvezdyVideoProcess(projectId: number, audioPathArg: strin
       await runFfmpegWithTimeout(
         ffmpeg().input(combinedPath).input(audioPath)
           .outputOptions([
-            "-filter_complex", `[0:v]${videoPostFilter}[outv];[0:a]volume=0.5[amb];[1:a]volume=1.0[vo];[amb][vo]amix=inputs=2:duration=shortest:dropout_transition=1[outa]`,
+            "-filter_complex", `[0:v]${videoPostFilter}[outv];[0:a]volume=0.5[amb];[1:a]volume=1.0[vo];[amb][vo]amix=inputs=2:duration=first:dropout_transition=1[outa]`,
             "-map", "[outv]", "-map", "[outa]",
             "-c:v", "libx264", "-preset", "ultrafast", "-crf", "23",
             "-c:a", "aac", "-b:a", "192k",
-            "-t", audioDuration.toFixed(3), "-movflags", "+faststart",
+            "-t", (audioDuration + 0.5).toFixed(3), "-movflags", "+faststart",
           ])
           .output(finalPath).on("progress", onProgress),
         10 * 60 * 1000
@@ -10113,7 +10113,7 @@ async function assembleZvezdyVideoProcess(projectId: number, audioPathArg: strin
             "-vf", videoPostFilter,
             "-c:v", "libx264", "-preset", "ultrafast", "-crf", "23",
             "-c:a", "aac", "-b:a", "192k",
-            "-t", audioDuration.toFixed(3),
+            "-t", (audioDuration + 0.5).toFixed(3),
             "-map", "0:v:0", "-map", "1:a:0", "-movflags", "+faststart",
           ])
           .output(finalPath).on("progress", onProgress),
