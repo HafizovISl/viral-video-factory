@@ -65,6 +65,8 @@ export default function ZvezdyProjectDetail() {
   const [uploadingSceneIdx, setUploadingSceneIdx] = useState<number | null>(null);
   const sceneFileInputRef = useRef<HTMLInputElement>(null);
   const [lightboxIdx, setLightboxIdx] = useState<number | null>(null);
+  const [editingFrames, setEditingFrames] = useState(false);
+  const [editedFrames, setEditedFrames] = useState<any[]>([]);
   const handleDownloadAllVideos = () => {
     if (!projectId) return;
     window.location.href = `/api/zvezdy/projects/${projectId}/download-videos-zip`;
@@ -136,6 +138,21 @@ export default function ZvezdyProjectDetail() {
     },
     onSuccess: () => {
       toast({ title: "Тайминги обновлены" });
+      refetchProject();
+      queryClient.invalidateQueries({ queryKey: ["/api/zvezdy/projects", projectId] });
+    },
+    onError: (e: any) => toast({ title: "Ошибка", description: e.message, variant: "destructive" }),
+  });
+
+  const saveFramesMutation = useMutation({
+    mutationFn: async (frames: any[]) => {
+      const res = await apiRequest("PUT", `/api/zvezdy/projects/${projectId}/update-frames`, { frames });
+      return res.json();
+    },
+    onSuccess: () => {
+      toast({ title: "Кадры сохранены" });
+      setEditingFrames(false);
+      setEditedFrames([]);
       refetchProject();
       queryClient.invalidateQueries({ queryKey: ["/api/zvezdy/projects", projectId] });
     },
@@ -767,7 +784,7 @@ export default function ZvezdyProjectDetail() {
                 </div>
               </div>
 
-              {/* Table toggle + reanalyze + replace audio */}
+              {/* Table toggle + reanalyze + edit + replace audio */}
               <div className="flex items-center gap-3 flex-wrap">
                 <input ref={timingsAudioRef} type="file" accept="audio/*" className="hidden" onChange={e => setTimingsAudioFile(e.target.files?.[0] || null)} />
                 <button
@@ -782,6 +799,40 @@ export default function ZvezdyProjectDetail() {
                   <Download className="h-4 w-4" />
                   Скачать CSV
                 </a>
+                {!editingFrames ? (
+                  <button
+                    onClick={() => {
+                      setEditedFrames(timingFrames.map((f: any) => ({ ...f })));
+                      setEditingFrames(true);
+                      setShowTimingsTable(true);
+                    }}
+                    className="flex items-center gap-2 text-sm text-muted-foreground hover:text-foreground"
+                    data-testid="button-zvezdy-edit-frames"
+                  >
+                    <Pencil className="h-4 w-4" />
+                    Редактировать кадры
+                  </button>
+                ) : (
+                  <>
+                    <button
+                      onClick={() => saveFramesMutation.mutate(editedFrames)}
+                      disabled={saveFramesMutation.isPending}
+                      className="flex items-center gap-2 text-sm text-green-400 hover:text-green-300 disabled:opacity-40"
+                      data-testid="button-zvezdy-save-frames"
+                    >
+                      <Save className="h-4 w-4" />
+                      {saveFramesMutation.isPending ? "Сохраняю..." : "Сохранить"}
+                    </button>
+                    <button
+                      onClick={() => { setEditingFrames(false); setEditedFrames([]); }}
+                      className="flex items-center gap-2 text-sm text-red-400 hover:text-red-300"
+                      data-testid="button-zvezdy-cancel-edit"
+                    >
+                      <X className="h-4 w-4" />
+                      Отмена
+                    </button>
+                  </>
+                )}
                 <button
                   onClick={() => reanalyzeMutation.mutate()}
                   disabled={reanalyzeMutation.isPending}
@@ -793,8 +844,8 @@ export default function ZvezdyProjectDetail() {
                 </button>
               </div>
 
-              {/* Timings table */}
-              {showTimingsTable && timingFrames.length > 0 && (
+              {/* Timings table — view or edit mode */}
+              {showTimingsTable && timingFrames.length > 0 && !editingFrames && (
                 <Card>
                   <CardContent className="p-4 overflow-x-auto">
                     <table className="w-full text-xs">
@@ -819,6 +870,97 @@ export default function ZvezdyProjectDetail() {
                         ))}
                       </tbody>
                     </table>
+                  </CardContent>
+                </Card>
+              )}
+
+              {/* Edit mode table */}
+              {showTimingsTable && editingFrames && editedFrames.length > 0 && (
+                <Card className="border-primary/30">
+                  <CardContent className="p-4 space-y-3">
+                    <div className="flex items-center gap-2 text-xs text-muted-foreground mb-2">
+                      <Pencil className="h-3 w-3" />
+                      <span>Редактирование кадров — измени текст, объедини или раздели кадры</span>
+                    </div>
+                    <div className="space-y-2">
+                      {editedFrames.map((frame: any, i: number) => (
+                        <div key={i} className="flex items-start gap-2 group">
+                          <span className="text-xs font-mono text-muted-foreground mt-2 w-5 shrink-0">{i + 1}</span>
+                          <span className="text-xs font-mono text-muted-foreground mt-2 w-12 shrink-0">{frame.duration?.toFixed(1)}с</span>
+                          <textarea
+                            value={frame.text}
+                            onChange={(e) => {
+                              const updated = [...editedFrames];
+                              updated[i] = { ...updated[i], text: e.target.value };
+                              setEditedFrames(updated);
+                            }}
+                            className="flex-1 bg-muted/30 border border-border rounded px-2 py-1 text-xs resize-none min-h-[36px]"
+                            rows={1}
+                            data-testid={`input-frame-text-${i}`}
+                          />
+                          <div className="flex flex-col gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
+                            {i < editedFrames.length - 1 && (
+                              <button
+                                onClick={() => {
+                                  const updated = [...editedFrames];
+                                  const merged = {
+                                    ...updated[i],
+                                    text: updated[i].text + " " + updated[i + 1].text,
+                                    end: updated[i + 1].end,
+                                    duration: parseFloat(((updated[i + 1].end || 0) - (updated[i].start || 0)).toFixed(2)),
+                                  };
+                                  updated.splice(i, 2, merged);
+                                  setEditedFrames(updated);
+                                }}
+                                className="text-[10px] text-amber-400 hover:text-amber-300 whitespace-nowrap"
+                                title="Объединить со следующим"
+                                data-testid={`button-merge-frame-${i}`}
+                              >
+                                ↓ Склеить
+                              </button>
+                            )}
+                            {frame.text.includes(",") || frame.text.includes(".") || frame.text.includes("—") ? (
+                              <button
+                                onClick={() => {
+                                  const txt = frame.text;
+                                  const splitMatch = txt.match(/^(.+?[,.:;—–])\s+(.+)$/);
+                                  if (!splitMatch) return;
+                                  const [, part1, part2] = splitMatch;
+                                  const ratio = part1.split(/\s+/).length / txt.split(/\s+/).length;
+                                  const midTime = (frame.start || 0) + (frame.duration || 0) * ratio;
+                                  const updated = [...editedFrames];
+                                  const f1 = { ...frame, text: part1, end: parseFloat(midTime.toFixed(2)), duration: parseFloat((midTime - (frame.start || 0)).toFixed(2)) };
+                                  const f2 = { ...frame, text: part2, start: parseFloat(midTime.toFixed(2)), duration: parseFloat(((frame.end || 0) - midTime).toFixed(2)) };
+                                  updated.splice(i, 1, f1, f2);
+                                  setEditedFrames(updated);
+                                }}
+                                className="text-[10px] text-blue-400 hover:text-blue-300 whitespace-nowrap"
+                                title="Разделить на два кадра"
+                                data-testid={`button-split-frame-${i}`}
+                              >
+                                ✂ Разрезать
+                              </button>
+                            ) : null}
+                            {editedFrames.length > 2 && (
+                              <button
+                                onClick={() => {
+                                  const updated = editedFrames.filter((_: any, fi: number) => fi !== i);
+                                  setEditedFrames(updated);
+                                }}
+                                className="text-[10px] text-red-400 hover:text-red-300 whitespace-nowrap"
+                                title="Удалить кадр"
+                                data-testid={`button-delete-frame-${i}`}
+                              >
+                                ✕ Удалить
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                    <div className="text-xs text-muted-foreground">
+                      {editedFrames.length} кадров | Сред. длина: {(editedFrames.reduce((s: number, f: any) => s + (f.duration || 0), 0) / editedFrames.length).toFixed(1)}с
+                    </div>
                   </CardContent>
                 </Card>
               )}

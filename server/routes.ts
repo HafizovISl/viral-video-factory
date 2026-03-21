@@ -6966,31 +6966,109 @@ ${project!.celebritySlug ? `Wikipedia: ${project!.celebritySlug}` : ""}
           duration: scene.duration || 5,
         }));
       } else {
-        // No scenario: split transcript into sentences at punctuation boundaries
-        console.log(`[ZvezdyTimings] No scenario — building frames directly from transcript sentences`);
-        const rawFrames: any[] = [];
-        let sentenceWords: typeof words = [];
-        for (let wi = 0; wi < words.length; wi++) {
-          sentenceWords.push(words[wi]);
-          const isLast = wi === words.length - 1;
-          const endsPunctuation = /[.!?—…]$/.test((words[wi].word || "").trim());
-          if ((endsPunctuation || isLast) && sentenceWords.length > 0) {
-            const text = sentenceWords.map(w => w.word).join(" ").trim();
-            if (text.length > 2) {
+        // No scenario: use Claude AI to split text into visual scenes
+        const fullText = scenario?.voiceover_script || scenario?.scenes?.[0]?.voiceover_text || words.map(w => w.word).join(" ");
+        console.log(`[ZvezdyTimings] No scenario — using Claude to split text into visual scenes`);
+
+        const claudeSplitResp = await anthropic.messages.create({
+          model: "claude-haiku-4-5",
+          max_tokens: 4000,
+          messages: [{
+            role: "user",
+            content: `Ты — режиссёр документального видео о знаменитости. Твоя задача — разбить текст озвучки на КАДРЫ (фреймы) для видео.
+
+ТЕКСТ:
+"${fullText}"
+
+ПРАВИЛА РАЗБИВКИ:
+1. Каждый кадр = ОДНА визуальная сцена. Если предложение описывает ДВА разных образа — раздели на 2 кадра.
+2. Идеальная длительность кадра: 3-5 секунд озвучки (примерно 5-12 слов).
+3. Максимум 6 секунд на кадр. Если фраза длиннее — разбей по смысловой паузе.
+4. Минимум 1.5 секунды на кадр (минимум 3 слова).
+5. Каждый кадр должен иметь ЗАКОНЧЕННЫЙ смысловой фрагмент — не обрывай на полуслове.
+6. Разбивай ТАМ, ГДЕ МЕНЯЕТСЯ ВИЗУАЛЬНЫЙ ОБРАЗ:
+   - "отсутствие BTS обошлось бюджету дороже," → один кадр (экономика/графики)
+   - "чем затяжной экономический кризис." → другой кадр (кризис/пустые улицы)
+   - "А возвращение этих семерых из армии" → кадр (солдаты/аэропорт)
+   - "заставило Сеул мобилизовать тысячи полицейских" → кадр (полиция/толпа)
+
+ФОРМАТ ОТВЕТА — JSON массив строк (каждая строка = текст одного кадра):
+["текст кадра 1", "текст кадра 2", ...]
+
+ВАЖНО: Верни ТОЛЬКО JSON массив, без markdown, без объяснений. Начни с [.`,
+          }],
+        });
+
+        const claudeText = claudeSplitResp.content.filter((b: any) => b.type === "text").map((b: any) => b.text).join("").trim();
+        let claudeFrameTexts: string[] = [];
+        try {
+          const jsonMatch = claudeText.match(/\[[\s\S]*\]/);
+          if (jsonMatch) claudeFrameTexts = JSON.parse(jsonMatch[0]);
+        } catch (parseErr: any) {
+          console.warn(`[ZvezdyTimings] Claude split parse failed: ${parseErr.message}, falling back to punctuation split`);
+        }
+
+        if (claudeFrameTexts.length >= 3) {
+          console.log(`[ZvezdyTimings] Claude split: ${claudeFrameTexts.length} frames`);
+
+          // Map Claude's text chunks to word-level timings
+          const rawFrames: any[] = [];
+          let wordIdx = 0;
+          for (let ci = 0; ci < claudeFrameTexts.length; ci++) {
+            const chunkText = claudeFrameTexts[ci].trim();
+            if (!chunkText) continue;
+
+            // Count words in this chunk to find the matching word range
+            const chunkWordCount = chunkText.split(/\s+/).filter(Boolean).length;
+            const startWordIdx = wordIdx;
+            const endWordIdx = Math.min(wordIdx + chunkWordCount - 1, words.length - 1);
+
+            // For last chunk, take all remaining words
+            const actualEndIdx = ci === claudeFrameTexts.length - 1 ? words.length - 1 : endWordIdx;
+
+            if (startWordIdx < words.length) {
+              const frameStart = words[startWordIdx].start;
+              const frameEnd = words[Math.min(actualEndIdx, words.length - 1)].end;
               rawFrames.push({
                 frameNumber: rawFrames.length + 1,
-                text,
+                text: chunkText,
                 image_prompt: "",
                 animation_prompt: "",
-                start: parseFloat(sentenceWords[0].start.toFixed(2)),
-                end: parseFloat(sentenceWords[sentenceWords.length - 1].end.toFixed(2)),
-                duration: parseFloat((sentenceWords[sentenceWords.length - 1].end - sentenceWords[0].start).toFixed(2)),
+                start: parseFloat(frameStart.toFixed(2)),
+                end: parseFloat(frameEnd.toFixed(2)),
+                duration: parseFloat((frameEnd - frameStart).toFixed(2)),
               });
             }
-            sentenceWords = [];
+            wordIdx = actualEndIdx + 1;
           }
+          frames = rawFrames;
+        } else {
+          // Fallback: split by punctuation
+          console.log(`[ZvezdyTimings] Claude split failed (${claudeFrameTexts.length} chunks), falling back to punctuation`);
+          const rawFrames: any[] = [];
+          let sentenceWords: typeof words = [];
+          for (let wi = 0; wi < words.length; wi++) {
+            sentenceWords.push(words[wi]);
+            const isLast = wi === words.length - 1;
+            const endsPunctuation = /[.!?—…]$/.test((words[wi].word || "").trim());
+            if ((endsPunctuation || isLast) && sentenceWords.length > 0) {
+              const text = sentenceWords.map(w => w.word).join(" ").trim();
+              if (text.length > 2) {
+                rawFrames.push({
+                  frameNumber: rawFrames.length + 1,
+                  text,
+                  image_prompt: "",
+                  animation_prompt: "",
+                  start: parseFloat(sentenceWords[0].start.toFixed(2)),
+                  end: parseFloat(sentenceWords[sentenceWords.length - 1].end.toFixed(2)),
+                  duration: parseFloat((sentenceWords[sentenceWords.length - 1].end - sentenceWords[0].start).toFixed(2)),
+                });
+              }
+              sentenceWords = [];
+            }
+          }
+          frames = rawFrames;
         }
-        frames = rawFrames;
       }
 
       // ─────────────────────────────────────────────────────────────────────
