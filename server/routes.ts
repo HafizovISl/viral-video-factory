@@ -10157,7 +10157,7 @@ async function assembleZvezdyVideoProcess(projectId: number, audioPathArg: strin
     console.log(`[ZvezdyAssemble] Project ${projectId}: ${frames.length} timing frames, ${videoUrls.length} videos, audio=${audioPath}`);
 
     const SOURCE_VIDEO_DURATION = 8.0; // Seedance videos are 8s
-    const ANTICIPATORY = 0.0;
+    const ANTICIPATORY = 0.3; // Cut 0.3s before next audio phrase for natural pacing
     const MIN_SEGMENT = 1.0;
     const MERGE_THRESHOLD = 0.8;
     const OUTPUT_FPS = 30;
