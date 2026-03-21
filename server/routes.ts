@@ -6989,7 +6989,7 @@ Output: ONE paragraph, 2-4 sentences, English only. Name actual elements you see
       const id = parseInt(req.params.id);
       const project = await storage.getZvezdyProject(id);
       if (!project) return res.status(404).json({ message: "Проект не найден" });
-      if (!project.videos || (project.videos as string[]).filter(v => v && v.startsWith("http")).length === 0) {
+      if (!project.videos || (project.videos as string[]).filter(v => v && (v.startsWith("http") || v.startsWith("/api/")) && !v.startsWith("error:")).length === 0) {
         return res.status(400).json({ message: "Сначала сгенерируйте видео клипы" });
       }
 
