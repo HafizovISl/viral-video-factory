@@ -6827,7 +6827,14 @@ Output: ONE paragraph, 2-4 sentences, English only. Name actual elements you see
       }
       if (project.status === "videos_generating") return res.status(409).json({ message: "Анимация видео уже запущена" });
 
-      await storage.updateZvezdyProject(id, { status: "videos_generating" });
+      const forceRegenerate = req.body?.forceRegenerate === true;
+      const totalImages = (project.images as string[]).length;
+      const updateData: any = { status: "videos_generating" };
+      if (forceRegenerate) {
+        updateData.videos = new Array(totalImages).fill("");
+        updateData.videoTaskIds = new Array(totalImages).fill("");
+      }
+      await storage.updateZvezdyProject(id, updateData);
       const existing = await storage.getZvezdyProductionStatus(id);
       const statusData = {
         status: "generating_videos",
@@ -10006,12 +10013,14 @@ async function generateZvezdyVideosProcess(projectId: number) {
         if (hasFramePrompts && timingFrames[i]?.animation_prompt) animPrompt = timingFrames[i].animation_prompt;
         else if (allScenes[i]?.animation_prompt) animPrompt = allScenes[i].animation_prompt;
         validPairs.push({ imageUrl: imgUrl, animationPrompt: animPrompt, index: i });
+      } else {
+        console.warn(`[ZvezdyVideos] Skipping image ${i}: url="${imgUrl}" (empty/error)`);
       }
     }
 
     const totalVideos = validPairs.length;
     const videoDuration = 6;
-    console.log(`[ZvezdyVideos] Animating ${totalVideos} clips`);
+    console.log(`[ZvezdyVideos] Total images: ${totalImages}, valid pairs: ${totalVideos}, timingFrames: ${timingFrames.length}, scenes: ${allScenes.length}`);
 
     await storage.updateZvezdyProductionStatus(projectId, {
       currentStep: `Анимация видео (0/${totalVideos})...`,

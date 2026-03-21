@@ -210,8 +210,8 @@ export default function ZvezdyProjectDetail() {
   });
 
   const generateVideosMutation = useMutation({
-    mutationFn: async () => {
-      const res = await apiRequest("POST", `/api/zvezdy/projects/${projectId}/generate-videos`);
+    mutationFn: async (forceRegenerate?: boolean) => {
+      const res = await apiRequest("POST", `/api/zvezdy/projects/${projectId}/generate-videos`, { forceRegenerate: forceRegenerate || false });
       return res.json();
     },
     onSuccess: () => {
@@ -1429,7 +1429,7 @@ export default function ZvezdyProjectDetail() {
               <span className="text-sm font-medium">Анимация клипов</span>
             </div>
             <Button
-              onClick={() => generateVideosMutation.mutate()}
+              onClick={() => generateVideosMutation.mutate(hasVideos ? true : false)}
               disabled={generateVideosMutation.isPending || isGenerating || !hasImages}
               size="sm"
               data-testid="button-zvezdy-generate-videos"
