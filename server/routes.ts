@@ -6983,6 +6983,148 @@ Output: ONE paragraph, 2-4 sentences, English only. Name actual elements you see
     } catch (e: any) { res.status(500).json({ message: e.message }); }
   });
 
+  // POST reassemble-quick: re-analyze audio timings + assemble with existing clips (no clip regeneration)
+  app.post("/api/zvezdy/projects/:id/reassemble-quick", upload.single("audio"), async (req, res) => {
+    try {
+      const id = parseInt(req.params.id);
+      const project = await storage.getZvezdyProject(id);
+      if (!project) return res.status(404).json({ message: "Проект не найден" });
+      if (!project.videos || (project.videos as string[]).filter(v => v && v.startsWith("http")).length === 0) {
+        return res.status(400).json({ message: "Сначала сгенерируйте видео клипы" });
+      }
+
+      let audioPath = "";
+      if (req.file) {
+        const ext = path.extname(req.file.originalname) || ".mp3";
+        const uploadsDir = path.join(process.cwd(), "uploads");
+        if (!fs.existsSync(uploadsDir)) fs.mkdirSync(uploadsDir, { recursive: true });
+        const localFilename = `zvezdy_${id}_audio${ext}`;
+        const newPath = path.join(uploadsDir, localFilename);
+        fs.copyFileSync(req.file.path, newPath);
+        try { fs.unlinkSync(req.file.path); } catch {}
+        audioPath = newPath;
+        try {
+          const gcsAudioUrl = await uploadProjectAudio(newPath, localFilename);
+          await storage.updateZvezdyProject(id, { audio: gcsAudioUrl });
+          audioPath = gcsAudioUrl;
+        } catch { await storage.updateZvezdyProject(id, { audio: audioPath }); }
+      } else if (project.audio) {
+        audioPath = project.audio;
+      } else {
+        return res.status(400).json({ message: "Загрузите аудио файл" });
+      }
+
+      const existing = await storage.getZvezdyProductionStatus(id);
+      const initStatus = { status: "assembling", progress: 0, currentStep: "Анализ аудио (тайминги)...", error: null, videosDone: false };
+      if (existing) await storage.updateZvezdyProductionStatus(id, initStatus);
+      else { await storage.createZvezdyProductionStatus({ projectId: id, status: "assembling" }); await storage.updateZvezdyProductionStatus(id, initStatus); }
+      await storage.updateZvezdyProject(id, { status: "assembling" });
+
+      // Background: analyze timings → assemble
+      (async () => {
+        try {
+          if (!process.env.ASSEMBLYAI_API_KEY) throw new Error("ASSEMBLYAI_API_KEY not configured");
+
+          // Resolve audio to local path for AssemblyAI upload
+          let localAudioForAnalysis = audioPath;
+          if (audioPath.startsWith("/api/project-audio/")) {
+            const audioFilename = audioPath.replace("/api/project-audio/", "");
+            const tempAudioPath = path.join("/tmp", `zvezdy_rq_${id}_${Date.now()}.mp3`);
+            await downloadProjectAudio(audioFilename, tempAudioPath);
+            localAudioForAnalysis = tempAudioPath;
+          }
+
+          // Upload to AssemblyAI
+          const audioBuffer = fs.readFileSync(localAudioForAnalysis);
+          const uploadRes = await fetch("https://api.assemblyai.com/v2/upload", {
+            method: "POST", headers: { authorization: process.env.ASSEMBLYAI_API_KEY }, body: audioBuffer,
+          });
+          if (!uploadRes.ok) throw new Error(`AssemblyAI upload failed: ${uploadRes.status}`);
+          const { upload_url } = await uploadRes.json() as any;
+
+          // Create transcript job
+          const transcriptRes = await fetch("https://api.assemblyai.com/v2/transcript", {
+            method: "POST",
+            headers: { authorization: process.env.ASSEMBLYAI_API_KEY, "content-type": "application/json" },
+            body: JSON.stringify({ audio_url: upload_url, language_code: "ru", speech_models: ["universal-2"] }),
+          });
+          if (!transcriptRes.ok) throw new Error(`AssemblyAI transcript create failed: ${transcriptRes.status}`);
+          const { id: transcriptId } = await transcriptRes.json() as any;
+
+          // Poll until done
+          await storage.updateZvezdyProductionStatus(id, { progress: 10, currentStep: "Транскрибирование аудио..." });
+          const deadline = Date.now() + 10 * 60 * 1000;
+          let transcriptData: any = null;
+          while (Date.now() < deadline) {
+            await new Promise(r => setTimeout(r, 3000));
+            const pollRes = await fetch(`https://api.assemblyai.com/v2/transcript/${transcriptId}`, {
+              headers: { authorization: process.env.ASSEMBLYAI_API_KEY },
+            });
+            const data = await pollRes.json() as any;
+            if (data.status === "completed") { transcriptData = data; break; }
+            if (data.status === "error") throw new Error(`AssemblyAI error: ${data.error}`);
+          }
+          if (!transcriptData) throw new Error("AssemblyAI timeout");
+
+          const words = (transcriptData.words || []).map((w: any) => ({
+            word: w.text, start: w.start / 1000, end: w.end / 1000,
+          }));
+          const totalDuration = words.length > 0 ? words[words.length - 1].end : 0;
+
+          await storage.updateZvezdyProductionStatus(id, { progress: 25, currentStep: "Обновление таймингов кадров..." });
+
+          // Re-use current frame structure but re-calculate timings from new audio
+          const currentProject = await storage.getZvezdyProject(id);
+          const currentTimings = currentProject?.timings as any;
+          let frames = currentTimings?.frames || [];
+
+          if (frames.length === 0) {
+            // No existing frames — build uniform distribution based on clip count
+            const videoCount = (currentProject?.videos as string[]).filter(v => v && v.startsWith("http")).length;
+            const segDur = totalDuration / videoCount;
+            frames = Array.from({ length: videoCount }, (_, i) => ({
+              frameNumber: i + 1, text: "", start: i * segDur, end: Math.min((i + 1) * segDur, totalDuration), duration: segDur,
+            }));
+          } else {
+            // Re-map existing frames to new audio using proportional distribution
+            const nWords = words.length;
+            const totalWordCount = frames.reduce((s: number, f: any) => s + Math.max(f.text?.trim().split(/\s+/).filter(Boolean).length || 1, 1), 0);
+            let cumWords = 0;
+            for (const frame of frames) {
+              const wc = Math.max(frame.text?.trim().split(/\s+/).filter(Boolean).length || 1, 1);
+              const startProp = cumWords / totalWordCount;
+              const endProp = (cumWords + wc) / totalWordCount;
+              cumWords += wc;
+              const wStart = Math.min(Math.floor(startProp * nWords), nWords - 1);
+              const wEnd = Math.min(Math.floor(endProp * nWords) - 1, nWords - 1);
+              frame.start = parseFloat((words[wStart]?.start ?? (startProp * totalDuration)).toFixed(2));
+              frame.end = parseFloat((words[Math.max(wEnd, wStart)]?.end ?? (endProp * totalDuration)).toFixed(2));
+              frame.duration = parseFloat((frame.end - frame.start).toFixed(2));
+            }
+            // Fix durations using neighbour starts
+            for (let fi = 0; fi < frames.length; fi++) {
+              const nextStart = fi + 1 < frames.length ? frames[fi + 1].start : totalDuration;
+              frames[fi].duration = Math.max(nextStart - frames[fi].start, 1.0);
+            }
+          }
+
+          const timingsData = { ...currentTimings, frames, frameCount: frames.length, totalDuration, words };
+          await storage.updateZvezdyProject(id, { timings: timingsData });
+          await storage.updateZvezdyProductionStatus(id, { progress: 35, currentStep: `Тайминги обновлены (${frames.length} кадров). Запуск сборки...` });
+
+          // Now assemble with existing clips and updated timings
+          await assembleZvezdyVideoProcess(id, audioPath);
+        } catch (err: any) {
+          console.error("[ZvezdyReassemble] Error:", err);
+          await storage.updateZvezdyProject(id, { status: "error" });
+          await storage.updateZvezdyProductionStatus(id, { status: "failed", error: err.message, currentStep: "Ошибка пересборки" });
+        }
+      })();
+
+      res.json({ success: true, message: "Пересборка запущена" });
+    } catch (e: any) { res.status(500).json({ message: e.message }); }
+  });
+
   // POST generate AssemblyAI timings for zvezdy audio
   app.post("/api/zvezdy/projects/:id/generate-timings", upload.single("audio"), async (req, res) => {
     try {

@@ -48,9 +48,11 @@ export default function ZvezdyProjectDetail() {
   const queryClient = useQueryClient();
   const timingsAudioRef = useRef<HTMLInputElement>(null);
   const assembleAudioRef = useRef<HTMLInputElement>(null);
+  const reassembleAudioRef = useRef<HTMLInputElement>(null);
   const photoUploadRef = useRef<HTMLInputElement>(null);
   const [timingsAudioFile, setTimingsAudioFile] = useState<File | null>(null);
   const [assembleAudioFile, setAssembleAudioFile] = useState<File | null>(null);
+  const [reassembleAudioFile, setReassembleAudioFile] = useState<File | null>(null);
   const [scenarioExpanded, setScenarioExpanded] = useState(false);
   const [timingsExpanded, setTimingsExpanded] = useState(false);
   const [showPrompts, setShowPrompts] = useState(false);
@@ -271,6 +273,28 @@ export default function ZvezdyProjectDetail() {
     },
     onSuccess: () => {
       toast({ title: "Сборка видео начата" });
+      refetchProject();
+    },
+    onError: (e: any) => toast({ title: "Ошибка", description: e.message, variant: "destructive" }),
+  });
+
+  const reassembleQuickMutation = useMutation({
+    mutationFn: async () => {
+      const formData = new FormData();
+      if (reassembleAudioFile) formData.append("audio", reassembleAudioFile);
+      const res = await fetch(`/api/zvezdy/projects/${projectId}/reassemble-quick`, {
+        method: "POST",
+        body: formData,
+      });
+      if (!res.ok) {
+        const err = await res.json();
+        throw new Error(err.message || "Ошибка пересборки");
+      }
+      return res.json();
+    },
+    onSuccess: () => {
+      toast({ title: "Пересборка запущена", description: "Анализ таймингов + сборка без перегенерации клипов" });
+      setReassembleAudioFile(null);
       refetchProject();
     },
     onError: (e: any) => toast({ title: "Ошибка", description: e.message, variant: "destructive" }),
@@ -1578,6 +1602,52 @@ export default function ZvezdyProjectDetail() {
           </div>
         </CardContent>
       </Card>
+
+      {/* Quick Reassemble: available when clips are ready, lets user re-analyze + reassemble without regenerating clips */}
+      {hasVideos && (
+        <Card className="border-border/60 border-dashed">
+          <CardContent className="p-4">
+            <div className="flex items-center gap-2 mb-3">
+              <RefreshCw className="h-4 w-4 text-muted-foreground" />
+              <div>
+                <span className="text-sm font-medium text-muted-foreground">Пересобрать видео</span>
+                <p className="text-xs text-muted-foreground">Анализ таймингов + сборка без перегенерации {videos.filter(isValidUrl).length} клипов</p>
+              </div>
+            </div>
+            <div className="flex items-center gap-2 flex-wrap">
+              <input
+                ref={reassembleAudioRef}
+                type="file"
+                accept="audio/*"
+                className="hidden"
+                onChange={e => setReassembleAudioFile(e.target.files?.[0] || null)}
+              />
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => reassembleAudioRef.current?.click()}
+                data-testid="button-zvezdy-reassemble-select-audio"
+              >
+                <Music className="h-3.5 w-3.5 mr-1.5" />
+                {reassembleAudioFile ? reassembleAudioFile.name : hasAudioSaved ? "Заменить аудио (опционально)" : "Выбрать аудио (MP3)"}
+              </Button>
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => reassembleQuickMutation.mutate()}
+                disabled={reassembleQuickMutation.isPending || isGenerating || (!hasAudioSaved && !reassembleAudioFile)}
+                data-testid="button-zvezdy-reassemble-quick"
+              >
+                {reassembleQuickMutation.isPending ? (
+                  <><Loader2 className="h-3 w-3 mr-1.5 animate-spin" />Пересобираю...</>
+                ) : (
+                  <><RefreshCw className="h-3 w-3 mr-1.5" />Пересобрать</>
+                )}
+              </Button>
+            </div>
+          </CardContent>
+        </Card>
+      )}
 
       {/* Final Video */}
       {project.finalVideo && (
