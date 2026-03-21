@@ -39,6 +39,7 @@ const stroykaItems = [
 
 const zvezdyItems = [
   { title: "Новый проект", url: "/zvezdy/new", icon: Plus, testId: "nav-zvezdy-new-project" },
+  { title: "Своя идея", url: "/zvezdy/new-idea", icon: Lightbulb, testId: "nav-zvezdy-new-idea" },
   { title: "Проекты", url: "/zvezdy", icon: FolderOpen, testId: "nav-zvezdy-projects" },
 ];
 

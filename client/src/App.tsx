@@ -23,6 +23,7 @@ import StroykaProjectDetail from "@/pages/stroyka-project-detail";
 import ZvezdyDashboard from "@/pages/zvezdy-dashboard";
 import ZvezdyNewProject from "@/pages/zvezdy-new-project";
 import ZvezdyProjectDetail from "@/pages/zvezdy-project-detail";
+import ZvezdyNewIdea from "@/pages/zvezdy-new-idea";
 
 function Router() {
   return (
@@ -42,6 +43,7 @@ function Router() {
       <Route path="/stroyka/project/:id" component={StroykaProjectDetail} />
       <Route path="/zvezdy" component={ZvezdyDashboard} />
       <Route path="/zvezdy/new" component={ZvezdyNewProject} />
+      <Route path="/zvezdy/new-idea" component={ZvezdyNewIdea} />
       <Route path="/zvezdy/project/:id" component={ZvezdyProjectDetail} />
       <Route component={NotFound} />
     </Switch>

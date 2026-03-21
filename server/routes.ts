@@ -4,7 +4,7 @@ import { createServer, type Server } from "http";
 import { storage } from "./storage";
 import Anthropic from "@anthropic-ai/sdk";
 import { CLAUDE_MASTER_SYSTEM_PROMPT } from "./claude-prompt";
-import { getFramePromptsSystemPrompt } from "./frame-prompts";
+import { getFramePromptsSystemPrompt, getZvezdyFramePromptsSystemPrompt } from "./frame-prompts";
 import { scenarioSchema } from "@shared/schema";
 import { z } from "zod";
 import {
@@ -7089,11 +7089,8 @@ ${project!.celebritySlug ? `Wikipedia: ${project!.celebritySlug}` : ""}
 
       const topic = project.topic || scenario?.topic || "Hollywood celebrity documentary";
       const celebrity = project.celebrityName || "Celebrity";
-      const visualStyle = "cinematic documentary photography, realistic 4K HDR, dramatic lighting, photographic";
-      const colorAccent = "deep shadows, warm highlights, cinematic color grading";
       const characterDesc = `${celebrity} — see appearance from face reference image`;
 
-      // Analyze NB style if selected
       let nbStyleAnalysis: string | null = null;
       if (project.selectedNbStyleId) {
         try {
@@ -7119,10 +7116,10 @@ ${project!.celebritySlug ? `Wikipedia: ${project!.celebritySlug}` : ""}
         } catch (e: any) { console.warn(`[ZvezdyFramePrompts] NB style analysis failed: ${e.message}`); }
       }
 
-      const systemPrompt = getFramePromptsSystemPrompt(topic, visualStyle, colorAccent, characterDesc, nbStyleAnalysis);
+      const systemPrompt = getZvezdyFramePromptsSystemPrompt(topic, celebrity, characterDesc, nbStyleAnalysis);
 
-      const SHOT_ROTATION = ["extreme_close_up", "medium", "wide", "close_up", "detail", "medium", "extreme_wide", "close_up", "overhead", "medium", "detail", "wide", "pov", "close_up", "extreme_close_up", "medium", "wide", "detail", "medium", "close_up"];
-      const SUBJECT_ROTATION = ["character_face", "environment", "object", "character_action", "crowd", "architecture", "character_face", "nature_element", "object", "character_action", "environment", "symbolic", "character_face", "object", "crowd", "character_action", "architecture", "character_face", "environment", "detail"];
+      const SHOT_ROTATION = ["wide", "medium", "close_up", "extreme_close_up", "detail", "medium", "extreme_wide", "close_up", "medium", "detail", "wide", "close_up", "extreme_close_up", "medium", "wide", "detail", "medium", "close_up", "extreme_wide", "close_up"];
+      const SUBJECT_ROTATION = ["environment", "character_action", "object", "character_face", "crowd", "architecture", "character_face", "nature_element", "object", "character_action", "environment", "symbolic", "character_face", "object", "crowd", "character_action", "architecture", "character_face", "environment", "detail"];
 
       const shotPlan = frameTexts.map((f: any, i: number) => ({
         frameNumber: f.frameNumber,
@@ -7305,6 +7302,55 @@ ${extracted.celebrity_slug ? `Wikipedia: ${extracted.celebrity_slug}` : ""}
     } catch (error: any) {
       console.error("[ZvezdyFromIdea] Error:", error);
       res.status(500).json({ message: error.message });
+    }
+  });
+
+  app.post("/api/zvezdy/create-from-voiceover", async (req, res) => {
+    try {
+      const { title, voiceover_text, celebrityName } = req.body;
+      if (!title || !voiceover_text) {
+        return res.status(400).json({ success: false, message: "Нужны заголовок и текст озвучки" });
+      }
+
+      let celebrityPhotoUrl: string | undefined;
+      let celebritySlug: string | undefined;
+      if (celebrityName) {
+        const slugCandidate = celebrityName.trim().toLowerCase().replace(/\s+/g, "_");
+        celebritySlug = slugCandidate;
+        try {
+          const wikiRes = await fetch(`https://en.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(slugCandidate)}`);
+          if (wikiRes.ok) {
+            const wikiData = await wikiRes.json() as any;
+            const rawPhotoUrl = wikiData?.thumbnail?.source || wikiData?.originalimage?.source || null;
+            if (rawPhotoUrl) celebrityPhotoUrl = buildCelebrityProxyUrl(rawPhotoUrl);
+          }
+        } catch (e: any) { console.warn(`[ZvezdyFromVoiceover] Wikipedia photo fetch failed: ${e.message}`); }
+      }
+
+      const project = await storage.createZvezdyProject({
+        topic: title.trim(),
+        celebrityName: celebrityName?.trim() || null,
+        celebritySlug: celebritySlug || null,
+        celebrityPhotoUrl: celebrityPhotoUrl || null,
+        imageGenerator: "nano_banana",
+        status: "scenario_ready",
+      });
+
+      const scenario = {
+        title: title.trim(),
+        total_scenes: 1,
+        scenes: [{ scene_number: 1, voiceover_text: voiceover_text.trim(), section: "main", duration: 0 }],
+        structure: "custom",
+        voiceover_script: voiceover_text.trim(),
+      };
+
+      await storage.updateZvezdyProject(project.id, { scenario });
+
+      console.log(`[ZvezdyFromVoiceover] Created project ${project.id}: "${title.trim()}", celebrity: ${celebrityName || "none"}`);
+      return res.json({ success: true, projectId: project.id });
+    } catch (err: any) {
+      console.error("[ZvezdyFromVoiceover] Error:", err);
+      return res.status(500).json({ success: false, message: err.message });
     }
   });
 
