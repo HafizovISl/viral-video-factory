@@ -6687,6 +6687,135 @@ ${project!.celebritySlug ? `Wikipedia: ${project!.celebritySlug}` : ""}
     }
   });
 
+  app.post("/api/zvezdy/projects/:id/analyze-images", async (req, res) => {
+    try {
+      const id = parseInt(req.params.id);
+      const project = await storage.getZvezdyProject(id);
+      if (!project) return res.status(404).json({ message: "Проект не найден" });
+
+      const images = (project.images as string[]) || [];
+      const timings = project.timings as any;
+      const frames = timings?.frames || [];
+      const scenario = project.scenario as any;
+      const scenes = scenario?.scenes || [];
+
+      const frameSource = frames.length > 0 ? frames : scenes;
+      if (images.length === 0 || frameSource.length === 0) {
+        return res.status(400).json({ message: "Нужны изображения и кадры/сценарий" });
+      }
+
+      const VISION_SYSTEM = `You are a cinematic animation director for documentary celebrity videos. You analyze a still image and write ONE vivid, specific Seedance 1.5 prompt (4 seconds, 9:16 vertical, 720p).
+
+STEP 1 — Identify scene type from the image, then pick the BEST camera movement:
+
+ARCHITECTURE / STRUCTURES / CITYSCAPE:
+→ "slow crane shot rising upward along the [structure], revealing its full height against the sky"
+→ "slow pull back reveal, showing the [building/skyline] in its grand environment"
+
+DRAMATIC LANDSCAPE / SKY / WIDE SHOT:
+→ "slow sweeping camera drift [left/right], volumetric light rays cutting through [clouds/haze/city lights]"
+
+CLOSE-UP FACE / PORTRAIT:
+→ "slow cinematic push in toward the face, subtle emotional intensity"
+→ "parallax drift: camera slides [left/right] while background shifts slightly opposite"
+
+CROWD / CONCERT / MASSES:
+→ "slow push in through the scene, foreground figures static, distant crowd barely stirring in atmospheric haze"
+→ "slow camera orbit [left/right] around the focal point"
+
+HANDS / CLOSE-UP OBJECTS / ARTIFACTS:
+→ "slow dolly forward revealing texture detail, parallax depth between foreground and background"
+
+INTERIOR / ROOMS:
+→ "slow camera drift [left/right], dust motes floating in light shafts"
+
+STEP 2 — Add 1-2 scene-appropriate atmospheric effects:
+- Concert/stage: "stage light beams sweeping slowly, lens flare glowing"
+- Urban/city: "neon reflections on wet surfaces, distant traffic light bokeh"
+- Intimate: "warm light pulsing softly, dust motes in beam"
+- Epic: "atmospheric haze, volumetric light cutting through"
+
+STEP 3 — MANDATORY safety checks:
+- LAMP/LANTERN: add "light source rigidly fixed, NO swinging"
+- CHARACTER with OPEN MOUTH: add "mouth completely sealed, NO lip movement"
+- HANDS near OBJECTS: add "objects fixed in space, NO tracking hands"
+
+FORBIDDEN (causes Seedance artifacts):
+- fast pan, rapid zoom, walking/running people
+- swinging objects, morphing, mouth movement
+- text overlays, title cards
+
+Always end with: "ambient environmental sounds only, NO speech, 9:16 vertical cinematic format, 4 seconds"
+
+Output: ONE paragraph, 2-4 sentences, English only. Name actual elements you see.`;
+
+      console.log(`[ZvezdyVision] Starting analysis for ${Math.min(images.length, frameSource.length)} frames, project ${id}`);
+
+      const BATCH_SIZE = 3;
+      const updatedFrames = frameSource.map((f: any) => ({ ...f }));
+
+      for (let i = 0; i < Math.min(images.length, updatedFrames.length); i += BATCH_SIZE) {
+        const batchPromises: Promise<void>[] = [];
+
+        for (let batchIdx = 0; batchIdx < BATCH_SIZE; batchIdx++) {
+          const frameIdx = i + batchIdx;
+          if (frameIdx >= updatedFrames.length || frameIdx >= images.length) break;
+
+          const imageUrl = images[frameIdx];
+          if (!imageUrl || imageUrl.startsWith("error:")) continue;
+
+          batchPromises.push((async () => {
+            try {
+              const resolvedImageUrl = imageUrl.startsWith("http") ? imageUrl : `${getServerBaseUrl()}${imageUrl}`;
+              const imgFetch = await fetch(resolvedImageUrl);
+              if (!imgFetch.ok) throw new Error(`Failed to fetch image: ${imgFetch.status}`);
+              const imgBuffer = await imgFetch.arrayBuffer();
+              const base64Data = Buffer.from(imgBuffer).toString("base64");
+              const mediaType = (imgFetch.headers.get("content-type") || "image/png").split(";")[0].trim() as "image/jpeg" | "image/png" | "image/gif" | "image/webp";
+
+              const response = await anthropic.messages.create({
+                model: "claude-haiku-4-5",
+                max_tokens: 400,
+                system: VISION_SYSTEM,
+                messages: [{
+                  role: "user",
+                  content: [
+                    { type: "image", source: { type: "base64", media_type: mediaType, data: base64Data } },
+                    { type: "text", text: "Analyze this image and write the Seedance animation prompt." },
+                  ],
+                }],
+              });
+
+              const animPrompt = response.content.filter((b: any) => b.type === "text").map((b: any) => b.text).join("").trim();
+              if (animPrompt) {
+                updatedFrames[frameIdx] = { ...updatedFrames[frameIdx], animation_prompt: animPrompt, visionGenerated: true };
+              }
+              console.log(`[ZvezdyVision] Frame ${frameIdx + 1}/${updatedFrames.length}: OK`);
+            } catch (err: any) {
+              console.warn(`[ZvezdyVision] Frame ${frameIdx + 1} failed: ${err.message}`);
+            }
+          })());
+        }
+        await Promise.all(batchPromises);
+      }
+
+      if (frames.length > 0) {
+        const updatedTimings = { ...timings, frames: updatedFrames, visionPromptsGenerated: true };
+        await storage.updateZvezdyProject(id, { timings: updatedTimings });
+      } else {
+        const updatedScenario = { ...scenario, scenes: updatedFrames };
+        await storage.updateZvezdyProject(id, { scenario: updatedScenario });
+      }
+
+      const successCount = updatedFrames.filter((f: any) => f.visionGenerated).length;
+      console.log(`[ZvezdyVision] Done: ${successCount}/${updatedFrames.length} frames updated`);
+      res.json({ success: true, frameCount: successCount });
+    } catch (e: any) {
+      console.error("[ZvezdyVision] Error:", e);
+      res.status(500).json({ message: e.message });
+    }
+  });
+
   // POST generate videos for zvezdy project
   app.post("/api/zvezdy/projects/:id/generate-videos", async (req, res) => {
     try {

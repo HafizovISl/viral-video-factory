@@ -196,6 +196,19 @@ export default function ZvezdyProjectDetail() {
     onError: (e: any) => toast({ title: "Ошибка выбора варианта", description: e.message, variant: "destructive" }),
   });
 
+  const analyzeImagesMutation = useMutation({
+    mutationFn: async () => {
+      const res = await apiRequest("POST", `/api/zvezdy/projects/${projectId}/analyze-images`);
+      return res.json();
+    },
+    onSuccess: (data: any) => {
+      toast({ title: "Анализ завершён", description: `${data.frameCount} кадров обновлены` });
+      refetchProject();
+      queryClient.invalidateQueries({ queryKey: ["/api/zvezdy/projects", projectId] });
+    },
+    onError: (e: any) => toast({ title: "Ошибка анализа", description: e.message, variant: "destructive" }),
+  });
+
   const generateVideosMutation = useMutation({
     mutationFn: async () => {
       const res = await apiRequest("POST", `/api/zvezdy/projects/${projectId}/generate-videos`);
@@ -1365,6 +1378,42 @@ export default function ZvezdyProjectDetail() {
             )}
           </div>
         </div>
+      )}
+
+      {/* Step 2.5: Analyze images with Claude Vision */}
+      {hasImages && (
+        <Card className={`border-border/60 ${hasImages && !hasVideos ? "border-primary/40" : ""}`}>
+          <CardContent className="p-4">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <div className={`flex h-7 w-7 items-center justify-center rounded-full text-xs font-bold ${
+                  analyzeImagesMutation.isSuccess ? "bg-green-500/20 text-green-400" : "bg-muted/40 text-muted-foreground"
+                }`}>
+                  {analyzeImagesMutation.isSuccess ? <CheckCircle className="h-4 w-4" /> : <Camera className="h-4 w-4" />}
+                </div>
+                <div>
+                  <span className="text-sm font-medium">Анализ фотографий (Claude Vision)</span>
+                  <p className="text-xs text-muted-foreground">Claude проанализирует каждое изображение и создаст оптимальные промпты для анимации</p>
+                </div>
+              </div>
+              <Button
+                onClick={() => analyzeImagesMutation.mutate()}
+                disabled={analyzeImagesMutation.isPending || isGenerating}
+                size="sm"
+                variant={analyzeImagesMutation.isSuccess ? "outline" : "default"}
+                data-testid="button-zvezdy-analyze-images"
+              >
+                {analyzeImagesMutation.isPending ? (
+                  <><Loader2 className="h-3 w-3 mr-1.5 animate-spin" />Анализирую...</>
+                ) : analyzeImagesMutation.isSuccess ? (
+                  <><RefreshCw className="h-3 w-3 mr-1.5" />Повторить анализ</>
+                ) : (
+                  <><Camera className="h-3 w-3 mr-1.5" />Анализировать фото</>
+                )}
+              </Button>
+            </div>
+          </CardContent>
+        </Card>
       )}
 
       {/* Step 3: Generate Videos */}
