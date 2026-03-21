@@ -760,19 +760,20 @@ function splitLongFrames(
       }
     }
 
-    if (sentenceEnds.length === 0) {
-      // No valid sentence boundary — try splitting by dash/comma if still very long
-      if (frame.duration > 10) {
-        for (let i = 0; i < fw.length - 1; i++) {
-          if (/[,;]$/.test((fw[i].word || "").trim())) {
-            const splitTime = fw[i].end;
-            const prevBoundary = sentenceEnds.length > 0 ? fw[sentenceEnds[sentenceEnds.length - 1]].end : frame.start;
-            if (splitTime - prevBoundary >= 2.0 && frame.end - splitTime >= 2.0) {
-              sentenceEnds.push(i);
-            }
+    if (sentenceEnds.length === 0 || (sentenceEnds.length > 0 && frame.duration > maxDuration * 1.2)) {
+      const existingBoundaryTimes = sentenceEnds.map(i => fw[i].end);
+      for (let i = 0; i < fw.length - 1; i++) {
+        if (/[,;:—–\-]$/.test((fw[i].word || "").trim())) {
+          const splitTime = fw[i].end;
+          const alreadyHasBoundaryNearby = existingBoundaryTimes.some(t => Math.abs(t - splitTime) < 1.5);
+          if (alreadyHasBoundaryNearby) continue;
+          const prevBoundary = sentenceEnds.length > 0 ? fw[sentenceEnds[sentenceEnds.length - 1]].end : frame.start;
+          if (splitTime - prevBoundary >= 1.5 && frame.end - splitTime >= 1.5) {
+            sentenceEnds.push(i);
           }
         }
       }
+      sentenceEnds.sort((a, b) => a - b);
       if (sentenceEnds.length === 0) {
         result.push(frame);
         continue;
@@ -7034,7 +7035,7 @@ ${project!.celebritySlug ? `Wikipedia: ${project!.celebritySlug}` : ""}
       }
 
       // Split long frames (>6s) at sentence boundaries using word-level timing
-      const splitFrames = splitLongFrames(frames, words, 6.0);
+      const splitFrames = splitLongFrames(frames, words, 5.0);
       if (splitFrames.length !== frames.length) {
         console.log(`[ZvezdyTimings] splitLongFrames: ${frames.length} → ${splitFrames.length} frames`);
       }
@@ -7055,6 +7056,40 @@ ${project!.celebritySlug ? `Wikipedia: ${project!.celebritySlug}` : ""}
       res.json({ success: true, frames: splitFrames, totalDuration });
     } catch (e: any) {
       console.error("[Zvezdy Timings] Error:", e);
+      res.status(500).json({ message: e.message });
+    }
+  });
+
+  app.put("/api/zvezdy/projects/:id/update-frames", async (req, res) => {
+    try {
+      const id = parseInt(req.params.id);
+      const project = await storage.getZvezdyProject(id);
+      if (!project) return res.status(404).json({ message: "Проект не найден" });
+      if (!project.timings) return res.status(400).json({ message: "Нет таймингов" });
+
+      const { frames: newFrames } = req.body;
+      if (!Array.isArray(newFrames) || newFrames.length === 0) {
+        return res.status(400).json({ message: "frames must be a non-empty array" });
+      }
+
+      const timings = project.timings as any;
+      const renumbered = newFrames.map((f: any, i: number) => ({
+        ...f,
+        frameNumber: i + 1,
+      }));
+
+      const updatedTimings = {
+        ...timings,
+        frames: renumbered,
+        frameCount: renumbered.length,
+        promptsGenerated: false,
+      };
+
+      await storage.updateZvezdyProject(id, { timings: updatedTimings });
+      console.log(`[ZvezdyUpdateFrames] Project ${id}: ${renumbered.length} frames saved`);
+      res.json({ success: true, frames: renumbered });
+    } catch (e: any) {
+      console.error("[ZvezdyUpdateFrames] Error:", e);
       res.status(500).json({ message: e.message });
     }
   });
