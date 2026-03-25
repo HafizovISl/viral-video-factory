@@ -6736,18 +6736,35 @@ ${project!.celebritySlug ? `Wikipedia: ${project!.celebritySlug}` : ""}
 
       const refPromptPrefix = "the person from the attached reference photo performing the action described below, same face same features same skin tone, ";
 
+      // Determine whether to use celebrity reference for this specific frame.
+      // Use the stored include_celebrity flag (set by Claude during prompt generation).
+      // Fallback heuristic for old prompts without this flag.
+      const currentFrame = timingFrames[sceneIndex];
+      let useCelebrityRef = true;
+      if (typeof currentFrame?.include_celebrity === "boolean") {
+        useCelebrityRef = currentFrame.include_celebrity;
+      } else {
+        // Heuristic for old prompts: if frame text mentions another person as subject, skip ref
+        const frameText = (currentFrame?.text || "").toLowerCase();
+        const otherSubjectWords = ["врач", "доктор", "охранник", "судья", "следователь", "полиция", "охрана", "менеджер", "продюсер", "адвокат", "прокурор", "лейбл", "компания", "толпа", "фанаты"];
+        useCelebrityRef = !otherSubjectWords.some(w => frameText.includes(w));
+      }
+      console.log(`[ZvezdySingle] Frame ${sceneIndex + 1} include_celebrity=${useCelebrityRef} (stored=${currentFrame?.include_celebrity})`);
+
       let imageUrl = "";
       if (useMidjourney) {
         try {
           const mjUrls = await generateImageMidjourneyAll(prompt, mjSpeed, selectedSrefCode);
           imageUrl = mjUrls[0];
         } catch {
-          const fallbackRef = celebrityRefStrategiesSingle.length > 0 ? [celebrityRefStrategiesSingle[0].ref] : [];
+          const fallbackRef = (useCelebrityRef && celebrityRefStrategiesSingle.length > 0) ? [celebrityRefStrategiesSingle[0].ref] : [];
           imageUrl = await generateImage(prompt, "9:16", fallbackRef);
         }
       } else {
+        // Build strategy list: only include celebrity ref strategies if this frame needs celebrity
+        const refStrategies = useCelebrityRef ? celebrityRefStrategiesSingle.map(s => ({ ...s, ref: [s.ref] })) : [];
+        const strategies = [...refStrategies, { label: "no-ref", ref: [] as string[] }];
         let done = false;
-        const strategies = [...celebrityRefStrategiesSingle.map(s => ({ ...s, ref: [s.ref] })), { label: "no-ref", ref: [] as string[] }];
         for (const strategy of strategies) {
           if (done) break;
           const hasRef = strategy.ref.length > 0;
@@ -7650,10 +7667,17 @@ Output: ONE paragraph, 2-4 sentences, English only. Name actual elements you see
 
       console.log(`[ZvezdyFramePrompts] Total prompts collected: ${promptsArray.length}/${timings.frames.length}`);
 
-      // Update timings.frames with new prompts
+      // Update timings.frames with new prompts (including include_celebrity flag)
       const updatedFrames = timings.frames.map((frame: any, i: number) => {
         const prompt = promptsArray[i] || promptsArray.find((p: any) => p.frameNumber === frame.frameNumber);
-        if (prompt) return { ...frame, image_prompt: prompt.image_prompt, animation_prompt: prompt.animation_prompt, shot_type: prompt.shot_type || "medium" };
+        if (prompt) return {
+          ...frame,
+          image_prompt: prompt.image_prompt,
+          animation_prompt: prompt.animation_prompt,
+          shot_type: prompt.shot_type || "medium",
+          subject_focus: prompt.subject_focus || frame.subject_focus,
+          include_celebrity: typeof prompt.include_celebrity === "boolean" ? prompt.include_celebrity : true,
+        };
         return frame;
       });
       const updatedTimings = { ...timings, frames: updatedFrames, promptsGenerated: true };
@@ -10259,9 +10283,23 @@ async function generateZvezdyImagesProcess(projectId: number, forceAll: boolean 
 
         const refPromptPrefix = "the person from the attached reference photo performing the action described below, same face same features same skin tone, ";
 
+        // Determine if this frame should use celebrity reference
+        const currentFrameData = timingFrames[i];
+        let useCelebrityRefBulk = true;
+        if (typeof currentFrameData?.include_celebrity === "boolean") {
+          useCelebrityRefBulk = currentFrameData.include_celebrity;
+        } else {
+          const frameText = (currentFrameData?.text || "").toLowerCase();
+          const otherSubjectWords = ["врач", "доктор", "охранник", "судья", "следователь", "полиция", "охрана", "менеджер", "продюсер", "адвокат", "прокурор", "лейбл", "компания", "толпа", "фанаты"];
+          useCelebrityRefBulk = !otherSubjectWords.some(w => frameText.includes(w));
+        }
+        if (!useCelebrityRefBulk) console.log(`[ZvezdyNB ${i + 1}/${totalScenes}] include_celebrity=false — skipping ref`);
+
         const strategies: Array<{ label: string; ref: string[] }> = [];
-        for (const s of celebrityRefStrategies) {
-          strategies.push({ label: s.label, ref: [s.ref] });
+        if (useCelebrityRefBulk) {
+          for (const s of celebrityRefStrategies) {
+            strategies.push({ label: s.label, ref: [s.ref] });
+          }
         }
         if (nbStyleRefUrl) {
           strategies.push({ label: "nb-style", ref: [nbStyleRefUrl] });

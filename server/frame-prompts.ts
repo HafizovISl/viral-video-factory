@@ -385,11 +385,26 @@ ${nbStyleAnalysis ? `
    "Seven young Korean men sitting on the floor of a tiny cramped basement room eating instant noodles from shared bowls, clothes scattered around, dim warm lighting from single bulb, candid documentary feel, cinematic documentary photography, photorealistic, 4K HDR, dramatic lighting, STRICTLY 9:16 VERTICAL portrait orientation"
 `}
 
-4. ЗНАМЕНИТОСТЬ В КАДРЕ:
-   - Когда текст ЯВНО описывает действия знаменитости → добавляй описание внешности (${characterDesc || "see reference"})
+4. ЗНАМЕНИТОСТЬ В КАДРЕ — КРИТИЧЕСКИ ВАЖНОЕ ПРАВИЛО:
+   Для КАЖДОГО кадра поставь поле include_celebrity: true ИЛИ include_celebrity: false.
+   
+   include_celebrity: TRUE → когда текст кадра описывает САМОГО${celebrityName ? ` ${celebrityName}` : ""} (его/её действия, чувства, появления):
+   - "Майкл Джексон перестал дышать" → TRUE
+   - "Он выступал перед тысячами людей" → TRUE  
+   - "Певец подписал контракт" → TRUE
+   - "Его голос звучал по всему миру" → TRUE
+
+   include_celebrity: FALSE → когда текст про других людей или общие события:
+   - "Врач отсидел два года" → FALSE (главный субъект — врач, не знаменитость)
+   - "Толпа фанатов плакала" → FALSE (главный субъект — толпа)
+   - "Мировой рынок рухнул" → FALSE (общее событие)
+   - "Лейбл заработал миллиарды" → FALSE (субъект — компания)
+
+   Когда include_celebrity=TRUE:
    - НЕ используй имя знаменитости напрямую в промпте (модерация может заблокировать)
-   - Вместо имени опиши внешность: "A young Korean man with dark hair and sharp features" и т.д.
-   - Когда текст про общие события (кризис, толпы, статистика) → знаменитость НЕ нужна в кадре
+   - Вместо имени опиши внешность: ${characterDesc ? `"${characterDesc}"` : '"A person matching the reference description"'}
+   Когда include_celebrity=FALSE:
+   - Описывай сцену БЕЗ знаменитости — других персонажей, места, объекты
 
 5. ЗАПРЕЩЕНО:
    - Люди идущие БОКОМ или СПИНОЙ к камере (кроме wide shots)
@@ -431,6 +446,7 @@ ${nbStyleAnalysis ? `
 [
   {
     "frameNumber": 1,
+    "include_celebrity": true,
     "image_prompt": "...",
     "animation_prompt": "...",
     "shot_type": "extreme_close_up",
@@ -441,5 +457,6 @@ ${nbStyleAnalysis ? `
 
 Количество элементов в массиве = количество кадров на входе!
 Каждый промпт на АНГЛИЙСКОМ языке.
+Поле include_celebrity ОБЯЗАТЕЛЬНО для каждого кадра — true или false.
 `;
 }
