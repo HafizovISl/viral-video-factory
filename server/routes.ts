@@ -6637,22 +6637,66 @@ ${project!.celebritySlug ? `Wikipedia: ${project!.celebritySlug}` : ""}
       }
       const prompt = preFilterPrompt(rawPrompt);
 
-      // Fetch celebrity reference photo if NB
-      let refImages: string[] = [];
-      if (!useMidjourney && project.celebrityPhotoUrl) {
-        let photoUrl = project.celebrityPhotoUrl;
-        if (!photoUrl.includes("/api/zvezdy/celebrity-photo-proxy")) {
-          photoUrl = `${getServerBaseUrl()}/api/zvezdy/celebrity-photo-proxy?url=${encodeURIComponent(photoUrl)}`;
+      let celebrityRefStrategiesSingle: Array<{ label: string; ref: string }> = [];
+
+      if (!useMidjourney) {
+        let rawPhotoUrl = project.celebrityPhotoUrl;
+
+        if (!rawPhotoUrl && project.celebritySlug) {
+          try {
+            const wikiRes = await fetch(`https://en.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(project.celebritySlug)}`, { signal: AbortSignal.timeout(10000) });
+            if (wikiRes.ok) {
+              const wikiData = await wikiRes.json() as any;
+              rawPhotoUrl = wikiData?.originalimage?.source || wikiData?.thumbnail?.source || null;
+            }
+          } catch {}
         }
-        try {
-          const resp = await fetch(photoUrl, { signal: AbortSignal.timeout(15000) });
-          if (resp.ok) {
-            const contentType = resp.headers.get("content-type") || "image/jpeg";
-            const buf = Buffer.from(await resp.arrayBuffer());
-            refImages = buf.length > 10 * 1024 * 1024 ? [photoUrl] : [`data:${contentType};base64,${buf.toString("base64")}`];
+
+        if (rawPhotoUrl) {
+          let directUrl: string | null = null;
+          if (rawPhotoUrl.startsWith("/api/zvezdy/celebrity-photo-proxy")) {
+            const urlMatch = rawPhotoUrl.match(/[?&]url=([^&]+)/);
+            if (urlMatch) directUrl = decodeURIComponent(urlMatch[1]);
+          } else if (rawPhotoUrl.startsWith("http")) {
+            directUrl = rawPhotoUrl;
           }
-        } catch {}
+
+          try {
+            const fetchUrl = rawPhotoUrl.startsWith("/api/")
+              ? `${getServerBaseUrl()}${rawPhotoUrl}`
+              : rawPhotoUrl;
+            const resp = await fetch(fetchUrl, { signal: AbortSignal.timeout(15000) });
+            if (resp.ok) {
+              const contentType = resp.headers.get("content-type") || "image/jpeg";
+              const buf = Buffer.from(await resp.arrayBuffer());
+
+              const tmpPath = `/tmp/zvezdy_celeb_single_${id}_${Date.now()}.jpg`;
+              fs.writeFileSync(tmpPath, buf);
+              const gcsFilename = `zvezdy_${id}_celebrity_ref.jpg`;
+              const gcsPath = await uploadProjectImage(tmpPath, gcsFilename, contentType);
+              try { fs.unlinkSync(tmpPath); } catch {}
+              const gcsUrl = await ensureProjectImagePublic(gcsPath);
+              celebrityRefStrategiesSingle.push({ label: "gcs-url", ref: gcsUrl });
+              console.log(`[ZvezdySingle] Celebrity photo on GCS: ${gcsUrl}`);
+
+              if (!project.celebrityPhotoUrl || project.celebrityPhotoUrl.includes("celebrity-photo-proxy")) {
+                await storage.updateZvezdyProject(id, { celebrityPhotoUrl: gcsPath });
+              }
+
+              if (buf.length <= 5 * 1024 * 1024) {
+                celebrityRefStrategiesSingle.push({ label: "base64", ref: `data:${contentType};base64,${buf.toString("base64")}` });
+              }
+            }
+          } catch (e: any) {
+            console.warn(`[ZvezdySingle] Celebrity photo fetch failed: ${e.message}`);
+          }
+          if (directUrl) {
+            celebrityRefStrategiesSingle.push({ label: "direct-url", ref: directUrl });
+          }
+        }
       }
+
+      const refPromptPrefix = "the person from the attached reference photo performing the action described below, same face same features same skin tone, ";
 
       let imageUrl = "";
       if (useMidjourney) {
@@ -6660,13 +6704,27 @@ ${project!.celebritySlug ? `Wikipedia: ${project!.celebritySlug}` : ""}
           const mjUrls = await generateImageMidjourneyAll(prompt, mjSpeed, selectedSrefCode);
           imageUrl = mjUrls[0];
         } catch {
-          imageUrl = await generateImage(prompt, "9:16", refImages);
+          const fallbackRef = celebrityRefStrategiesSingle.length > 0 ? [celebrityRefStrategiesSingle[0].ref] : [];
+          imageUrl = await generateImage(prompt, "9:16", fallbackRef);
         }
       } else {
-        const nbPrompt = refImages.length > 0
-          ? `same person as reference photo, face matching reference portrait, consistent facial features, ${prompt}`
-          : prompt;
-        imageUrl = await generateImage(nbPrompt, "9:16", refImages);
+        let done = false;
+        const strategies = [...celebrityRefStrategiesSingle.map(s => ({ ...s, ref: [s.ref] })), { label: "no-ref", ref: [] as string[] }];
+        for (const strategy of strategies) {
+          if (done) break;
+          const hasRef = strategy.ref.length > 0;
+          const nbPrompt = hasRef ? `${refPromptPrefix}${prompt}` : prompt;
+          try {
+            imageUrl = await generateImage(nbPrompt, "9:16", strategy.ref);
+            console.log(`[ZvezdySingle] Frame ${sceneIndex + 1} ✓ Done (${strategy.label})`);
+            done = true;
+          } catch (err: any) {
+            console.warn(`[ZvezdySingle] Frame ${sceneIndex + 1} ${strategy.label} failed: ${err.message?.slice(0, 120)}`);
+            if (strategy.label === "no-ref") {
+              imageUrl = await generateImage(prompt, "9:16", []);
+            }
+          }
+        }
       }
 
       // Update the images array at this index
