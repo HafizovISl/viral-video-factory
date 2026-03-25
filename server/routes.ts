@@ -6713,16 +6713,16 @@ ${project!.celebritySlug ? `Wikipedia: ${project!.celebritySlug}` : ""}
               const gcsFilename = `zvezdy_${id}_celebrity_ref.jpg`;
               const gcsPath = await uploadProjectImage(tmpPath, gcsFilename, contentType);
               try { fs.unlinkSync(tmpPath); } catch {}
+
+              const appUrl = `${getServerBaseUrl()}${gcsPath}`;
+              celebrityRefStrategiesSingle.push({ label: "app-url", ref: appUrl });
+              console.log(`[ZvezdySingle] Celebrity ref app URL: ${appUrl}`);
+
               const gcsUrl = await ensureProjectImagePublic(gcsPath);
               celebrityRefStrategiesSingle.push({ label: "gcs-url", ref: gcsUrl });
-              console.log(`[ZvezdySingle] Celebrity photo on GCS: ${gcsUrl}`);
 
               if (!project.celebrityPhotoUrl || project.celebrityPhotoUrl.includes("celebrity-photo-proxy")) {
                 await storage.updateZvezdyProject(id, { celebrityPhotoUrl: gcsPath });
-              }
-
-              if (buf.length <= 5 * 1024 * 1024) {
-                celebrityRefStrategiesSingle.push({ label: "base64", ref: `data:${contentType};base64,${buf.toString("base64")}` });
               }
             }
           } catch (e: any) {
@@ -9957,7 +9957,7 @@ async function generateZvezdyImagesProcess(projectId: number, forceAll: boolean 
     const useMidjourney = imageGenerator === "midjourney";
 
     let celebrityGcsUrl: string | null = null;
-    let celebrityBase64: string | null = null;
+    let celebrityAppUrl: string | null = null;
     let celebrityDirectUrl: string | null = null;
 
     if (!useMidjourney) {
@@ -10041,14 +10041,13 @@ async function generateZvezdyImagesProcess(projectId: number, forceAll: boolean 
             try { fs.unlinkSync(tmpPath); } catch {}
 
             celebrityGcsUrl = await ensureProjectImagePublic(gcsPath);
-            console.log(`[ZvezdyImages] Celebrity photo uploaded to GCS: ${celebrityGcsUrl}`);
+
+            const appUrl = `${getServerBaseUrl()}${gcsPath}`;
+            celebrityAppUrl = appUrl;
+            console.log(`[ZvezdyImages] Celebrity ref app URL: ${appUrl}`);
+            console.log(`[ZvezdyImages] Celebrity ref GCS URL: ${celebrityGcsUrl}`);
 
             await storage.updateZvezdyProject(projectId, { celebrityPhotoUrl: gcsPath });
-
-            if (buf.length <= 5 * 1024 * 1024) {
-              celebrityBase64 = `data:${contentType};base64,${buf.toString("base64")}`;
-              console.log(`[ZvezdyImages] Celebrity photo base64 ready: ${Math.round(celebrityBase64.length / 1024)}KB`);
-            }
           } else {
             console.warn(`[ZvezdyImages] Could not fetch celebrity photo (${resp.status})`);
           }
@@ -10058,11 +10057,11 @@ async function generateZvezdyImagesProcess(projectId: number, forceAll: boolean 
       }
     }
 
-    const hasCelebrityRef = !!(celebrityGcsUrl || celebrityDirectUrl || celebrityBase64);
+    const hasCelebrityRef = !!(celebrityAppUrl || celebrityGcsUrl || celebrityDirectUrl);
     const celebrityRefStrategies: Array<{ label: string; ref: string }> = [];
+    if (celebrityAppUrl) celebrityRefStrategies.push({ label: "app-url", ref: celebrityAppUrl });
     if (celebrityGcsUrl) celebrityRefStrategies.push({ label: "gcs-url", ref: celebrityGcsUrl });
     if (celebrityDirectUrl) celebrityRefStrategies.push({ label: "direct-url", ref: celebrityDirectUrl });
-    if (celebrityBase64) celebrityRefStrategies.push({ label: "base64", ref: celebrityBase64 });
 
     let nbStyleRefUrl: string | null = null;
     if (!useMidjourney && project.selectedNbStyleId && !hasCelebrityRef) {
