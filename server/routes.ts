@@ -7610,8 +7610,9 @@ Output: ONE paragraph, 2-4 sentences, English only. Name actual elements you see
 
       const shotPlan = frameTexts.map((f: any, i: number) => ({
         frameNumber: f.frameNumber,
-        shot_type: SHOT_ROTATION[i % SHOT_ROTATION.length],
-        subject_focus: SUBJECT_ROTATION[i % SUBJECT_ROTATION.length],
+        // Frame 1 (i=0): always celebrity close_up so viewer immediately sees the star
+        shot_type: i === 0 ? "close_up" : SHOT_ROTATION[i % SHOT_ROTATION.length],
+        subject_focus: i === 0 ? "character_face" : SUBJECT_ROTATION[i % SUBJECT_ROTATION.length],
       }));
 
       console.log(`[ZvezdyFramePrompts] Generating prompts for ${frameTexts.length} frames, project ${id}`);
