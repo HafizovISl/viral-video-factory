@@ -287,20 +287,19 @@ export async function generateImage(
   referenceImages: string[] = [],
   onTaskCreated?: (taskId: string) => void
 ): Promise<string> {
-  // Kie.ai image_input expects a single string (URL or base64 data URL)
-  const imageInput = referenceImages.length > 0 ? referenceImages[0] : undefined;
-  if (imageInput) {
-    const preview = imageInput.startsWith("data:") 
-      ? `base64 data URL (${Math.round(imageInput.length / 1024)}KB)`
-      : imageInput.slice(0, 80);
-    console.log(`[Kie.ai] generateImage with image_input: ${preview}`);
+  // Kie.ai image_input expects an ARRAY of URLs (not base64, not a plain string)
+  // Per OpenAPI spec: "File URL after upload, not file content"
+  const validRefs = referenceImages.filter(r => r.startsWith("http"));
+  const imageInputArr = validRefs.length > 0 ? validRefs.slice(0, 14) : undefined;
+  if (imageInputArr) {
+    console.log(`[Kie.ai] generateImage with image_input[]: ${imageInputArr[0].slice(0, 80)}`);
   } else {
     console.log(`[Kie.ai] generateImage without reference image`);
   }
   const taskId = await createTask("nano-banana-2", {
     prompt,
     negative_prompt: IMAGE_NEGATIVE_PROMPT,
-    ...(imageInput ? { image_input: imageInput } : {}),
+    ...(imageInputArr ? { image_input: imageInputArr } : {}),
     aspect_ratio: aspectRatio,
     resolution: "1K",
     output_format: "png",
@@ -324,15 +323,17 @@ export async function generateImageNanoBananaAll(
   referenceImages: string[] = [],
   onTaskCreated?: (taskId: string) => void
 ): Promise<string[]> {
-  const imageInput = referenceImages.length > 0 ? referenceImages[0] : undefined;
-  console.log(`[NB] Generating 4 variants in parallel`);
+  // image_input is an ARRAY per Kie.ai OpenAPI spec; only URL refs (no base64)
+  const validRefs = referenceImages.filter(r => r.startsWith("http"));
+  const imageInputArr = validRefs.length > 0 ? validRefs.slice(0, 14) : undefined;
+  console.log(`[NB] Generating 4 variants in parallel${imageInputArr ? ` with ref: ${imageInputArr[0].slice(0, 60)}` : ""}`);
 
   const makeTask = async (): Promise<string | null> => {
     try {
       const taskId = await createTask("nano-banana-2", {
         prompt,
         negative_prompt: IMAGE_NEGATIVE_PROMPT,
-        ...(imageInput ? { image_input: imageInput } : {}),
+        ...(imageInputArr ? { image_input: imageInputArr } : {}),
         aspect_ratio: aspectRatio,
         resolution: "1K",
         output_format: "png",
