@@ -6642,14 +6642,52 @@ ${project!.celebritySlug ? `Wikipedia: ${project!.celebritySlug}` : ""}
       if (!useMidjourney) {
         let rawPhotoUrl = project.celebrityPhotoUrl;
 
-        if (!rawPhotoUrl && project.celebritySlug) {
-          try {
-            const wikiRes = await fetch(`https://en.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(project.celebritySlug)}`, { signal: AbortSignal.timeout(10000) });
-            if (wikiRes.ok) {
-              const wikiData = await wikiRes.json() as any;
-              rawPhotoUrl = wikiData?.originalimage?.source || wikiData?.thumbnail?.source || null;
-            }
-          } catch {}
+        if (!rawPhotoUrl && (project.celebritySlug || project.celebrityName)) {
+          const slugVariants: string[] = [];
+          if (project.celebritySlug) {
+            const s = project.celebritySlug.replace(/-/g, "_");
+            slugVariants.push(s);
+            slugVariants.push(s.split("_").map((w: string) => w.charAt(0).toUpperCase() + w.slice(1)).join("_"));
+          }
+          if (project.celebrityName) {
+            slugVariants.push(project.celebrityName.replace(/\s+/g, "_"));
+          }
+
+          for (const slug of [...new Set(slugVariants)]) {
+            try {
+              const r = await fetch(`https://en.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(slug)}`, { signal: AbortSignal.timeout(10000) });
+              if (r.ok) {
+                const d = await r.json() as any;
+                rawPhotoUrl = d?.originalimage?.source || d?.thumbnail?.source || null;
+                if (rawPhotoUrl) {
+                  console.log(`[ZvezdySingle] Wikipedia photo found via "${slug}"`);
+                  break;
+                }
+              }
+            } catch {}
+          }
+
+          if (!rawPhotoUrl && project.celebrityName) {
+            try {
+              const searchRes = await fetch(`https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(project.celebrityName)}&format=json&srlimit=3`, { signal: AbortSignal.timeout(10000) });
+              if (searchRes.ok) {
+                const sd = await searchRes.json() as any;
+                for (const r of (sd?.query?.search || [])) {
+                  try {
+                    const wr = await fetch(`https://en.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent((r.title || "").replace(/\s+/g, "_"))}`, { signal: AbortSignal.timeout(10000) });
+                    if (wr.ok) {
+                      const wd = await wr.json() as any;
+                      rawPhotoUrl = wd?.originalimage?.source || wd?.thumbnail?.source || null;
+                      if (rawPhotoUrl) {
+                        console.log(`[ZvezdySingle] Wikipedia photo found via search "${r.title}"`);
+                        break;
+                      }
+                    }
+                  } catch {}
+                }
+              }
+            } catch {}
+          }
         }
 
         if (rawPhotoUrl) {
@@ -7673,16 +7711,45 @@ celebrity_slug — это точный URL-slug страницы Wikipedia на 
       try { extracted = JSON.parse(extractJson[0]); } catch { return res.status(500).json({ message: "Ошибка парсинга ответа Claude" }); }
       console.log(`[ZvezdyFromIdea] Extracted: topic="${extracted.topic}", celebrity="${extracted.celebrity_name}", slug="${extracted.celebrity_slug}"`);
 
-      // Step 2: Fetch Wikipedia photo
       let celebrityPhotoUrl: string | undefined;
-      try {
-        const wikiRes = await fetch(`https://en.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(extracted.celebrity_slug)}`);
-        if (wikiRes.ok) {
-          const wikiData = await wikiRes.json() as any;
-          const rawPhotoUrl = wikiData?.thumbnail?.source || wikiData?.originalimage?.source || null;
-          if (rawPhotoUrl) celebrityPhotoUrl = buildCelebrityProxyUrl(rawPhotoUrl);
+      let resolvedSlug = extracted.celebrity_slug;
+
+      const trySlug = async (slug: string): Promise<boolean> => {
+        try {
+          const r = await fetch(`https://en.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(slug)}`, { signal: AbortSignal.timeout(10000) });
+          if (r.ok) {
+            const d = await r.json() as any;
+            resolvedSlug = d.title?.replace(/\s+/g, "_") || slug;
+            const photo = d?.originalimage?.source || d?.thumbnail?.source || null;
+            if (photo) celebrityPhotoUrl = buildCelebrityProxyUrl(photo);
+            console.log(`[ZvezdyFromIdea] Wikipedia found via "${slug}": title="${d.title}", photo=${!!photo}`);
+            return true;
+          }
+        } catch {}
+        return false;
+      };
+
+      let wikiFound = false;
+      if (extracted.celebrity_slug) {
+        const slug = extracted.celebrity_slug.replace(/-/g, "_");
+        wikiFound = await trySlug(slug);
+        if (!wikiFound) {
+          const capitalized = slug.split("_").map((w: string) => w.charAt(0).toUpperCase() + w.slice(1)).join("_");
+          wikiFound = await trySlug(capitalized);
         }
-      } catch (e: any) { console.warn(`[ZvezdyFromIdea] Wikipedia photo fetch failed: ${e.message}`); }
+        if (!wikiFound && extracted.celebrity_name) {
+          try {
+            const searchRes = await fetch(`https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(extracted.celebrity_name)}&format=json&srlimit=3`, { signal: AbortSignal.timeout(10000) });
+            if (searchRes.ok) {
+              const sd = await searchRes.json() as any;
+              for (const r of (sd?.query?.search || [])) {
+                if (await trySlug((r.title || "").replace(/\s+/g, "_"))) { wikiFound = true; break; }
+              }
+            }
+          } catch {}
+        }
+      }
+      if (wikiFound) extracted.celebrity_slug = resolvedSlug;
 
       // Step 3: Create project and generate scenario (same as create-project)
       const project = await storage.createZvezdyProject({
@@ -7764,16 +7831,48 @@ ${extracted.celebrity_slug ? `Wikipedia: ${extracted.celebrity_slug}` : ""}
       let celebrityPhotoUrl: string | undefined;
       let celebritySlug: string | undefined;
       if (celebrityName) {
-        const slugCandidate = celebrityName.trim().toLowerCase().replace(/\s+/g, "_");
-        celebritySlug = slugCandidate;
-        try {
-          const wikiRes = await fetch(`https://en.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(slugCandidate)}`);
-          if (wikiRes.ok) {
-            const wikiData = await wikiRes.json() as any;
-            const rawPhotoUrl = wikiData?.thumbnail?.source || wikiData?.originalimage?.source || null;
-            if (rawPhotoUrl) celebrityPhotoUrl = buildCelebrityProxyUrl(rawPhotoUrl);
-          }
-        } catch (e: any) { console.warn(`[ZvezdyFromVoiceover] Wikipedia photo fetch failed: ${e.message}`); }
+        const nameForSearch = celebrityName.trim();
+        let foundWiki = false;
+
+        const tryWikiSlug = async (slug: string): Promise<boolean> => {
+          try {
+            const wikiRes = await fetch(`https://en.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(slug)}`, { signal: AbortSignal.timeout(10000) });
+            if (wikiRes.ok) {
+              const wikiData = await wikiRes.json() as any;
+              celebritySlug = wikiData.title?.replace(/\s+/g, "_") || slug;
+              const rawPhotoUrl = wikiData?.originalimage?.source || wikiData?.thumbnail?.source || null;
+              if (rawPhotoUrl) celebrityPhotoUrl = buildCelebrityProxyUrl(rawPhotoUrl);
+              console.log(`[ZvezdyFromVoiceover] Wikipedia found via slug "${slug}": title="${wikiData.title}", photo=${!!rawPhotoUrl}`);
+              return true;
+            }
+          } catch {}
+          return false;
+        };
+
+        const tryWikiSearch = async (query: string): Promise<boolean> => {
+          try {
+            const searchRes = await fetch(`https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(query)}&format=json&srlimit=3`, { signal: AbortSignal.timeout(10000) });
+            if (searchRes.ok) {
+              const searchData = await searchRes.json() as any;
+              const results = searchData?.query?.search || [];
+              for (const r of results) {
+                const pageSlug = (r.title || "").replace(/\s+/g, "_");
+                if (pageSlug && await tryWikiSlug(pageSlug)) return true;
+              }
+            }
+          } catch {}
+          return false;
+        };
+
+        const slugDirect = nameForSearch.replace(/\s+/g, "_");
+        foundWiki = await tryWikiSlug(slugDirect);
+        if (!foundWiki) {
+          foundWiki = await tryWikiSearch(nameForSearch);
+        }
+        if (!foundWiki) {
+          celebritySlug = slugDirect;
+          console.warn(`[ZvezdyFromVoiceover] Could not find Wikipedia page for "${nameForSearch}"`);
+        }
       }
 
       const project = await storage.createZvezdyProject({
@@ -9864,22 +9963,57 @@ async function generateZvezdyImagesProcess(projectId: number, forceAll: boolean 
     if (!useMidjourney) {
       let rawPhotoUrl = project.celebrityPhotoUrl;
 
-      if (!rawPhotoUrl && project.celebritySlug) {
-        console.log(`[ZvezdyImages] No celebrity photo saved, auto-fetching from Wikipedia for slug: ${project.celebritySlug}`);
-        try {
-          const wikiRes = await fetch(`https://en.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(project.celebritySlug)}`, { signal: AbortSignal.timeout(10000) });
-          if (wikiRes.ok) {
-            const wikiData = await wikiRes.json() as any;
-            const wikiPhotoUrl = wikiData?.originalimage?.source || wikiData?.thumbnail?.source || null;
-            if (wikiPhotoUrl) {
-              rawPhotoUrl = wikiPhotoUrl;
-              console.log(`[ZvezdyImages] Wikipedia photo found: ${wikiPhotoUrl.slice(0, 80)}`);
-            } else {
-              console.warn(`[ZvezdyImages] No photo found on Wikipedia for ${project.celebritySlug}`);
+      if (!rawPhotoUrl && (project.celebritySlug || project.celebrityName)) {
+        console.log(`[ZvezdyImages] No celebrity photo saved, auto-fetching. slug="${project.celebritySlug}", name="${project.celebrityName}"`);
+
+        const trySlugFetch = async (slug: string): Promise<string | null> => {
+          try {
+            const r = await fetch(`https://en.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(slug)}`, { signal: AbortSignal.timeout(10000) });
+            if (r.ok) {
+              const d = await r.json() as any;
+              const photo = d?.originalimage?.source || d?.thumbnail?.source || null;
+              if (photo) {
+                console.log(`[ZvezdyImages] Wikipedia photo found via "${slug}": ${photo.slice(0, 80)}`);
+                if (d.title) {
+                  await storage.updateZvezdyProject(projectId, { celebritySlug: d.title.replace(/\s+/g, "_") });
+                }
+                return photo;
+              }
             }
-          }
-        } catch (e: any) {
-          console.warn(`[ZvezdyImages] Wikipedia fetch failed: ${e.message}`);
+          } catch {}
+          return null;
+        };
+
+        const slugVariants: string[] = [];
+        if (project.celebritySlug) {
+          const s = project.celebritySlug.replace(/-/g, "_");
+          slugVariants.push(s);
+          slugVariants.push(s.split("_").map((w: string) => w.charAt(0).toUpperCase() + w.slice(1)).join("_"));
+        }
+        if (project.celebrityName) {
+          slugVariants.push(project.celebrityName.replace(/\s+/g, "_"));
+        }
+
+        for (const slug of [...new Set(slugVariants)]) {
+          const photo = await trySlugFetch(slug);
+          if (photo) { rawPhotoUrl = photo; break; }
+        }
+
+        if (!rawPhotoUrl && project.celebrityName) {
+          try {
+            const searchRes = await fetch(`https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(project.celebrityName)}&format=json&srlimit=3`, { signal: AbortSignal.timeout(10000) });
+            if (searchRes.ok) {
+              const sd = await searchRes.json() as any;
+              for (const r of (sd?.query?.search || [])) {
+                const photo = await trySlugFetch((r.title || "").replace(/\s+/g, "_"));
+                if (photo) { rawPhotoUrl = photo; break; }
+              }
+            }
+          } catch {}
+        }
+
+        if (!rawPhotoUrl) {
+          console.warn(`[ZvezdyImages] Could not find Wikipedia photo for "${project.celebrityName || project.celebritySlug}"`);
         }
       }
 
