@@ -9799,47 +9799,85 @@ async function generateZvezdyImagesProcess(projectId: number, forceAll: boolean 
     const selectedSrefCode = project.selectedSrefCode || undefined;
     const useMidjourney = imageGenerator === "midjourney";
 
-    let celebrityRefImages: string[] = [];
-    if (!useMidjourney && project.celebrityPhotoUrl) {
-      let photoUrl = project.celebrityPhotoUrl;
-      if (!photoUrl.includes("/api/zvezdy/celebrity-photo-proxy")) {
-        const proxyUrl = `${getServerBaseUrl()}/api/zvezdy/celebrity-photo-proxy?url=${encodeURIComponent(photoUrl)}`;
-        console.log(`[ZvezdyImages] Proxying celebrity photo: ${photoUrl.slice(0, 80)} → ${proxyUrl.slice(0, 80)}`);
-        photoUrl = proxyUrl;
-      }
-      try {
-        const resp = await fetch(photoUrl, { signal: AbortSignal.timeout(15000) });
-        if (resp.ok) {
-          const contentType = resp.headers.get("content-type") || "image/jpeg";
-          const buf = Buffer.from(await resp.arrayBuffer());
-          const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
-          if (buf.length > MAX_IMAGE_BYTES) {
-            console.warn(`[ZvezdyImages] Celebrity photo too large (${Math.round(buf.length / 1024)}KB), falling back to proxy URL`);
-            celebrityRefImages = [photoUrl];
-          } else {
-            const b64 = `data:${contentType};base64,${buf.toString("base64")}`;
-            console.log(`[ZvezdyImages] Celebrity photo as base64: ${Math.round(b64.length / 1024)}KB`);
-            celebrityRefImages = [b64];
+    let celebrityGcsUrl: string | null = null;
+    let celebrityBase64: string | null = null;
+    let celebrityDirectUrl: string | null = null;
+
+    if (!useMidjourney) {
+      let rawPhotoUrl = project.celebrityPhotoUrl;
+
+      if (!rawPhotoUrl && project.celebritySlug) {
+        console.log(`[ZvezdyImages] No celebrity photo saved, auto-fetching from Wikipedia for slug: ${project.celebritySlug}`);
+        try {
+          const wikiRes = await fetch(`https://en.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(project.celebritySlug)}`, { signal: AbortSignal.timeout(10000) });
+          if (wikiRes.ok) {
+            const wikiData = await wikiRes.json() as any;
+            const wikiPhotoUrl = wikiData?.originalimage?.source || wikiData?.thumbnail?.source || null;
+            if (wikiPhotoUrl) {
+              rawPhotoUrl = wikiPhotoUrl;
+              console.log(`[ZvezdyImages] Wikipedia photo found: ${wikiPhotoUrl.slice(0, 80)}`);
+            } else {
+              console.warn(`[ZvezdyImages] No photo found on Wikipedia for ${project.celebritySlug}`);
+            }
           }
-        } else {
-          console.warn(`[ZvezdyImages] Could not fetch celebrity photo (${resp.status}), falling back to proxy URL`);
-          celebrityRefImages = [photoUrl];
+        } catch (e: any) {
+          console.warn(`[ZvezdyImages] Wikipedia fetch failed: ${e.message}`);
         }
-      } catch (e: any) {
-        console.warn(`[ZvezdyImages] Celebrity photo fetch failed (${e.message}), falling back to proxy URL`);
-        celebrityRefImages = [photoUrl];
+      }
+
+      if (rawPhotoUrl) {
+        if (rawPhotoUrl.startsWith("/api/zvezdy/celebrity-photo-proxy")) {
+          const urlMatch = rawPhotoUrl.match(/[?&]url=([^&]+)/);
+          if (urlMatch) celebrityDirectUrl = decodeURIComponent(urlMatch[1]);
+        } else if (rawPhotoUrl.startsWith("http")) {
+          celebrityDirectUrl = rawPhotoUrl;
+        }
+
+        try {
+          const fetchUrl = rawPhotoUrl.startsWith("/api/")
+            ? `${getServerBaseUrl()}${rawPhotoUrl}`
+            : rawPhotoUrl;
+          const resp = await fetch(fetchUrl, { signal: AbortSignal.timeout(15000) });
+          if (resp.ok) {
+            const contentType = resp.headers.get("content-type") || "image/jpeg";
+            const buf = Buffer.from(await resp.arrayBuffer());
+
+            const tmpPath = `/tmp/zvezdy_celeb_${projectId}_${Date.now()}.jpg`;
+            fs.writeFileSync(tmpPath, buf);
+            const gcsFilename = `zvezdy_${projectId}_celebrity_ref.jpg`;
+            const gcsPath = await uploadProjectImage(tmpPath, gcsFilename, contentType);
+            try { fs.unlinkSync(tmpPath); } catch {}
+
+            celebrityGcsUrl = await ensureProjectImagePublic(gcsPath);
+            console.log(`[ZvezdyImages] Celebrity photo uploaded to GCS: ${celebrityGcsUrl}`);
+
+            await storage.updateZvezdyProject(projectId, { celebrityPhotoUrl: gcsPath });
+
+            if (buf.length <= 5 * 1024 * 1024) {
+              celebrityBase64 = `data:${contentType};base64,${buf.toString("base64")}`;
+              console.log(`[ZvezdyImages] Celebrity photo base64 ready: ${Math.round(celebrityBase64.length / 1024)}KB`);
+            }
+          } else {
+            console.warn(`[ZvezdyImages] Could not fetch celebrity photo (${resp.status})`);
+          }
+        } catch (e: any) {
+          console.warn(`[ZvezdyImages] Celebrity photo fetch/upload failed: ${e.message}`);
+        }
       }
     }
 
-    // NB style reference (optional, lower priority than celebrity face)
-    let validatedNbRefImages: string[] = celebrityRefImages;
-    if (!useMidjourney && project.selectedNbStyleId && celebrityRefImages.length === 0) {
+    const hasCelebrityRef = !!(celebrityGcsUrl || celebrityDirectUrl || celebrityBase64);
+    const celebrityRefStrategies: Array<{ label: string; ref: string }> = [];
+    if (celebrityGcsUrl) celebrityRefStrategies.push({ label: "gcs-url", ref: celebrityGcsUrl });
+    if (celebrityDirectUrl) celebrityRefStrategies.push({ label: "direct-url", ref: celebrityDirectUrl });
+    if (celebrityBase64) celebrityRefStrategies.push({ label: "base64", ref: celebrityBase64 });
+
+    let nbStyleRefUrl: string | null = null;
+    if (!useMidjourney && project.selectedNbStyleId && !hasCelebrityRef) {
       const nbStyle = await storage.getNbStylePreset(project.selectedNbStyleId);
       if (nbStyle?.imageUrl) {
         const refUrl = await resolveNbStyleRefUrl(nbStyle.imageUrl, nbStyle.name);
-        if (refUrl) {
-          validatedNbRefImages = [refUrl];
-        }
+        if (refUrl) nbStyleRefUrl = refUrl;
       }
     }
 
@@ -9851,7 +9889,7 @@ async function generateZvezdyImagesProcess(projectId: number, forceAll: boolean 
     const hasFramePrompts = timings?.promptsGenerated && timingFrames.length > 0 && timingFrames[0]?.image_prompt;
     const totalScenes = hasFramePrompts ? timingFrames.length : Math.max(frameCount, allScenes.length);
 
-    console.log(`[ZvezdyImages] Generating ${totalScenes} images via ${useMidjourney ? `MJ (${mjSpeed})` : "NB"}${celebrityRefImages.length > 0 ? " + celebrity ref" : ""}`);
+    console.log(`[ZvezdyImages] Generating ${totalScenes} images via ${useMidjourney ? `MJ (${mjSpeed})` : "NB"}${hasCelebrityRef ? ` + celebrity ref (${celebrityRefStrategies.map(s => s.label).join(",")})` : ""}`);
 
     const estimatedMinutes = useMidjourney ? Math.ceil(totalScenes / 3) * 4 : Math.ceil(totalScenes * 0.5);
     await storage.updateZvezdyProductionStatus(projectId, {
@@ -10013,7 +10051,8 @@ async function generateZvezdyImagesProcess(projectId: number, forceAll: boolean 
         if (!done) {
           // Fallback to NB
           try {
-            const url = await generateImage(prompt, "9:16", validatedNbRefImages);
+            const mjFallbackRef = celebrityGcsUrl ? [celebrityGcsUrl] : (nbStyleRefUrl ? [nbStyleRefUrl] : []);
+            const url = await generateImage(prompt, "9:16", mjFallbackRef);
             images[i] = url;
           } catch (nbErr: any) {
             console.warn(`[ZvezdyNB fallback ${i + 1}] failed: ${nbErr.message}`);
@@ -10021,60 +10060,53 @@ async function generateZvezdyImagesProcess(projectId: number, forceAll: boolean 
           }
         }
       } else {
-        // Nano Banana with celebrity face reference
-        const MAX_RETRIES = 2;
         let nbTaskSaved = false;
         const onNbTaskCreated = (tid: string) => {
           if (!nbTaskSaved) { nbTaskSaved = true; saveTaskId(i, tid, "nb").catch(() => {}); }
         };
-        let activeRefImages = [...validatedNbRefImages];
-        for (let attempt = 0; attempt <= MAX_RETRIES; attempt++) {
-          if (isCancelled()) return;
+
+        const refPromptPrefix = "the person from the attached reference photo performing the action described below, same face same features same skin tone, ";
+
+        const strategies: Array<{ label: string; ref: string[] }> = [];
+        for (const s of celebrityRefStrategies) {
+          strategies.push({ label: s.label, ref: [s.ref] });
+        }
+        if (nbStyleRefUrl) {
+          strategies.push({ label: "nb-style", ref: [nbStyleRefUrl] });
+        }
+        strategies.push({ label: "no-ref", ref: [] });
+
+        let done = false;
+        for (const strategy of strategies) {
+          if (done || isCancelled()) break;
+          const hasRef = strategy.ref.length > 0 && strategy.label !== "nb-style";
+          const nbPrompt = hasRef
+            ? `${refPromptPrefix}${prompt}`
+            : prompt;
           try {
-            // When celebrity reference is present, reinforce face consistency in the prompt itself
-            const nbPrompt = activeRefImages.length > 0
-              ? `same person as reference photo, face matching reference portrait, consistent facial features, ${prompt}`
-              : prompt;
-            const url = await generateImage(nbPrompt, "9:16", activeRefImages, onNbTaskCreated);
+            const url = await generateImage(nbPrompt, "9:16", strategy.ref, onNbTaskCreated);
             images[i] = url;
-            console.log(`[ZvezdyNB ${i + 1}/${totalScenes}] ✓ Done (attempt ${attempt}${activeRefImages.length === 0 ? ", no ref" : ""})`);
-            break;
+            console.log(`[ZvezdyNB ${i + 1}/${totalScenes}] ✓ Done (${strategy.label})`);
+            done = true;
           } catch (err: any) {
-            // If celebrity reference image causes a download/content error, retry without it
-            const isRefError = activeRefImages.length > 0 && (
-              err.message?.includes("failed to download") ||
-              err.message?.includes("get file base64") ||
-              err.message?.includes("image_input") ||
-              err.message?.includes("reference") ||
-              err.message?.includes("E005") ||
-              err.message?.includes("CONTENT_FLAGGED")
-            );
-            if (isRefError) {
+            console.warn(`[ZvezdyNB ${i + 1}/${totalScenes}] ${strategy.label} failed: ${err.message?.slice(0, 120)}`);
+            if (strategy.label !== "no-ref") {
               refLostCount++;
-              console.warn(`[ZvezdyNB ${i + 1}/${totalScenes}] Reference URL failed: ${activeRefImages[0]}`);
-              console.warn(`[ZvezdyNB ${i + 1}/${totalScenes}] Error: ${err.message}, retrying without ref (refLost: ${refLostCount}/${totalScenes})`);
-              activeRefImages = [];
-              attempt--;
-              continue;
-            }
-            console.warn(`[ZvezdyNB ${i + 1}/${totalScenes}] attempt ${attempt} failed: ${err.message}`);
-            if (attempt === MAX_RETRIES) {
-              // Last resort: try without any reference
-              if (activeRefImages.length > 0) {
-                try {
-                  const url = await generateImage(prompt, "9:16", []);
-                  images[i] = url;
-                  console.log(`[ZvezdyNB ${i + 1}/${totalScenes}] ✓ Done (no-ref fallback)`);
-                } catch (fbErr: any) {
-                  images[i] = `error:${fbErr.message.slice(0, 80)}`;
-                }
-              } else {
-                images[i] = `error:${err.message.slice(0, 80)}`;
-              }
+              await new Promise(r => setTimeout(r, 2000));
             } else {
-              await new Promise(r => setTimeout(r, 5000));
+              try {
+                const url = await generateImage(prompt, "9:16", [], onNbTaskCreated);
+                images[i] = url;
+                console.log(`[ZvezdyNB ${i + 1}/${totalScenes}] ✓ Done (no-ref retry)`);
+                done = true;
+              } catch (fbErr: any) {
+                images[i] = `error:${fbErr.message?.slice(0, 80)}`;
+              }
             }
           }
+        }
+        if (!done && !images[i]?.startsWith("error:")) {
+          images[i] = `error:all_strategies_failed`;
         }
       }
 
