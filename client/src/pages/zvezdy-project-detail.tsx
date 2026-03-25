@@ -475,30 +475,47 @@ export default function ZvezdyProjectDetail() {
             </div>
           )}
         </div>
-        <div className="relative shrink-0 group">
-          {project.celebrityPhotoUrl ? (
-            <img
-              src={project.celebrityPhotoUrl}
-              alt={project.celebrityName || "Celebrity"}
-              className="w-20 h-20 rounded-xl object-cover object-top border border-border/60"
-            />
-          ) : (
-            <div className="w-20 h-20 rounded-xl bg-muted/40 border border-border/60 flex items-center justify-center">
-              <User className="h-8 w-8 text-muted-foreground" />
-            </div>
-          )}
-          <button
-            className="absolute inset-0 rounded-xl bg-black/50 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center cursor-pointer"
+        <div className="flex items-center gap-3 shrink-0">
+          <div className="relative group">
+            {project.celebrityPhotoUrl ? (
+              <img
+                src={project.celebrityPhotoUrl}
+                alt={project.celebrityName || "Celebrity"}
+                className="w-20 h-20 rounded-xl object-cover object-top border border-border/60"
+              />
+            ) : (
+              <div className="w-20 h-20 rounded-xl bg-muted/40 border border-border/60 flex items-center justify-center">
+                <User className="h-8 w-8 text-muted-foreground" />
+              </div>
+            )}
+            <button
+              className="absolute inset-0 rounded-xl bg-black/50 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center cursor-pointer"
+              onClick={() => photoUploadRef.current?.click()}
+              title="Загрузить своё фото"
+              data-testid="button-zvezdy-upload-photo-overlay"
+            >
+              {uploadPhotoMutation.isPending ? (
+                <Loader2 className="h-5 w-5 text-white animate-spin" />
+              ) : (
+                <Camera className="h-5 w-5 text-white" />
+              )}
+            </button>
+          </div>
+          <Button
+            variant={project.celebrityPhotoUrl ? "outline" : "default"}
+            size="sm"
+            className={project.celebrityPhotoUrl ? "h-8 text-xs" : "h-9 text-xs bg-primary"}
             onClick={() => photoUploadRef.current?.click()}
-            title="Загрузить своё фото"
-            data-testid="button-zvezdy-upload-photo-overlay"
+            disabled={uploadPhotoMutation.isPending}
+            data-testid="button-zvezdy-upload-photo"
           >
             {uploadPhotoMutation.isPending ? (
-              <Loader2 className="h-5 w-5 text-white animate-spin" />
+              <Loader2 className="h-3.5 w-3.5 mr-1.5 animate-spin" />
             ) : (
-              <Camera className="h-5 w-5 text-white" />
+              <Upload className="h-3.5 w-3.5 mr-1.5" />
             )}
-          </button>
+            {project.celebrityPhotoUrl ? "Заменить фото" : "Загрузить фото"}
+          </Button>
           <input
             ref={photoUploadRef}
             type="file"
