@@ -7935,7 +7935,7 @@ ${extracted.celebrity_slug ? `Wikipedia: ${extracted.celebrity_slug}` : ""}
   });
 
   // Upload a custom celebrity reference photo (replaces Wikipedia thumbnail)
-  app.post("/api/zvezdy/projects/:id/upload-celebrity-photo", upload.single("photo"), async (req, res) => {
+  app.post("/api/zvezdy/projects/:id/upload-celebrity-photo", imageUpload.single("photo"), async (req, res) => {
     try {
       const id = parseInt(req.params.id);
       const project = await storage.getZvezdyProject(id);
