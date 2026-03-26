@@ -224,6 +224,27 @@ export default function ZvezdyProjectDetail() {
   });
 
   const [regenVideoScenes, setRegenVideoScenes] = useState<Set<number>>(new Set());
+  const [regenAllVideosLoading, setRegenAllVideosLoading] = useState(false);
+
+  const regenAllFailedVideos = async () => {
+    if (!projectId || regenAllVideosLoading) return;
+    const vids = (project.videos as string[] || []);
+    const failedIndices = vids.map((url, i) => ({ url, i })).filter(({ url }) => !url || url.startsWith("error:")).map(f => f.i);
+    if (failedIndices.length === 0) return;
+    setRegenAllVideosLoading(true);
+    setRegenVideoScenes(new Set(failedIndices));
+    let done = 0;
+    for (const i of failedIndices) {
+      try {
+        const res = await fetch(`/api/zvezdy/projects/${projectId}/regenerate-video/${i}`, { method: "POST" });
+        if (res.ok) done++;
+      } catch {}
+      setRegenVideoScenes(prev => { const s = new Set(prev); s.delete(i); return s; });
+    }
+    await refetchProject();
+    toast({ title: `Готово: ${done}/${failedIndices.length} видео перегенерировано` });
+    setRegenAllVideosLoading(false);
+  };
 
   const regenSingleVideo = async (sceneIndex: number) => {
     setRegenVideoScenes(prev => new Set(prev).add(sceneIndex));
@@ -1486,7 +1507,7 @@ export default function ZvezdyProjectDetail() {
           </div>
 
           {hasVideos && (
-            <div className="flex items-center mb-2">
+            <div className="flex items-center justify-between mb-2 flex-wrap gap-2">
               <button
                 onClick={handleDownloadAllVideos}
                 className="flex items-center gap-1.5 text-xs text-primary hover:text-primary/80 transition-colors"
@@ -1496,6 +1517,20 @@ export default function ZvezdyProjectDetail() {
                 <Download className="h-3 w-3" />
                 {`Скачать все клипы (${videos.filter(u => u && !u.startsWith("error:")).length})`}
               </button>
+              {videos.some(u => !u || u.startsWith("error:")) && (
+                <button
+                  onClick={regenAllFailedVideos}
+                  disabled={regenAllVideosLoading || regenVideoScenes.size > 0}
+                  className="flex items-center gap-1.5 text-xs px-2.5 py-1 rounded-md bg-primary/15 hover:bg-primary/25 text-primary disabled:opacity-50 transition-colors font-medium border border-primary/20"
+                  data-testid="button-zvezdy-regen-all-failed-videos"
+                  title="Перегенерировать все клипы с ошибками"
+                >
+                  {regenAllVideosLoading ? <Loader2 className="h-3 w-3 animate-spin" /> : <RefreshCw className="h-3 w-3" />}
+                  {regenAllVideosLoading
+                    ? "Генерация..."
+                    : `Перегенерировать ошибки (${videos.filter(u => !u || u.startsWith("error:")).length})`}
+                </button>
+              )}
             </div>
           )}
 

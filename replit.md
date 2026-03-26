@@ -49,6 +49,7 @@ The project aims to simplify and automate the creation of engaging, high-quality
 -   **Advanced Video Assembly**: FFmpeg handles precise video trimming to match audio timings, applies 0.3s crossfade transitions, concatenates clips, overlays audio (ambient + voiceover), and burns subtitles.
 -   **Dynamic Styling**: Sref presets for Midjourney and NB Style presets allow for consistent visual aesthetics across projects, with AI assistance for auto-selection based on project topic.
 -   **Real-time Feedback**: Polling-based progress updates for each generation step, with visual galleries for previewing generated images and videos.
+-   **Bulk Error Recovery**: "Перегенерировать все с ошибками" button in video galleries (both Истории and Звёзды) — one-click sequential regeneration of all failed clips without touching successful ones.
 -   **UI/UX**: Dark mode by default with purple accents, sidebar navigation, card-based layouts, and a 3-step new project flow.
 
 ## External Dependencies

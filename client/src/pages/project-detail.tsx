@@ -3177,6 +3177,31 @@ function VideosGalleryCollapsible({
     }
   };
 
+  const [regenAllFailedLoading, setRegenAllFailedLoading] = useState(false);
+
+  const handleRegenerateAllFailedVideos = async () => {
+    if (!projectId || regenAllFailedLoading) return;
+    const toRegen = videos.map((url, i) => ({ url, i })).filter(({ url }) => !url || url.startsWith("error:")).map(f => f.i);
+    if (toRegen.length === 0) return;
+    setRegenAllFailedLoading(true);
+    setVideoRegeneratingSet(new Set(toRegen));
+    let done = 0;
+    for (const i of toRegen) {
+      try {
+        await apiRequest("POST", "/api/regenerate-video", { projectId, frameIndex: i });
+        done++;
+      } catch {
+        // continue with others
+      } finally {
+        setVideoRegeneratingSet((prev) => { const n = new Set(prev); n.delete(i); return n; });
+      }
+    }
+    queryClient.invalidateQueries({ queryKey: ["/api/projects", projectId] });
+    queryClient.invalidateQueries({ queryKey: ["/api/production-status", projectId] });
+    toast({ title: `Готово: ${done}/${toRegen.length} видео перегенерировано` });
+    setRegenAllFailedLoading(false);
+  };
+
   const failedFrames = videos.map((url, i) => ({ url, i })).filter(({ url }) => !url || url.startsWith("error:"));
   const validFrames = videos.map((url, i) => ({ url, i })).filter(({ url }) => url && !url.startsWith("error:"));
 
@@ -3209,18 +3234,32 @@ function VideosGalleryCollapsible({
 
           {failedFrames.length > 0 && (
             <div className="space-y-2">
-              <div className="flex items-center justify-between">
-                <p className="text-xs font-medium text-destructive/80 uppercase tracking-wide">Кадры с ошибкой</p>
-                <button
-                  onClick={handleRecoverTasks}
-                  disabled={recoverLoading}
-                  className="flex items-center gap-1.5 text-xs text-primary hover:text-primary/80 disabled:opacity-50 transition-colors"
-                  data-testid="button-recover-video-tasks"
-                  title="Проверить: вдруг Kie.ai уже сгенерировал видео после отказа"
-                >
-                  {recoverLoading ? <Loader2 className="h-3 w-3 animate-spin" /> : <RefreshCw className="h-3 w-3" />}
-                  Проверить незавершённые задачи в Kie.ai
-                </button>
+              <div className="flex items-center justify-between flex-wrap gap-2">
+                <p className="text-xs font-medium text-destructive/80 uppercase tracking-wide">
+                  Кадры с ошибкой ({failedFrames.length})
+                </p>
+                <div className="flex items-center gap-2 flex-wrap">
+                  <button
+                    onClick={handleRegenerateAllFailedVideos}
+                    disabled={regenAllFailedLoading || videoRegeneratingSet.size > 0}
+                    className="flex items-center gap-1.5 text-xs px-2.5 py-1 rounded-md bg-primary/15 hover:bg-primary/25 text-primary disabled:opacity-50 transition-colors font-medium border border-primary/20"
+                    data-testid="button-regen-all-failed-videos"
+                    title={`Перегенерировать все ${failedFrames.length} видео с ошибками`}
+                  >
+                    {regenAllFailedLoading ? <Loader2 className="h-3 w-3 animate-spin" /> : <RefreshCw className="h-3 w-3" />}
+                    {regenAllFailedLoading ? `Генерация...` : `Перегенерировать все (${failedFrames.length})`}
+                  </button>
+                  <button
+                    onClick={handleRecoverTasks}
+                    disabled={recoverLoading}
+                    className="flex items-center gap-1.5 text-xs text-primary hover:text-primary/80 disabled:opacity-50 transition-colors"
+                    data-testid="button-recover-video-tasks"
+                    title="Проверить: вдруг Kie.ai уже сгенерировал видео после отказа"
+                  >
+                    {recoverLoading ? <Loader2 className="h-3 w-3 animate-spin" /> : <RefreshCw className="h-3 w-3" />}
+                    Проверить незавершённые задачи в Kie.ai
+                  </button>
+                </div>
               </div>
               {failedFrames.map(({ i }) => {
                 const isVideoRegen = videoRegeneratingSet.has(i);
