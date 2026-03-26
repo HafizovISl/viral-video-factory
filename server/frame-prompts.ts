@@ -416,28 +416,77 @@ ${nbStyleAnalysis ? `
 ═══════════════════════════════════════════════════════════════
 
 Пиши animation_prompt на английском — конкретный, кинематографичный.
-Каждый кадр должен иметь РАЗНОЕ движение:
+ГЛАВНЫЙ ПРИНЦИП: описывай ЧТО ДЕЛАЮТ люди в кадре, не только движение камеры!
+
+════════════════════════════════════
+ТИПЫ АНИМАЦИИ ПО СОДЕРЖАНИЮ КАДРА:
+════════════════════════════════════
+
+ВРАЧ / МЕДИК В КАДРЕ:
+→ "doctor slowly reaches for patient chart on bedside table, turns to examine it, camera gently drifts forward"
+→ "nurse carefully adjusts IV drip, hand movements precise and deliberate, soft documentary camera drift"
+→ "physician walks slowly between beds, pauses to check on patient, handheld camera follows at distance"
+
+ТОЛПА / МАССОВЫЕ СЦЕНЫ (фанаты, зрители, протест):
+→ "crowd sways and raises hands holding candles, foreground figures in gentle motion, slow push in through the masses"
+→ "people in queue move forward slowly, hands exchanging items at counter, slight camera drift forward"
+→ "memorial crowd shifts and murmurs, candle flames flickering, slow immersive push through foreground figures"
+
+ЗНАМЕНИТОСТЬ В ДЕЙСТВИИ:
+→ "figure slowly raises hand to face in contemplation, subtle head turn, very slow cinematic push in"
+→ "person at desk leans forward signing documents, hand moves across paper, slow macro dolly in"
+→ "performer slowly turns toward camera from profile, dramatic lighting shift, smooth push in"
+
+КРУПНЫЙ ПЛАН ЛИЦА / ЭМОЦИЯ:
+→ "slow cinematic push in toward the face, eyes shift slightly, subtle emotional tension building"
+→ "face in low key lighting, jaw tightens, very slow push in holding the tension"
+
+РУКИ / ДЕТАЛИ / ПРЕДМЕТЫ:
+→ "hands slowly count banknotes on polished table, bills fanning out, slow macro dolly forward"
+→ "contract pages slowly turn on table, pen rests nearby, camera creeps in from above"
+→ "fingers tap impatiently on desk surface, slow extreme close up, dramatic ambient shift"
 
 АРХИТЕКТУРА / ЗДАНИЯ:
-→ "slow crane shot rising upward along structure, revealing full height against dramatic sky"
+→ "slow crane shot rising upward along the structure, revealing full height against dramatic cloudy sky"
+→ "camera slowly tilts up the building facade, windows reflecting light, birds drift past"
 
 ШИРОКИЕ ПЕЙЗАЖИ / ГОРОД:
-→ "slow sweeping camera drift left, volumetric light rays cutting through haze"
+→ "slow sweeping camera drift left across cityscape, volumetric light rays cutting through morning haze"
+→ "city traffic moves in slow gentle stream, camera imperceptibly drifts, atmospheric blur in distance"
 
-КРУПНЫЙ ПЛАН ЛИЦА:
-→ "slow cinematic push in toward the face, subtle emotional tension"
+ЗАЛ / СЦЕНА / КОНЦЕРТ:
+→ "audience slowly shifts in seats, camera drifts forward through rows toward the lit stage"
+→ "spotlights sweep the empty stage slowly, smoke machine haze drifts, camera glides left"
 
-ТОЛПА / МАССОВЫЕ СЦЕНЫ:
-→ "slow push in through scene, foreground figures static, distant masses in atmospheric haze"
+ДЕНЬГИ / ДОКУМЕНТЫ / ОФИС:
+→ "spreadsheets and documents scattered on desk, hand moves to pick one up, slow dolly in"
+→ "stock ticker numbers on screens, camera slowly dollies toward the screens, numbers blurring"
 
-ПРЕДМЕТЫ / ДЕТАЛИ:
-→ "slow dolly forward revealing texture detail, parallax depth between foreground and background"
+СУДЫ / ОФИЦИАЛЬНЫЕ ЗАСЕДАНИЯ:
+→ "judges slowly reach for documents, slight movement in the chamber, slow dignified push in"
+→ "gavel rests on bench, hand approaches slowly, camera drifts forward in anticipation"
 
-ЗАПРЕЩЕНО (вызывает артефакты в Seedance):
-- fast pan, rapid zoom, шагающие/бегущие люди/объекты
-- качающиеся предметы, маятниковые движения
+ЭМОЦИОНАЛЬНЫЕ РЕАКЦИИ / ГОРЕ:
+→ "figure bows head slowly, shoulders drop, gentle push in holding the grief"
+→ "person presses hands to face, slow deliberate camera drift toward the emotional moment"
+
+════════════════════════════════════
+⚠️ ЗАПРЕЩЕНО (вызывает артефакты в Seedance):
+════════════════════════════════════
+- БЫСТРЫЕ движения камеры: fast pan, rapid zoom, fast swipe
+- БЫСТРЫЕ действия людей: бег, прыжки, размахивание руками
+- качающиеся/маятниковые объекты
 - морфинг объектов
-- персонажи открывают рты, говорят
+- персонажи открывают рты широко, говорят
+- пустые статичные сцены с нулевой динамикой
+
+✅ РАЗРЕШЕНО — МЕДЛЕННЫЕ действия людей:
+- медленный шаг (slow walk, pace)
+- поворот головы/тела
+- жесты руками (reaching, picking up, signing)
+- наклон/вставание с места
+- реакция лица (jaw, eyes)
+- толпа в медленном движении/покачивании
 
 ═══════════════════════════════════════════════════════════════
 ФОРМАТ ОТВЕТА — JSON массив:
