@@ -225,10 +225,30 @@ export default function ZvezdyProjectDetail() {
 
   const [regenVideoScenes, setRegenVideoScenes] = useState<Set<number>>(new Set());
   const [regenAllVideosLoading, setRegenAllVideosLoading] = useState(false);
+  const [uploadingVideoFrames, setUploadingVideoFrames] = useState<Set<number>>(new Set());
+
+  const handleUploadZvezdyVideo = async (sceneIndex: number, file?: File) => {
+    if (!projectId || !file) return;
+    setUploadingVideoFrames(prev => new Set(prev).add(sceneIndex));
+    try {
+      const formData = new FormData();
+      formData.append("sceneIndex", String(sceneIndex));
+      formData.append("video", file);
+      const res = await fetch(`/api/zvezdy/projects/${projectId}/upload-frame-video`, { method: "POST", body: formData });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.message || "Ошибка загрузки");
+      await refetchProject();
+      toast({ title: `Видео сцены ${sceneIndex + 1} загружено` });
+    } catch (err: any) {
+      toast({ title: "Ошибка загрузки видео", description: err.message, variant: "destructive" });
+    } finally {
+      setUploadingVideoFrames(prev => { const n = new Set(prev); n.delete(sceneIndex); return n; });
+    }
+  };
 
   const regenAllFailedVideos = async () => {
     if (!projectId || regenAllVideosLoading) return;
-    const vids = (project.videos as string[] || []);
+    const vids = ((project?.videos as string[]) || []);
     const failedIndices = vids.map((url, i) => ({ url, i })).filter(({ url }) => !url || url.startsWith("error:")).map(f => f.i);
     if (failedIndices.length === 0) return;
     setRegenAllVideosLoading(true);
@@ -256,7 +276,7 @@ export default function ZvezdyProjectDetail() {
         throw new Error(err.message || "Ошибка");
       }
       toast({ title: `Сцена ${sceneIndex + 1}: переген запущен` });
-      const originalUrl = (project.videos as string[] || [])[sceneIndex] || "";
+      const originalUrl = ((project?.videos as string[]) || [])[sceneIndex] || "";
       const start = Date.now();
       const interval = setInterval(async () => {
         const result = await refetchProject();
@@ -1538,6 +1558,7 @@ export default function ZvezdyProjectDetail() {
             <div className="grid grid-cols-3 sm:grid-cols-4 gap-2">
               {videos.map((url, i) => {
                 const isRegen = regenVideoScenes.has(i);
+                const isUploading = uploadingVideoFrames.has(i);
                 return isValidUrl(url) ? (
                   <div key={i} className="group relative aspect-[9/16] rounded overflow-hidden bg-muted/30">
                     <video
@@ -1552,28 +1573,34 @@ export default function ZvezdyProjectDetail() {
                     <div className="absolute bottom-0 left-0 right-0 bg-black/60 text-white text-xs text-center py-0.5">
                       {i + 1}
                     </div>
-                    {isRegen ? (
+                    {isRegen || isUploading ? (
                       <div className="absolute inset-0 bg-black/60 flex flex-col items-center justify-center gap-1">
                         <Loader2 className="h-5 w-5 animate-spin text-white" />
-                        <span className="text-white text-xs">Генерирую...</span>
+                        <span className="text-white text-xs">{isUploading ? "Загрузка..." : "Генерирую..."}</span>
                       </div>
                     ) : (
-                      <button
-                        className="absolute top-1 right-1 opacity-0 group-hover:opacity-100 transition-opacity bg-black/70 hover:bg-primary/80 rounded p-1"
-                        title={`Перегенерировать клип ${i + 1}`}
-                        onClick={() => regenSingleVideo(i)}
-                        data-testid={`button-zvezdy-regen-video-${i}`}
-                      >
-                        <RefreshCw className="h-3 w-3 text-white" />
-                      </button>
+                      <div className="absolute top-1 right-1 flex gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
+                        <button
+                          className="bg-black/70 hover:bg-primary/80 rounded p-1"
+                          title={`Перегенерировать клип ${i + 1}`}
+                          onClick={() => regenSingleVideo(i)}
+                          data-testid={`button-zvezdy-regen-video-${i}`}
+                        >
+                          <RefreshCw className="h-3 w-3 text-white" />
+                        </button>
+                        <label className="bg-black/70 hover:bg-primary/80 rounded p-1 cursor-pointer" title={`Заменить клип ${i + 1} файлом`} data-testid={`label-zvezdy-upload-video-${i}`}>
+                          <input type="file" accept="video/mp4,video/mov,video/*" className="hidden" onChange={e => handleUploadZvezdyVideo(i, e.target.files?.[0])} />
+                          <Upload className="h-3 w-3 text-white" />
+                        </label>
+                      </div>
                     )}
                   </div>
                 ) : (
                   <div key={i} className="relative aspect-[9/16] rounded bg-muted/30 flex items-center justify-center">
-                    {isRegen ? (
+                    {isRegen || isUploading ? (
                       <div className="flex flex-col items-center gap-1">
                         <Loader2 className="h-4 w-4 animate-spin text-primary" />
-                        <span className="text-xs text-muted-foreground">Генерирую...</span>
+                        <span className="text-xs text-muted-foreground">{isUploading ? "Загрузка..." : "Генерирую..."}</span>
                       </div>
                     ) : url?.startsWith("error:") ? (
                       <div className="flex flex-col items-center gap-1 p-1">
@@ -1585,9 +1612,20 @@ export default function ZvezdyProjectDetail() {
                         >
                           Повтор
                         </button>
+                        <label className="flex items-center gap-0.5 text-xs text-muted-foreground hover:text-primary cursor-pointer" title="Загрузить видео вручную" data-testid={`label-zvezdy-upload-video-error-${i}`}>
+                          <input type="file" accept="video/mp4,video/mov,video/*" className="hidden" onChange={e => handleUploadZvezdyVideo(i, e.target.files?.[0])} />
+                          <Upload className="h-3 w-3" />
+                          <span>Загрузить</span>
+                        </label>
                       </div>
                     ) : (
-                      <span className="text-xs text-muted-foreground">{i + 1}</span>
+                      <label className="flex flex-col items-center justify-center gap-1 cursor-pointer hover:bg-muted/20 transition-colors w-full h-full p-2" title={`Загрузить видео для сцены ${i + 1}`} data-testid={`label-zvezdy-upload-video-empty-${i}`}>
+                        <input type="file" accept="video/mp4,video/mov,video/*" className="hidden" onChange={e => handleUploadZvezdyVideo(i, e.target.files?.[0])} />
+                        <div className="h-8 w-8 rounded-full border-2 border-dashed border-muted-foreground/30 flex items-center justify-center">
+                          <Upload className="h-3 w-3 text-muted-foreground/50" />
+                        </div>
+                        <span className="text-[9px] text-muted-foreground text-center leading-tight">{i + 1}</span>
+                      </label>
                     )}
                   </div>
                 );

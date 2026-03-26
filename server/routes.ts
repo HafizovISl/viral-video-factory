@@ -7007,10 +7007,11 @@ Output: ONE paragraph, 2-4 sentences, English only. Name actual elements you see
         try {
           const currentVideos: string[] = ((await storage.getZvezdyProject(id))?.videos as string[]) || [];
           const videos = currentVideos.length === imageUrls.length ? [...currentVideos] : new Array(imageUrls.length).fill("");
-          const prompts = [animationPrompt, "Slow cinematic push in, atmospheric particles floating, subtle ambient light shift"];
-          const MAX_RETRIES = 2;
+          const safePrompt = "Slow cinematic push in, atmospheric particles floating, subtle ambient light shift, documentary feel";
+          const MAX_RETRIES = 4;
+          let usedSafe = false;
           for (let attempt = 0; attempt <= MAX_RETRIES; attempt++) {
-            const promptToUse = prompts[Math.min(attempt, prompts.length - 1)];
+            const promptToUse = (attempt === 0 && !usedSafe) ? animationPrompt : safePrompt;
             try {
               const taskId = await createVideoTask([resolvedUrl], promptToUse, videoDuration);
               const kieaiUrl = await pollVideoTask(taskId);
@@ -7020,11 +7021,19 @@ Output: ONE paragraph, 2-4 sentences, English only. Name actual elements you see
               console.log(`[ZvezdyRegen] Scene ${sceneIndex + 1} regenerated: ${url}`);
               break;
             } catch (err: any) {
+              const isE005 = err.message?.includes("Inappropriate content") || err.message?.includes("CONTENT_FLAGGED") || err.message?.includes("E005");
               console.warn(`[ZvezdyRegen] Scene ${sceneIndex + 1} attempt ${attempt} failed: ${err.message}`);
+              if (isE005 && !usedSafe) {
+                usedSafe = true;
+                console.log(`[ZvezdyRegen] Scene ${sceneIndex + 1} switching to safe prompt`);
+              }
               if (attempt === MAX_RETRIES) {
                 videos[sceneIndex] = `error:${err.message.slice(0, 80)}`;
                 await storage.updateZvezdyProject(id, { videos: [...videos] });
-              } else await new Promise(r => setTimeout(r, 5000));
+              } else {
+                const delay = isE005 ? 3000 : 8000;
+                await new Promise(r => setTimeout(r, delay));
+              }
             }
           }
         } catch (e: any) {
@@ -7032,6 +7041,35 @@ Output: ONE paragraph, 2-4 sentences, English only. Name actual elements you see
         }
       })();
     } catch (e: any) { res.status(500).json({ message: e.message }); }
+  });
+
+  // POST upload video file manually for a zvezdy scene
+  app.post("/api/zvezdy/projects/:id/upload-frame-video", frameVideoUpload.single("video"), async (req: any, res) => {
+    try {
+      const id = parseInt(req.params.id);
+      const sceneIndex = parseInt(req.body.sceneIndex);
+      if (isNaN(id) || isNaN(sceneIndex) || !req.file) {
+        return res.status(400).json({ message: "id, sceneIndex, video file required" });
+      }
+      const project = await storage.getZvezdyProject(id);
+      if (!project) return res.status(404).json({ message: "Проект не найден" });
+
+      const tmpPath = req.file.path;
+      const filename = `project_${id}_frame_${sceneIndex}_upload_${Date.now()}.mp4`;
+      const gcsUrl = await uploadProjectVideo(tmpPath, filename);
+      fs.unlinkSync(tmpPath);
+
+      const videos: string[] = [...((project.videos as string[]) || [])];
+      while (videos.length <= sceneIndex) videos.push("");
+      videos[sceneIndex] = gcsUrl;
+
+      await storage.updateZvezdyProject(id, { videos });
+      console.log(`[ZvezdyUpload] Saved frame ${sceneIndex} for project ${id}: ${gcsUrl.slice(0, 80)}`);
+      res.json({ success: true, sceneIndex, videoUrl: gcsUrl });
+    } catch (error: any) {
+      if (req.file?.path) { try { fs.unlinkSync(req.file.path); } catch {} }
+      res.status(500).json({ message: error.message });
+    }
   });
 
   // POST assemble zvezdy video (with uploaded audio)
