@@ -115,7 +115,7 @@ export async function pollUntilDone(taskId: string, maxWaitMs = 600000): Promise
     if (status.state === "fail") {
       const failMsg = status.failMsg || status.failCode || "unknown error";
       if (failMsg.includes("E005") || failMsg.toLowerCase().includes("flagged as sensitive")) {
-        throw new Error(`CONTENT_FLAGGED: Kie.ai заблокировал контент (E005). Перегенерируйте изображение для этого кадра и попробуйте снова.`);
+        throw new Error(`CONTENT_FLAGGED: Kie.ai заблокировал контент (E005). Промпт заблокирован модерацией.`);
       }
       // "Authentication timed out" is a transient Kie.ai server error — retry up to 3 times
       if (
@@ -291,30 +291,45 @@ export async function generateImage(
   // Per OpenAPI spec: "File URL after upload, not file content"
   const validRefs = referenceImages.filter(r => r.startsWith("http"));
   const imageInputArr = validRefs.length > 0 ? validRefs.slice(0, 14) : undefined;
-  if (imageInputArr) {
-    console.log(`[Kie.ai] generateImage with image_input[]: ${imageInputArr[0].slice(0, 80)}`);
-  } else {
-    console.log(`[Kie.ai] generateImage without reference image`);
-  }
-  const taskId = await createTask("nano-banana-2", {
+
+  const taskInput = {
     prompt,
     negative_prompt: IMAGE_NEGATIVE_PROMPT,
     ...(imageInputArr ? { image_input: imageInputArr } : {}),
     aspect_ratio: aspectRatio,
     resolution: "1K",
     output_format: "png",
-  });
+  };
 
-  console.log(`[Kie.ai] Image task created: ${taskId}`);
-  if (onTaskCreated) onTaskCreated(taskId);
+  // E005 from Kie.ai can be a transient false-positive — retry the full task up to 2 extra times
+  const maxAttempts = 3;
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    if (imageInputArr) {
+      console.log(`[Kie.ai] generateImage with image_input[] (attempt ${attempt}): ${imageInputArr[0].slice(0, 80)}`);
+    } else {
+      console.log(`[Kie.ai] generateImage without reference image (attempt ${attempt})`);
+    }
 
-  const urls = await pollUntilDone(taskId, 300000);
+    const taskId = await createTask("nano-banana-2", taskInput);
+    console.log(`[Kie.ai] Image task created: ${taskId}`);
+    if (attempt === 1 && onTaskCreated) onTaskCreated(taskId);
 
-  if (urls.length === 0) {
-    throw new Error("No image URL returned");
+    try {
+      const urls = await pollUntilDone(taskId, 300000);
+      if (urls.length === 0) throw new Error("No image URL returned");
+      return urls[0];
+    } catch (err: any) {
+      const isE005 = err.message?.includes("CONTENT_FLAGGED") || err.message?.includes("E005");
+      if (isE005 && attempt < maxAttempts) {
+        console.warn(`[Kie.ai] E005 on attempt ${attempt}/${maxAttempts} — possible transient false-positive, retrying in 8s...`);
+        await sleep(8000);
+        continue;
+      }
+      throw err;
+    }
   }
 
-  return urls[0];
+  throw new Error("generateImage: max attempts exceeded");
 }
 
 export async function generateImageNanoBananaAll(

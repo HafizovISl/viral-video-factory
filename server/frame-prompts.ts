@@ -212,19 +212,38 @@ ${nbStyleAnalysis ? `
 ═══════════════════════════════════════════════════════════════
 
 Пиши animation_prompt на английском — конкретный, кинематографичный.
+ГЛАВНЫЙ ПРИНЦИП: описывай ЧТО ДЕЛАЮТ люди в кадре, не только движение камеры!
 Каждый кадр должен иметь РАЗНОЕ движение. Подбирай под тип сцены:
 
+ПЕРСОНАЖ В ДЕЙСТВИИ (врач, солдат, рабочий, преступник и т.д.):
+→ "figure slowly reaches for object, deliberate careful hand movement, camera gently drifts forward"
+→ "person slowly turns head, shoulder drops, subtle weight shift, very slow cinematic push in"
+→ "physician slowly walks between rows, pauses mid-frame, slight handheld camera drift"
+→ "figure leans forward over table, hand moves across paper, slow macro dolly in"
+
+ТОЛПА / МАССОВЫЕ СЦЕНЫ (протест, суд, рынок, больница):
+→ "crowd shifts and sways slowly, foreground figures in gentle motion, slow immersive push through masses"
+→ "people in queue move forward slightly, hands exchanging items, camera drifts imperceptibly forward"
+→ "audience stirs in seats, murmur ripples through crowd, slow dignified push in from back"
+
+КРУПНЫЙ ПЛАН ЛИЦА / ЭМОЦИЯ:
+→ "slow cinematic push in toward the face, eyes shift slightly, subtle emotional tension building"
+→ "jaw tightens slowly, brow furrows, very slow push in holding the tension"
+→ "face half in shadow, slow breathing visible in shoulders, camera imperceptibly drifts forward"
+
+РУКИ / АРТЕФАКТЫ / ПРЕДМЕТЫ:
+→ "hands slowly count documents on polished table, papers fanning out, slow macro dolly forward"
+→ "finger traces line on paper, pen rests nearby, slow extreme close-up drift"
+→ "slow dolly forward revealing texture detail, parallax depth between foreground and background"
+→ "gentle camera tilt upward across the surface, raking light revealing fine detail and texture"
+
 АРХИТЕКТУРА / РУИНЫ / ЗДАНИЯ:
-→ "slow crane shot rising upward along [structure], revealing full height against dramatic sky"
-→ "slow pull back reveal, [monument/ruins] appearing in full grandeur"
+→ "slow crane shot rising upward along structure, revealing full height against dramatic sky"
+→ "slow pull back reveal, monument appearing in full grandeur, smoke drifting past"
 
 ШИРОКИЕ ПЕЙЗАЖИ / НЕБО / ГОРИЗОНТ:
 → "slow sweeping camera drift left, volumetric light rays cutting through dust and haze on the horizon"
 → "slow crane shot descending from sky toward ground level, revealing the scale of the scene"
-
-КРУПНЫЙ ПЛАН ЛИЦА / ПОРТРЕТ:
-→ "slow cinematic push in toward the face, subtle emotional tension, barely perceptible micro-expressions"
-→ "parallax drift: camera slides right while background shifts slightly left, depth revealed"
 
 ОГОНЬ / ФАКЕЛЫ / УГЛИ:
 → "camera holds static, organic amber fire flickering with stable base, glowing embers rising upward slowly, warm light pulsing across stone surfaces"
@@ -235,23 +254,26 @@ ${nbStyleAnalysis ? `
 ВОДА / ОТРАЖЕНИЯ / МОКРЫЕ ПОВЕРХНОСТИ:
 → "static camera, water surface gently rippling outward, light caustics dancing across stone and faces"
 
-ТОЛПА / БИТВА / МАССОВЫЕ СЦЕНЫ:
-→ "slow push in through frozen scene, foreground figures static, distant masses barely stirring in atmospheric haze"
-→ "slow camera orbit left around the focal point, battle frozen mid-action"
-
-РУКИ / АРТЕФАКТЫ / КРУПНЫЕ ОБЪЕКТЫ:
-→ "slow dolly forward revealing texture detail, parallax depth between foreground and background"
-→ "gentle camera tilt upward across the surface, raking light revealing fine detail and texture"
-
 ТЁМНЫЕ ИНТЕРЬЕРЫ / СВЕЧИ / ПОДВАЛЫ:
 → "slow camera drift right, fog wisps rolling at ground level, dust motes floating in amber light shafts"
 
-ЗАПРЕЩЕНО (вызывает артефакты в Seedance):
-- fast pan, rapid zoom, шагающие/бегущие люди/объекты
+════════════════════════════════════
+⚠️ ЗАПРЕЩЕНО (вызывает артефакты в Seedance):
+════════════════════════════════════
+- БЫСТРЫЕ движения: fast pan, rapid zoom, fast swipe, fast tilt
+- БЫСТРЫЕ действия людей: бег, прыжки, размахивание руками, резкие повороты
 - качающиеся фонари, качающиеся тени, маятниковые движения
 - объекты двигаются за руками, объекты следуют жестам
 - морфинг объектов, объекты деформируются
-- персонажи открывают рты, говорят, двигают губами
+- персонажи открывают рты широко, говорят, двигают губами
+
+✅ РАЗРЕШЕНО — МЕДЛЕННЫЕ действия людей:
+- медленный шаг (slow walk, slow pace)
+- поворот головы/тела (slow head turn, weight shift)
+- жесты руками (reaching, picking up, signing, pointing)
+- наклон/вставание с места
+- реакция лица (jaw tightens, brow furrows, eyes shift)
+- толпа в медленном движении/покачивании (crowd sways)
 
 ⚠️ ОСОБЫЕ ЗАПРЕТЫ (добавляй если есть в сцене):
 - Фонарь/источник света: "lantern rigidly fixed, absolutely NO swinging, shadow anchored and static"
