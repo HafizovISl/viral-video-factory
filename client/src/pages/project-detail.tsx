@@ -391,7 +391,10 @@ export default function ProjectDetail() {
             projectId={projectId!}
             project={project}
             collapsed
-            onAllFilled={() => queryClient.invalidateQueries({ queryKey: ["/api/projects", projectId] })}
+            onAllFilled={async () => {
+              await apiRequest("POST", `/api/projects/${projectId}/mark-images-ready`, {});
+              queryClient.invalidateQueries({ queryKey: ["/api/projects", projectId] });
+            }}
           />
         </>
       )}
@@ -446,7 +449,10 @@ export default function ProjectDetail() {
           <ManualUploadSection
             projectId={projectId!}
             project={project}
-            onAllFilled={() => queryClient.invalidateQueries({ queryKey: ["/api/projects", projectId] })}
+            onAllFilled={async () => {
+              await apiRequest("POST", `/api/projects/${projectId}/mark-images-ready`, {});
+              queryClient.invalidateQueries({ queryKey: ["/api/projects", projectId] });
+            }}
           />
           {(project.images || []).filter((u: string) => u && !u.startsWith("error:")).length > 0 && (
             <ImagesGalleryCollapsible
@@ -2648,7 +2654,9 @@ function ManualUploadSection({
                 onClick={() => onAllFilled?.()}
                 className="px-3 py-1 text-xs font-medium rounded-md bg-primary text-primary-foreground hover:bg-primary/90 transition-colors"
               >
-                Перейти к анимации видео →
+                {(project.videos as string[] || []).some((v: string) => v && (v.startsWith("http") || v.startsWith("/api/")) && !v.startsWith("error:"))
+                  ? "Перейти к сборке видео →"
+                  : "Перейти к анимации видео →"}
               </button>
             )}
           </div>

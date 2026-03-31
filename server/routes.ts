@@ -2978,7 +2978,7 @@ Rules:
       if (previousStatus === "subtitles_adding") {
         // Revert to completed so user can try again with different style
         newStatus = "completed";
-      } else if (previousStatus === "assembling" && (project.videos as string[] || []).some((v: string) => v && v.startsWith("http"))) {
+      } else if (previousStatus === "assembling" && (project.videos as string[] || []).some((v: string) => v && (v.startsWith("http") || v.startsWith("/api/")) && !v.startsWith("error:"))) {
         newStatus = "videos_ready";
       } else if (previousStatus === "videos_generating" && project.images && project.images.length > 0) {
         newStatus = "images_ready";
@@ -3002,6 +3002,39 @@ Rules:
       res.json({ success: true, message: "Generation cancelled", newStatus });
     } catch (error: any) {
       console.error("Error cancelling generation:", error);
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  // Advance project from timings_ready/mj_unavailable to images_ready (or videos_ready if videos exist)
+  app.post("/api/projects/:id/mark-images-ready", async (req, res) => {
+    try {
+      const id = parseInt(req.params.id);
+      if (isNaN(id)) return res.status(400).json({ message: "Invalid project ID" });
+      const project = await storage.getProject(id);
+      if (!project) return res.status(404).json({ message: "Project not found" });
+
+      const validVideos = (project.videos as string[] || []).filter(
+        (v: string) => v && (v.startsWith("http") || v.startsWith("/api/")) && !v.startsWith("error:")
+      );
+      const validImages = (project.images || []).filter(
+        (u: string) => u && (u.startsWith("http") || u.startsWith("/api/")) && !u.startsWith("error:")
+      );
+
+      let newStatus: string;
+      if (validVideos.length > 0) {
+        newStatus = "videos_ready";
+      } else if (validImages.length > 0) {
+        newStatus = "images_ready";
+      } else {
+        newStatus = "timings_ready";
+      }
+
+      await storage.updateProject(id, { status: newStatus });
+      await storage.updateProductionStatus(id, { status: "idle", progress: 0, currentStep: null, error: null });
+      res.json({ success: true, newStatus });
+    } catch (error: any) {
+      console.error("Error marking images ready:", error);
       res.status(500).json({ message: error.message });
     }
   });
