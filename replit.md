@@ -59,8 +59,8 @@ The project aims to simplify and automate the creation of engaging, high-quality
 -   **Perplexity API**: For conducting parallel web searches to identify trending and viral topics.
 -   **Kie.ai Unified API**:
     -   **Nano Banana**: For text-to-image generation (`nano-banana-2` model, 9:16, 1K resolution).
-    -   **Midjourney**: For high-quality image generation (`mj_txt2img`, version 7, with sref support).
     -   **Grok Imagine**: For video animation from images (`grok-imagine/image-to-video` model, 6s, 720p, 20 tokens vs Seedance's 60 tokens).
+-   **useapi.net Midjourney v3 API**: For high-quality image generation. Flow: POST `/v3/midjourney/jobs/imagine` → poll `/v3/midjourney/jobs/{jobId}` → button U1-U4 → poll upscale jobs → 4 URLs. Auth: `USEAPI_API_KEY`. No channel ID needed (v3 auto-discovers). Account managed at `https://api.useapi.net/v3/midjourney/accounts`.
 -   **ElevenLabs Sound Effects API**: For AI-generated sound effects per frame (sizzling oil, water, crowd noise, etc.). Module: `server/elevenlabs-sfx.ts`. Route: `POST /api/projects/:id/generate-sfx`. DB fields: `sfx_video`, `sfx_data`. Volume adjustable (5-30%, default 12%). Claude Haiku picks SFX descriptions, ElevenLabs generates audio, FFmpeg mixes with `amix` filter using `adelay` per frame timing.
 -   **FFmpeg**: Open-source multimedia framework used for all video assembly, trimming, concatenation, audio overlay, SFX mixing, and subtitle burning tasks.
 -   **PostgreSQL**: Relational database for persistent storage of project data, production status, sref presets, and NB style presets.

@@ -1,0 +1,109 @@
+Real-Time SSE Streaming Guide
+October 27, 2025 (November 26, 2025)
+
+Table of contents
+What is SSE Streaming?
+Benefits
+Connection Stability Requirements
+SSE Event Format
+Initialized Event • event : initialized
+Job Lifecycle Events • event : midjourney_*
+Examples
+Best Practices
+Alternative: Webhook Callbacks
+This guide explains how to implement real-time Server-Sent Events (SSE) streaming for Midjourney v3 API.
+
+What is SSE Streaming?
+SSE streaming provides real-time job updates as events occur. When you set stream: true, the API returns a persistent connection that sends job progress events as they happen.
+
+Benefits
+Instant progress updates (no polling required)
+Real-time progress percentages
+Live status changes (created → started → progress → completed/failed/moderated)
+Lower latency than polling
+Connection Stability Requirements
+You must keep the SSE connection open until the job completes. If you disconnect prematurely (before receiving completed, failed, or moderated status):
+
+Job becomes stuck in progress status
+Consumes one of your available job slots
+Prevents new jobs from starting if you’re at your concurrent limit
+Remains stuck for 14 minutes until automatic timeout
+To fix stuck jobs call DELETE /jobs/jobId to free the job slot right away. Without manual cleanup, you must wait 14 minutes for automatic timeout.
+
+Common causes: Closing browser/Postman, network interruptions, application crashes.
+
+Alternatives if connection stability is a concern:
+
+Use webhooks: stream: false + replyUrl for fire-and-forget workflows
+Use polling: stream: false + GET /jobs/{jobId} for better connection control
+SSE Event Format
+SSE responses use the text/event-stream content type. Each line starts with data: followed by a JSON object:
+
+data: {"event":"initialized","message":"Stream initialized","jobId":"j1024...","seq":0,"ts":"22:41:58.458"}
+
+data: {"event":"midjourney_created","job":{"jobid":"j1024...","verb":"imagine","status":"created",...},"seq":1,"ts":"22:41:59.123"}
+
+data: {"event":"midjourney_progress","job":{"jobid":"j1024...","status":"progress","response":{"progress_percent":15},...},"seq":5,"ts":"22:42:10.456"}
+
+data: {"event":"midjourney_completed","job":{"jobid":"j1024...","status":"completed","response":{...},...},"seq":8,"ts":"22:42:25.789"}
+
+The following events are sent in event field during job execution:
+
+Event	Description	When Sent
+initialized	Stream initialized	First event when connection opens
+midjourney_created	Job created and queued	Immediately after job creation
+midjourney_started	Job processing started	When Midjourney begins processing
+midjourney_progress	Progress update	During job execution (includes progress_percent)
+midjourney_completed	Job completed successfully	When job finishes with results
+midjourney_failed	Job failed	On error or timeout
+midjourney_moderated	Content moderation	When prompt is flagged by Midjourney
+error	General error	On unexpected errors
+Initialized Event • event : initialized
+{
+  event: "initialized"
+  message: string            // "Stream initialized"
+  jobId: string              // Job ID
+  seq: number                // Sequence number (starts at 0)
+  ts: string                 // Timestamp (HH:MM:SS.mmm)
+}
+
+Job Lifecycle Events • event : midjourney_*
+All other events contain the full job object. See Job Response Model for complete response structure.
+
+Examples
+Curl
+JavaScript
+Python
+curl -N -H "Authorization: Bearer YOUR_API_TOKEN" \
+     -H "Content-Type: application/json" \
+     -X POST "https://api.useapi.net/v3/midjourney/jobs/imagine" \
+     -d '{"prompt":"a cat in a hat","stream":true}'
+
+Note: The -N flag disables buffering for real-time streaming.
+
+Best Practices
+Event Handling
+Always check job.status field to determine event type
+Handle all possible statuses: created, started, progress, completed, failed, moderated
+Progress Updates
+Extract job.response.progress_percent for visual feedback (if provided - not always present)
+Update UI in real-time as events arrive
+Media Extraction
+Access job.response.buttons for available actions
+Parse job.response.attachments for generated images/videos
+Use job.response.imageUx and job.response.videoUx for upscaled media from https://cdn.midjourney.com. See GET /proxy/cdn-midjourney to retrieve imageUx/videoUx assets via useapi.net proxy
+Error Handling
+Always implement proper error handling for SSE streams
+Check response status before processing stream
+Catch JSON parse errors gracefully
+Implement retry logic or fall back to polling (GET /jobs/jobid) if SSE fails
+Alternative: Webhook Callbacks
+If you prefer server-to-server notifications instead of client SSE streams, use the replyUrl parameter whit stream: false:
+
+{
+  "prompt": "a cat in a hat",
+  "stream": false,
+  "replyUrl": "https://your-server.com/webhook"
+}
+
+All job events will be POSTed to your webhook URL in real-time using content: application/json format, see Job Response Model for complete job events structure.

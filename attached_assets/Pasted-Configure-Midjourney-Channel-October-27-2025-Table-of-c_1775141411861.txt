@@ -1,0 +1,99 @@
+Configure Midjourney Channel
+October 27, 2025
+
+Table of contents
+Request Headers
+Request Body
+Responses
+Model
+Examples
+Try It
+Configure your Midjourney Discord channel for API access. The API automatically discovers your Midjourney DM (direct messages) channel from your Discord token.
+
+Multiple accounts supported: Configure multiple Discord accounts with automatic load balancing.
+
+Important: Same Discord account cannot be used for both v2 and v3 APIs simultaneously. If you have the account configured in v2, delete it from v2 first before configuring in v3. See Migration from v2 for details.
+
+https://api.useapi.net/v3/midjourney/accounts
+
+Request Headers
+Authorization: Bearer {API token}
+Content-Type: application/json
+
+API token is required, see Setup useapi.net for details.
+Request Body
+{
+  "discord": "Discord token",
+  "maxJobs": 3,
+  "maxImageJobs": 3,
+  "maxVideoJobs": 3,
+  "replyUrl": "https://your-server.com/webhook"
+}
+
+discord is required. Your Discord bot token. See Setup Midjourney for details.
+
+maxJobs is optional (default: 3). Maximum total concurrent jobs (all types combined) per channel. Must be between 1 and 15. Should match your Midjourney subscription plan Maximum Concurrent Jobs. Important: Specifying a higher number than your subscription supports will prevent API from functioning properly.
+
+maxImageJobs is optional (default: 3). Maximum concurrent image generation jobs. Must be between 1 and 12. Must be ≤ maxJobs.
+
+maxVideoJobs is optional (default: 3). Maximum concurrent video generation jobs. Must be between 1 and 12. Must be ≤ maxJobs.
+
+replyUrl is optional. Webhook URL for real-time job event callbacks. All job events will be POST-ed to this URL as they occur. Maximum length 2048 characters.
+
+Responses
+201
+200
+400
+401
+402
+409
+201 Created
+
+New channel configuration created successfully.
+
+{
+  "discord": "MTI...xyz",
+  "channel": "1234567890123456789",
+  "maxJobs": 3,
+  "maxImageJobs": 3,
+  "maxVideoJobs": 3,
+  "replyUrl": "https://your-server.com/webhook"
+}
+
+channel is automatically discovered from your Discord token (Midjourney DM (direct messages) channel ID).
+Model
+{ // TypeScript, all fields are optional
+  discord: string          // Discord token (first 3 and last 3 chars shown)
+  channel: string          // Discord channel ID (auto-discovered)
+  maxJobs: number          // Max total concurrent jobs
+  maxImageJobs: number     // Max concurrent image jobs
+  maxVideoJobs: number     // Max concurrent video jobs
+  replyUrl?: string        // Webhook URL for callbacks
+  error?: string           // Error message (if failed)
+}
+
+Examples
+Curl
+JavaScript
+Python
+curl -H "Accept: application/json" \
+     -H "Content-Type: application/json" \
+     -H "Authorization: Bearer YOUR_API_TOKEN" \
+     -X POST "https://api.useapi.net/v3/midjourney/accounts" \
+     -d '{
+       "discord": "YOUR_DISCORD_TOKEN",
+       "maxJobs": 3,
+       "maxImageJobs": 3,
+       "maxVideoJobs": 3,
+       "replyUrl": "https://your-server.com/webhook"
+     }'
+
+Try It
+API Token (see Setup useapi.net) 
+user:12345-abc…xyz
+discord (required) 
+maxJobs (1-15) 
+maxImageJobs (1-12) 
+maxVideoJobs (1-12) 
+replyUrl (optional) 
+Go

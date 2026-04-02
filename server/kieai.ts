@@ -165,9 +165,9 @@ export async function checkMjTaskStatus(taskId: string): Promise<{ done: boolean
   }
 }
 
-// ─── Midjourney API via useapi.net ─────────────────────────────────────────────
+// ─── Midjourney API via useapi.net v3 ──────────────────────────────────────────
 
-const USEAPI_BASE = "https://api.useapi.net/v2";
+const USEAPI_V3_BASE = "https://api.useapi.net/v3/midjourney";
 
 function getUseapiToken(): string {
   const token = process.env.USEAPI_API_KEY;
@@ -175,52 +175,50 @@ function getUseapiToken(): string {
   return token;
 }
 
-function getUseapiChannel(): string {
-  return process.env.USEAPI_CHANNEL_ID || "";
-}
-
-interface UseMJJob {
+interface UseMJJobV3 {
   jobid: string;
-  status: "started" | "moderated" | "failed" | "completed";
-  attachments?: Array<{ id: string; url: string }>;
-  buttons?: string[];
+  status: "created" | "started" | "progress" | "moderated" | "failed" | "completed";
+  response?: {
+    attachments?: Array<{ id: string; url: string }>;
+    buttons?: string[];
+    imageUx?: string;
+    progress_percent?: number;
+    error?: string;
+    errorDetails?: string;
+  };
   error?: string;
   errorDetails?: string;
-  code?: number;
 }
 
-async function useMJGetJob(jobid: string): Promise<UseMJJob> {
-  const response = await fetch(`${USEAPI_BASE}/jobs/?jobid=${jobid}`, {
+async function useMJGetJob(jobid: string): Promise<UseMJJobV3> {
+  const response = await fetch(`${USEAPI_V3_BASE}/jobs/${jobid}`, {
     headers: { Authorization: `Bearer ${getUseapiToken()}` },
   });
-  const result = await response.json();
-  if (response.status === 404) throw new Error(`MJ job ${jobid} not found`);
-  return result;
+  if (response.status === 404 || response.status === 410) {
+    throw new Error(`MJ job ${jobid} not found (${response.status})`);
+  }
+  return response.json();
 }
 
 async function useMJImagine(prompt: string): Promise<string> {
-  const channel = getUseapiChannel();
-  const body: Record<string, any> = { prompt, maxJobs: 3 };
-  if (channel) body.channel = channel;
-
-  const response = await fetch(`${USEAPI_BASE}/jobs/imagine`, {
+  const response = await fetch(`${USEAPI_V3_BASE}/jobs/imagine`, {
     method: "POST",
     headers: {
       Authorization: `Bearer ${getUseapiToken()}`,
       "Content-Type": "application/json",
     },
-    body: JSON.stringify(body),
+    body: JSON.stringify({ prompt, stream: false }),
   });
   const result = await response.json();
   if (!result.jobid) {
-    throw new Error(`MJ imagine failed (HTTP ${response.status}): ${result.error || result.errorDetails || JSON.stringify(result)}`);
+    throw new Error(`MJ imagine failed (HTTP ${response.status}): ${result.error || result.errorDetails || JSON.stringify(result).slice(0, 300)}`);
   }
-  console.log(`[MJ/useapi] Imagine job started: ${result.jobid}`);
+  console.log(`[MJ/v3] Imagine job started: ${result.jobid}`);
   return result.jobid;
 }
 
 async function useMJButton(jobid: string, button: string): Promise<string> {
-  const response = await fetch(`${USEAPI_BASE}/jobs/button`, {
+  const response = await fetch(`${USEAPI_V3_BASE}/jobs/button`, {
     method: "POST",
     headers: {
       Authorization: `Bearer ${getUseapiToken()}`,
@@ -230,12 +228,12 @@ async function useMJButton(jobid: string, button: string): Promise<string> {
   });
   const result = await response.json();
   if (!result.jobid) {
-    throw new Error(`MJ button ${button} failed: ${result.error || result.errorDetails || JSON.stringify(result)}`);
+    throw new Error(`MJ button ${button} failed: ${result.error || result.errorDetails || JSON.stringify(result).slice(0, 300)}`);
   }
   return result.jobid;
 }
 
-async function useMJPollJob(jobid: string, maxWaitMs = 900000): Promise<UseMJJob> {
+async function useMJPollJob(jobid: string, maxWaitMs = 900000): Promise<UseMJJobV3> {
   const startTime = Date.now();
   let interval = 5000;
 
@@ -247,12 +245,14 @@ async function useMJPollJob(jobid: string, maxWaitMs = 900000): Promise<UseMJJob
     }
 
     if (job.status === "failed" || job.status === "moderated") {
-      const reason = job.error || job.errorDetails || "unknown";
+      const reason = job.response?.error || job.response?.errorDetails || job.error || job.errorDetails || "unknown";
       const errKey = job.status === "moderated" ? "CONTENT_FLAGGED" : "FAILED";
       throw new Error(`${errKey}: MJ job ${jobid} ${job.status}: ${reason}`);
     }
 
-    console.log(`[MJ/useapi] Job ${jobid} status: ${job.status}, elapsed: ${Math.round((Date.now() - startTime) / 1000)}s`);
+    // v3 statuses: "created", "started", "progress" → still processing
+    const progress = job.response?.progress_percent;
+    console.log(`[MJ/v3] Job ${jobid} status: ${job.status}${progress !== undefined ? ` (${progress}%)` : ""}, elapsed: ${Math.round((Date.now() - startTime) / 1000)}s`);
     await sleep(interval);
 
     if (Date.now() - startTime > 60000) interval = 8000;
@@ -262,12 +262,14 @@ async function useMJPollJob(jobid: string, maxWaitMs = 900000): Promise<UseMJJob
   throw new Error(`MJ job ${jobid} timed out after ${maxWaitMs / 1000}s`);
 }
 
-// Legacy getMjTaskStatus — used for recovery polling (maps useapi.net job to old interface)
+// Legacy getMjTaskStatus — used for recovery polling
 async function getMjTaskStatus(jobid: string): Promise<{ done: boolean; failed: boolean; urls: string[] }> {
   try {
     const job = await useMJGetJob(jobid);
     if (job.status === "completed") {
-      const urls = (job.attachments || []).map(a => a.url).filter(Boolean);
+      const attachments = job.response?.attachments || [];
+      const urls = attachments.map(a => a.url).filter(Boolean);
+      if (urls.length === 0 && job.response?.imageUx) urls.push(job.response.imageUx);
       return { done: true, failed: false, urls };
     }
     if (job.status === "failed" || job.status === "moderated") {
@@ -415,23 +417,23 @@ export async function generateImageMidjourneyAll(
   if (onTaskCreated) onTaskCreated(imagineJobId);
 
   // Step 2: Wait for the 2×2 grid to be ready
-  console.log(`[MJ/useapi] Waiting for grid (jobid=${imagineJobId})...`);
+  console.log(`[MJ/v3] Waiting for grid (jobid=${imagineJobId})...`);
   const imagineJob = await useMJPollJob(imagineJobId, 900000);
 
-  const availableButtons = imagineJob.buttons || [];
+  const availableButtons = imagineJob.response?.buttons || [];
   const upscaleButtons = ["U1", "U2", "U3", "U4"].filter(b => availableButtons.includes(b));
-  console.log(`[MJ/useapi] Grid ready. Available buttons: ${availableButtons.join(", ")}`);
+  console.log(`[MJ/v3] Grid ready. Available buttons: ${availableButtons.join(", ")}`);
 
-  // Step 3: If no U buttons (older grid format) — return the grid URL directly
+  // Step 3: If no U buttons — return the grid URL directly
   if (upscaleButtons.length === 0) {
-    const gridUrl = imagineJob.attachments?.[0]?.url;
+    const gridUrl = imagineJob.response?.attachments?.[0]?.url || imagineJob.response?.imageUx;
     if (!gridUrl) throw new Error("MJ: no grid image URL returned");
-    console.log(`[MJ/useapi] No upscale buttons — returning grid URL`);
+    console.log(`[MJ/v3] No upscale buttons — returning grid URL`);
     return [gridUrl];
   }
 
   // Step 4: Upscale all available variants in parallel
-  console.log(`[MJ/useapi] Upscaling ${upscaleButtons.length} variants in parallel...`);
+  console.log(`[MJ/v3] Upscaling ${upscaleButtons.length} variants in parallel...`);
   const upscaleJobIds = await Promise.all(
     upscaleButtons.map(btn => useMJButton(imagineJobId, btn))
   );
@@ -441,22 +443,22 @@ export async function generateImageMidjourneyAll(
     upscaleJobIds.map(jobId => useMJPollJob(jobId, 900000))
   );
 
-  // Step 6: Collect successful upscale URLs
+  // Step 6: Collect successful upscale URLs (v3: check response.attachments then response.imageUx)
   const urls: string[] = [];
   for (let i = 0; i < upscaleResults.length; i++) {
     const res = upscaleResults[i];
     if (res.status === "fulfilled") {
-      const url = res.value.attachments?.[0]?.url;
+      const url = res.value.response?.attachments?.[0]?.url || res.value.response?.imageUx;
       if (url) urls.push(url);
-      else console.warn(`[MJ/useapi] Upscale ${upscaleButtons[i]}: no attachment URL`);
+      else console.warn(`[MJ/v3] Upscale ${upscaleButtons[i]}: no attachment URL`);
     } else {
-      console.warn(`[MJ/useapi] Upscale ${upscaleButtons[i]} failed: ${res.reason?.message}`);
+      console.warn(`[MJ/v3] Upscale ${upscaleButtons[i]} failed: ${res.reason?.message}`);
     }
   }
 
   if (urls.length === 0) throw new Error("MJ: No upscaled image URLs returned");
 
-  console.log(`[MJ/useapi] Done — ${urls.length}/${upscaleButtons.length} variants upscaled`);
+  console.log(`[MJ/v3] Done — ${urls.length}/${upscaleButtons.length} variants upscaled`);
   return urls;
 }
 
