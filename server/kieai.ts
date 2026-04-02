@@ -383,14 +383,38 @@ export async function generateImageNanoBananaAll(
   return urls;
 }
 
+// Strip NB-specific style suffix that causes MJ "Internal error" (prompt too long / conflicting instructions)
+function cleanPromptForMJ(prompt: string): string {
+  // These patterns mark the start of the NB style suffix — cut everything from here on
+  const cutPatterns = [
+    /,?\s*STRICTLY 9:16 VERTICAL portrait orientation[, ]/i,
+    /,?\s*bold ink outlines[, ]/i,
+    /,?\s*NO caption text overlays[, ]/i,
+    /,?\s*eye-level or low-angle camera perspective[, ]/i,
+    /,?\s*cinematic documentary photography, photorealistic[, ]/i,
+  ];
+  let clean = prompt;
+  for (const pat of cutPatterns) {
+    const match = clean.search(pat);
+    if (match > 80) { // never cut before 80 chars (scene description must remain)
+      clean = clean.slice(0, match).replace(/,\s*$/, "").trim();
+      break;
+    }
+  }
+  // Hard cap at 450 chars — MJ DM mode crashes on very long prompts
+  if (clean.length > 450) {
+    clean = clean.slice(0, 450).replace(/,\s*$/, "").trim();
+  }
+  return clean;
+}
+
 // Build full prompt with --ar 9:16, optional --sref, and speed mode flag
 function buildMJPrompt(prompt: string, speed: "relaxed" | "fast" | "turbo", srefCode?: string): string {
-  let p = prompt;
+  let p = cleanPromptForMJ(prompt); // strip NB-specific suffix before sending to MJ
   if (!p.includes("--ar")) p += " --ar 9:16";
   if (srefCode) p += ` --sref ${srefCode}`;
   if (speed === "fast") p += " --fast";
   else if (speed === "turbo") p += " --turbo";
-  // "relaxed" is default mode — no flag needed (or add --relax explicitly)
   return p;
 }
 
