@@ -165,111 +165,118 @@ export async function checkMjTaskStatus(taskId: string): Promise<{ done: boolean
   }
 }
 
-// ─── Midjourney API (separate endpoints) ──────────────────────────────────────
+// ─── Midjourney API via useapi.net ─────────────────────────────────────────────
 
-async function createMjTask(params: Record<string, any>, maxRetries = 3): Promise<string> {
-  const body = JSON.stringify(params);
-  console.log(`[MJ] createTask: taskType=${params.taskType}, speed=${params.speed}`);
+const USEAPI_BASE = "https://api.useapi.net/v2";
 
-  for (let attempt = 1; attempt <= maxRetries; attempt++) {
-    try {
-      const response = await fetch(`${KIE_API_BASE}/mj/generate`, {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${getApiKey()}`,
-          "Content-Type": "application/json",
-        },
-        body,
-      });
-
-      const result = await response.json();
-
-      if (result.code === 200) {
-        console.log(`[MJ] Task created: ${result.data.taskId}`);
-        return result.data.taskId;
-      }
-
-      if (result.code === 500 || result.code === 429) {
-        const waitTime = result.code === 429 ? 10000 : 5000;
-        console.warn(`[MJ] createTask error (${result.code}), attempt ${attempt}/${maxRetries}, retrying...`);
-        if (attempt < maxRetries) {
-          await sleep(waitTime * attempt);
-          continue;
-        }
-      }
-
-      throw new Error(`MJ createTask error (${result.code}): ${result.msg || JSON.stringify(result)}`);
-    } catch (err: any) {
-      if (err.message?.includes("MJ createTask error") && attempt === maxRetries) throw err;
-      if (attempt < maxRetries && !err.message?.includes("MJ createTask error")) {
-        console.warn(`[MJ] Network error attempt ${attempt}:`, err.message);
-        await sleep(5000 * attempt);
-        continue;
-      }
-      throw err;
-    }
-  }
-
-  throw new Error("MJ createTask: max retries exceeded");
+function getUseapiToken(): string {
+  const token = process.env.USEAPI_API_KEY;
+  if (!token) throw new Error("USEAPI_API_KEY is not configured");
+  return token;
 }
 
-async function getMjTaskStatus(taskId: string): Promise<{ done: boolean; failed: boolean; urls: string[] }> {
-  const response = await fetch(`${KIE_API_BASE}/mj/record-info?taskId=${taskId}`, {
-    headers: { Authorization: `Bearer ${getApiKey()}` },
+function getUseapiChannel(): string {
+  return process.env.USEAPI_CHANNEL_ID || "";
+}
+
+interface UseMJJob {
+  jobid: string;
+  status: "started" | "moderated" | "failed" | "completed";
+  attachments?: Array<{ id: string; url: string }>;
+  buttons?: string[];
+  error?: string;
+  errorDetails?: string;
+  code?: number;
+}
+
+async function useMJGetJob(jobid: string): Promise<UseMJJob> {
+  const response = await fetch(`${USEAPI_BASE}/jobs/?jobid=${jobid}`, {
+    headers: { Authorization: `Bearer ${getUseapiToken()}` },
   });
-
   const result = await response.json();
-  if (result.code !== 200) {
-    throw new Error(`MJ record-info error (${result.code}): ${result.msg}`);
-  }
-
-  const data = result.data;
-  // successFlag: 0=generating, 1=success, 2=failed, 3=generation failed
-  const successFlag = data.successFlag;
-
-  if (successFlag === 1) {
-    let urls: string[] = [];
-    try {
-      const info = typeof data.resultInfoJson === "string"
-        ? JSON.parse(data.resultInfoJson)
-        : data.resultInfoJson;
-      urls = (info?.resultUrls || []).map((r: any) => r.resultUrl || r).filter(Boolean);
-    } catch {
-      console.warn("[MJ] Failed to parse resultInfoJson:", data.resultInfoJson);
-    }
-    return { done: true, failed: false, urls };
-  }
-
-  if (successFlag === 2 || successFlag === 3) {
-    return { done: true, failed: true, urls: [] };
-  }
-
-  return { done: false, failed: false, urls: [] };
+  if (response.status === 404) throw new Error(`MJ job ${jobid} not found`);
+  return result;
 }
 
-async function pollMjUntilDone(taskId: string, maxWaitMs = 600000): Promise<string[]> {
+async function useMJImagine(prompt: string): Promise<string> {
+  const channel = getUseapiChannel();
+  const body: Record<string, any> = { prompt, maxJobs: 3 };
+  if (channel) body.channel = channel;
+
+  const response = await fetch(`${USEAPI_BASE}/jobs/imagine`, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${getUseapiToken()}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify(body),
+  });
+  const result = await response.json();
+  if (!result.jobid) {
+    throw new Error(`MJ imagine failed (HTTP ${response.status}): ${result.error || result.errorDetails || JSON.stringify(result)}`);
+  }
+  console.log(`[MJ/useapi] Imagine job started: ${result.jobid}`);
+  return result.jobid;
+}
+
+async function useMJButton(jobid: string, button: string): Promise<string> {
+  const response = await fetch(`${USEAPI_BASE}/jobs/button`, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${getUseapiToken()}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({ jobid, button }),
+  });
+  const result = await response.json();
+  if (!result.jobid) {
+    throw new Error(`MJ button ${button} failed: ${result.error || result.errorDetails || JSON.stringify(result)}`);
+  }
+  return result.jobid;
+}
+
+async function useMJPollJob(jobid: string, maxWaitMs = 900000): Promise<UseMJJob> {
   const startTime = Date.now();
   let interval = 5000;
 
   while (Date.now() - startTime < maxWaitMs) {
-    const status = await getMjTaskStatus(taskId);
+    const job = await useMJGetJob(jobid);
 
-    if (status.done && !status.failed) {
-      return status.urls;
+    if (job.status === "completed") {
+      return job;
     }
 
-    if (status.done && status.failed) {
-      throw new Error(`MJ task ${taskId} failed`);
+    if (job.status === "failed" || job.status === "moderated") {
+      const reason = job.error || job.errorDetails || "unknown";
+      const errKey = job.status === "moderated" ? "CONTENT_FLAGGED" : "FAILED";
+      throw new Error(`${errKey}: MJ job ${jobid} ${job.status}: ${reason}`);
     }
 
-    console.log(`[MJ] Task ${taskId} still generating... elapsed: ${Math.round((Date.now() - startTime) / 1000)}s`);
+    console.log(`[MJ/useapi] Job ${jobid} status: ${job.status}, elapsed: ${Math.round((Date.now() - startTime) / 1000)}s`);
     await sleep(interval);
 
     if (Date.now() - startTime > 60000) interval = 8000;
     if (Date.now() - startTime > 180000) interval = 12000;
   }
 
-  throw new Error(`MJ task ${taskId} timed out after ${maxWaitMs / 1000}s`);
+  throw new Error(`MJ job ${jobid} timed out after ${maxWaitMs / 1000}s`);
+}
+
+// Legacy getMjTaskStatus — used for recovery polling (maps useapi.net job to old interface)
+async function getMjTaskStatus(jobid: string): Promise<{ done: boolean; failed: boolean; urls: string[] }> {
+  try {
+    const job = await useMJGetJob(jobid);
+    if (job.status === "completed") {
+      const urls = (job.attachments || []).map(a => a.url).filter(Boolean);
+      return { done: true, failed: false, urls };
+    }
+    if (job.status === "failed" || job.status === "moderated") {
+      return { done: true, failed: true, urls: [] };
+    }
+    return { done: false, failed: false, urls: [] };
+  } catch {
+    return { done: false, failed: false, urls: [] };
+  }
 }
 
 // ─── Public exports ────────────────────────────────────────────────────────────
@@ -374,30 +381,23 @@ export async function generateImageNanoBananaAll(
   return urls;
 }
 
+// Build full prompt with --ar 9:16, optional --sref, and speed mode flag
+function buildMJPrompt(prompt: string, speed: "relaxed" | "fast" | "turbo", srefCode?: string): string {
+  let p = prompt;
+  if (!p.includes("--ar")) p += " --ar 9:16";
+  if (srefCode) p += ` --sref ${srefCode}`;
+  if (speed === "fast") p += " --fast";
+  else if (speed === "turbo") p += " --turbo";
+  // "relaxed" is default mode — no flag needed (or add --relax explicitly)
+  return p;
+}
+
 export async function generateImageMidjourney(
   prompt: string,
   speed: "relaxed" | "fast" | "turbo" = "relaxed",
   srefCode?: string
 ): Promise<string> {
-  const fullPrompt = srefCode ? `${prompt} --sref ${srefCode}` : prompt;
-  console.log(`[MJ] Generating image: speed=${speed}, sref=${srefCode || "none"}`);
-
-  const taskId = await createMjTask({
-    taskType: "mj_txt2img",
-    prompt: fullPrompt,
-    speed,
-    aspectRatio: "9:16",
-    version: "7",
-  });
-
-  const urls = await pollMjUntilDone(taskId, 180000);
-
-  if (urls.length === 0) {
-    throw new Error("MJ: No image URLs returned");
-  }
-
-  // MJ returns 4 images — take the first one
-  console.log(`[MJ] Got ${urls.length} images, using first`);
+  const urls = await generateImageMidjourneyAll(prompt, speed, srefCode);
   return urls[0];
 }
 
@@ -407,27 +407,56 @@ export async function generateImageMidjourneyAll(
   srefCode?: string,
   onTaskCreated?: (taskId: string) => void
 ): Promise<string[]> {
-  const fullPrompt = srefCode ? `${prompt} --sref ${srefCode}` : prompt;
-  console.log(`[MJ] Generating all variants: speed=${speed}, sref=${srefCode || "none"}`);
+  const fullPrompt = buildMJPrompt(prompt, speed, srefCode);
+  console.log(`[MJ/useapi] Generating: speed=${speed}, sref=${srefCode || "none"}, prompt snippet: ${fullPrompt.slice(0, 120)}`);
 
-  const taskId = await createMjTask({
-    taskType: "mj_txt2img",
-    prompt: fullPrompt,
-    speed,
-    aspectRatio: "9:16",
-    version: "7",
-  });
+  // Step 1: Submit imagine job
+  const imagineJobId = await useMJImagine(fullPrompt);
+  if (onTaskCreated) onTaskCreated(imagineJobId);
 
-  console.log(`[MJ] Task created: ${taskId}`);
-  if (onTaskCreated) onTaskCreated(taskId);
+  // Step 2: Wait for the 2×2 grid to be ready
+  console.log(`[MJ/useapi] Waiting for grid (jobid=${imagineJobId})...`);
+  const imagineJob = await useMJPollJob(imagineJobId, 900000);
 
-  const urls = await pollMjUntilDone(taskId, 180000);
+  const availableButtons = imagineJob.buttons || [];
+  const upscaleButtons = ["U1", "U2", "U3", "U4"].filter(b => availableButtons.includes(b));
+  console.log(`[MJ/useapi] Grid ready. Available buttons: ${availableButtons.join(", ")}`);
 
-  if (urls.length === 0) {
-    throw new Error("MJ: No image URLs returned");
+  // Step 3: If no U buttons (older grid format) — return the grid URL directly
+  if (upscaleButtons.length === 0) {
+    const gridUrl = imagineJob.attachments?.[0]?.url;
+    if (!gridUrl) throw new Error("MJ: no grid image URL returned");
+    console.log(`[MJ/useapi] No upscale buttons — returning grid URL`);
+    return [gridUrl];
   }
 
-  console.log(`[MJ] Got ${urls.length} image variants`);
+  // Step 4: Upscale all available variants in parallel
+  console.log(`[MJ/useapi] Upscaling ${upscaleButtons.length} variants in parallel...`);
+  const upscaleJobIds = await Promise.all(
+    upscaleButtons.map(btn => useMJButton(imagineJobId, btn))
+  );
+
+  // Step 5: Poll all upscale jobs in parallel (15 min timeout each)
+  const upscaleResults = await Promise.allSettled(
+    upscaleJobIds.map(jobId => useMJPollJob(jobId, 900000))
+  );
+
+  // Step 6: Collect successful upscale URLs
+  const urls: string[] = [];
+  for (let i = 0; i < upscaleResults.length; i++) {
+    const res = upscaleResults[i];
+    if (res.status === "fulfilled") {
+      const url = res.value.attachments?.[0]?.url;
+      if (url) urls.push(url);
+      else console.warn(`[MJ/useapi] Upscale ${upscaleButtons[i]}: no attachment URL`);
+    } else {
+      console.warn(`[MJ/useapi] Upscale ${upscaleButtons[i]} failed: ${res.reason?.message}`);
+    }
+  }
+
+  if (urls.length === 0) throw new Error("MJ: No upscaled image URLs returned");
+
+  console.log(`[MJ/useapi] Done — ${urls.length}/${upscaleButtons.length} variants upscaled`);
   return urls;
 }
 

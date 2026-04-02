@@ -53,3 +53,8 @@ integrations = ["javascript_anthropic_ai_integrations:2.0.0", "javascript_object
 [postMerge]
 path = "scripts/post-merge.sh"
 timeoutMs = 20000
+
+[userenv]
+
+[userenv.shared]
+USEAPI_CHANNEL_ID = "1482307324394868738"
