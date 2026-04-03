@@ -499,6 +499,7 @@ export async function createVideoTask(
     mode: "normal",
     duration: "6",
     resolution: "720p",
+    generate_audio: true, // Grok supports ambient audio generation
   };
   const taskId = await createTask(model, input);
   console.log(`[Kie.ai] Grok video task created: ${taskId}`);
@@ -546,6 +547,7 @@ export async function generateVideo(
     mode: "normal",
     duration: "6",
     resolution: "720p",
+    generate_audio: true, // Grok supports ambient audio generation
   };
   console.log(`[Kie.ai] Grok Imagine image-to-video: 1 image, 6s`);
 

@@ -8925,14 +8925,17 @@ async function assembleVideoProcess(
       });
     };
 
-    // Probe actual video duration (Grok clips are ~6s but may vary)
-    const probeVideoDuration = (filePath: string): Promise<number> =>
+    // Probe actual video duration and whether it has an audio track (Grok clips are ~6s but may vary)
+    const probeVideoInfo = (filePath: string): Promise<{ duration: number; hasAudio: boolean }> =>
       new Promise((resolve) => {
         (ffmpeg as any).ffprobe(filePath, (err: any, meta: any) => {
-          if (err || !meta?.format?.duration) {
-            resolve(SOURCE_VIDEO_DURATION);
+          if (err || !meta) {
+            resolve({ duration: SOURCE_VIDEO_DURATION, hasAudio: false });
           } else {
-            resolve(meta.format.duration as number);
+            resolve({
+              duration: meta.format?.duration || SOURCE_VIDEO_DURATION,
+              hasAudio: Array.isArray(meta.streams) && meta.streams.some((s: any) => s.codec_type === "audio"),
+            });
           }
         });
       });
@@ -8946,10 +8949,10 @@ async function assembleVideoProcess(
       const downloadPath = path.join(tempDir, `source_${pair.index}.mp4`);
       const trimmedPath = path.join(tempDir, `trimmed_${pair.index}.mp4`);
 
-      const actualClipDuration = await probeVideoDuration(downloadPath);
+      const { duration: actualClipDuration, hasAudio } = await probeVideoInfo(downloadPath);
       const needsSlowMo = exactDur > actualClipDuration;
       const slowFactor = needsSlowMo ? exactDur / actualClipDuration : 1.0;
-      console.log(`[Assembly] Frame ${pair.index + 1}: ${segStart.toFixed(2)}s→${segEnd.toFixed(2)}s = ${exactDur.toFixed(3)}s (${exactFrames}fr) clip=${actualClipDuration.toFixed(2)}s${needsSlowMo ? ` [slow x${slowFactor.toFixed(2)}]` : ""}${pair.looped ? " [looped]" : ""}`);
+      console.log(`[Assembly] Frame ${pair.index + 1}: ${segStart.toFixed(2)}s→${segEnd.toFixed(2)}s = ${exactDur.toFixed(3)}s (${exactFrames}fr) clip=${actualClipDuration.toFixed(2)}s${needsSlowMo ? ` [slow x${slowFactor.toFixed(2)}]` : ""}${hasAudio ? " [audio✓]" : " [silent]"}${pair.looped ? " [looped]" : ""}`);
 
       const planEntry = assemblyPlan?.find(p => p.frameIndex === pair.index);
       const startOffset = (!needsSlowMo && planEntry && planEntry.startOffset > 0)
@@ -8967,17 +8970,40 @@ async function assembleVideoProcess(
 
       const cmd = ffmpeg(downloadPath);
       if (startOffset > 0) cmd.inputOptions(["-ss", startOffset.toFixed(2)]);
-      cmd
-        .input("anullsrc=r=44100:cl=stereo")
-        .inputOptions(["-f", "lavfi", "-t", exactDur.toFixed(6)])
-        .complexFilter([vFilter, `[1:a]aresample=44100[outa]`])
-        .outputOptions([
+
+      let complexFilters: string[];
+      if (hasAudio) {
+        // Preserve Grok-generated ambient audio; slow it down if clip is in slow-mo
+        if (needsSlowMo) {
+          const aTempo = 1 / slowFactor;
+          // atempo only supports 0.5–100.0; chain two filters for very slow cases
+          const aTempoFilter = aTempo >= 0.5
+            ? `atempo=${aTempo.toFixed(6)}`
+            : `atempo=0.5,atempo=${(aTempo / 0.5).toFixed(6)}`;
+          complexFilters = [vFilter, `[0:a]${aTempoFilter},aresample=44100[outa]`];
+        } else {
+          complexFilters = [vFilter, `[0:a]aresample=44100[outa]`];
+        }
+        cmd.complexFilter(complexFilters).outputOptions([
           "-map", "[outv]", "-map", "[outa]",
           "-c:v", "libx264", "-c:a", "aac",
           "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-r", String(OUTPUT_FPS),
           "-frames:v", String(exactFrames),
-        ])
-        .output(trimmedPath);
+        ]);
+      } else {
+        // No audio track — inject silence so concat step stays uniform
+        cmd
+          .input("anullsrc=r=44100:cl=stereo")
+          .inputOptions(["-f", "lavfi", "-t", exactDur.toFixed(6)])
+          .complexFilter([vFilter, `[1:a]aresample=44100[outa]`])
+          .outputOptions([
+            "-map", "[outv]", "-map", "[outa]",
+            "-c:v", "libx264", "-c:a", "aac",
+            "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-r", String(OUTPUT_FPS),
+            "-frames:v", String(exactFrames),
+          ]);
+      }
+      cmd.output(trimmedPath);
 
       try {
         await runFfmpegWithTimeout(cmd, needsSlowMo ? 600000 : 300000);
