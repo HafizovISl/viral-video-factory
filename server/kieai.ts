@@ -179,15 +179,17 @@ interface UseMJJobV3 {
   jobid: string;
   status: "created" | "started" | "progress" | "moderated" | "failed" | "completed";
   response?: {
-    attachments?: Array<{ id: string; url: string }>;
+    attachments?: Array<{ id: string; url: string; proxy_url?: string; filename?: string }>;
     buttons?: string[];
-    imageUx?: string;
+    imageUx?: Array<{ id: number; url: string }>; // per v3 docs: array of {id,url}, NOT a string
+    videoUx?: Array<{ id: number; url: string }>;
     progress_percent?: number;
     error?: string;
     errorDetails?: string;
   };
   error?: string;
   errorDetails?: string;
+  code?: number;
 }
 
 async function useMJGetJob(jobid: string): Promise<UseMJJobV3> {
@@ -224,7 +226,7 @@ async function useMJButton(jobid: string, button: string): Promise<string> {
       Authorization: `Bearer ${getUseapiToken()}`,
       "Content-Type": "application/json",
     },
-    body: JSON.stringify({ jobid, button }),
+    body: JSON.stringify({ jobId: jobid, button, stream: false }), // v3 docs: jobId (camelCase), not jobid
   });
   const result = await response.json();
   if (!result.jobid) {
@@ -269,7 +271,11 @@ async function getMjTaskStatus(jobid: string): Promise<{ done: boolean; failed: 
     if (job.status === "completed") {
       const attachments = job.response?.attachments || [];
       const urls = attachments.map(a => a.url).filter(Boolean);
-      if (urls.length === 0 && job.response?.imageUx) urls.push(job.response.imageUx);
+      if (urls.length === 0) {
+        // imageUx is Array<{id,url}> per v3 docs
+        const imageUxUrl = job.response?.imageUx?.[0]?.url;
+        if (imageUxUrl) urls.push(imageUxUrl);
+      }
       return { done: true, failed: false, urls };
     }
     if (job.status === "failed" || job.status === "moderated") {
@@ -448,11 +454,17 @@ export async function generateImageMidjourneyAll(
   const upscaleButtons = ["U1", "U2", "U3", "U4"].filter(b => availableButtons.includes(b));
   console.log(`[MJ/v3] Grid ready. Available buttons: ${availableButtons.join(", ")}`);
 
-  // Step 3: If no U buttons — return the grid URL directly
+  // Step 3: If no U buttons — return imageUx individual images or the grid attachment
   if (upscaleButtons.length === 0) {
-    const gridUrl = imagineJob.response?.attachments?.[0]?.url || imagineJob.response?.imageUx;
+    // imageUx is Array<{id,url}> — 4 individual cell images (v3 docs)
+    const imageUxUrls = (imagineJob.response?.imageUx || []).map(x => x.url).filter(Boolean);
+    if (imageUxUrls.length > 0) {
+      console.log(`[MJ/v3] No upscale buttons — returning ${imageUxUrls.length} imageUx URLs`);
+      return imageUxUrls;
+    }
+    const gridUrl = imagineJob.response?.attachments?.[0]?.url;
     if (!gridUrl) throw new Error("MJ: no grid image URL returned");
-    console.log(`[MJ/v3] No upscale buttons — returning grid URL`);
+    console.log(`[MJ/v3] No upscale buttons — returning grid attachment URL`);
     return [gridUrl];
   }
 
@@ -467,12 +479,14 @@ export async function generateImageMidjourneyAll(
     upscaleJobIds.map(jobId => useMJPollJob(jobId, 900000))
   );
 
-  // Step 6: Collect successful upscale URLs (v3: check response.attachments then response.imageUx)
+  // Step 6: Collect successful upscale URLs (v3: attachments[0].url for upscaled single image)
   const urls: string[] = [];
   for (let i = 0; i < upscaleResults.length; i++) {
     const res = upscaleResults[i];
     if (res.status === "fulfilled") {
-      const url = res.value.response?.attachments?.[0]?.url || res.value.response?.imageUx;
+      // For upscale jobs: attachments[0].url is the full upscaled image
+      const url = res.value.response?.attachments?.[0]?.url
+        || res.value.response?.imageUx?.[0]?.url; // fallback: first imageUx entry
       if (url) urls.push(url);
       else console.warn(`[MJ/v3] Upscale ${upscaleButtons[i]}: no attachment URL`);
     } else {

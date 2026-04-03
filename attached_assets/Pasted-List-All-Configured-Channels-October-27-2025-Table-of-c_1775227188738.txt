@@ -1,0 +1,87 @@
+List All Configured Channels
+October 27, 2025
+
+Table of contents
+Request Headers
+Responses
+Model
+Examples
+Try It
+List all configured Midjourney channels for your account.
+
+To get a specific channel: Use GET /accounts/:channel.
+
+https://api.useapi.net/v3/midjourney/accounts
+
+Request Headers
+Authorization: Bearer {API token}
+
+API token is required, see Setup useapi.net for details.
+Responses
+200
+401
+404
+200 OK
+
+Returns a map of all configured channels, keyed by channel ID.
+
+{
+  "1234567890123456789": {
+    "discord": "MTI...xyz",
+    "channel": "1234567890123456789",
+    "maxJobs": 3,
+    "maxImageJobs": 3,
+    "maxVideoJobs": 3,
+    "replyUrl": "https://your-server.com/webhook"
+  },
+  "9876543210987654321": {
+    "discord": "ABC...def",
+    "channel": "9876543210987654321",
+    "maxJobs": 5,
+    "maxImageJobs": 5,
+    "maxVideoJobs": 3,
+    "error": "Pending mod message"
+  }
+}
+
+Note: Discord tokens are redacted for security (first 3 and last 3 characters shown).
+
+If a channel has an error field, it requires attention:
+
+Use POST /accounts/reset to clear the error
+Check your Discord account for moderation messages or CAPTCHA challenges
+Model
+// Map of channel ID to channel configuration
+{
+  [channelId: string]: {
+    discord: string          // Discord token (redacted)
+    channel: string          // Discord channel ID
+    maxJobs: number          // Max total concurrent jobs
+    maxImageJobs: number     // Max concurrent image jobs
+    maxVideoJobs: number     // Max concurrent video jobs
+    replyUrl?: string        // Webhook URL for callbacks
+    error?: string           // Error message (if channel has issues)
+  }
+}
+
+Examples
+Curl
+JavaScript
+Python
+curl -H "Authorization: Bearer YOUR_API_TOKEN" \
+     "https://api.useapi.net/v3/midjourney/accounts"
+
+Try It
+API Token (see Setup useapi.net) 
+user:2598-hd17YoklRkS6QBmyRVwdA
+Go
+Response 200
+{
+  "1482307324394868738": {
+    "channel": "1482307324394868738",
+    "maxJobs": 3,
+    "maxImageJobs": 3,
+    "maxVideoJobs": 3,
+    "discord": "MTQ…ISk"
+  }
+}

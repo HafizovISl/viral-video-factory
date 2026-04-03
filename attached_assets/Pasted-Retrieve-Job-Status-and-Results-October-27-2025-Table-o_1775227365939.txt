@@ -1,0 +1,212 @@
+Retrieve Job Status and Results
+October 27, 2025
+
+Table of contents
+Request Headers
+Path Parameters
+Responses
+Model
+response object
+Job Statuses • status
+Job Types • jobType
+Examples
+Try It
+https://api.useapi.net/v3/midjourney/jobs/jobid
+
+Request Headers
+Authorization: Bearer {API token}
+
+API token is required, see Setup useapi.net for details.
+Path Parameters
+jobid is required. The job ID to query.
+Responses
+200
+401
+402
+404
+410
+200 OK
+
+Job found and returned successfully.
+
+{
+  "jobid": "j1023141520123456789i-u12345-c1234567890123456789-bot:midjourney",
+  "verb": "imagine",
+  "status": "completed",
+  "created": "2025-10-23T14:15:20.123Z",
+  "updated": "2025-10-23T14:16:45.789Z",
+  "request": {
+    "prompt": "a cat in a hat --ar 16:9"
+  },
+  "response": {
+    "content": "**a cat in a hat** - <@user> (100%) (fast)",
+    "progress_percent": 100,
+    "attachments": [
+      {
+        "url": "https://cdn.discordapp.com/attachments/.../image.png",
+        "proxy_url": "https://media.discordapp.net/...",
+        "filename": "image.png",
+        "width": 1920,
+        "height": 1080
+      }
+    ],
+    "buttons": ["U1", "U2", "U3", "U4", "V1", "V2", "V3", "V4", "🔄"],
+    "imageUx": [
+      {"id": 1, "url": "https://cdn.midjourney.com/.../0_0.jpeg"},
+      {"id": 2, "url": "https://cdn.midjourney.com/.../0_1.jpeg"},
+      {"id": 3, "url": "https://cdn.midjourney.com/.../0_2.jpeg"},
+      {"id": 4, "url": "https://cdn.midjourney.com/.../0_3.jpeg"}
+    ],
+    "children": {},
+    "executeOnce": {}
+  }
+}
+
+Model
+{
+  // Top-level metadata (always returned to customer)
+  jobid: string
+  verb: 'imagine' | 'button' | 'describe' | 'blend' | 'seed' | 'info' |
+        'fast' | 'relax' | 'turbo' | 'variability' | 'remix'
+  jobType?: 'image' | 'video'
+  status: 'created' | 'started' | 'progress' | 'completed' | 'failed' | 'moderated'
+  created: string  // ISO 8601 timestamp
+  updated?: string  // ISO 8601 timestamp
+  error?: string
+  errorDetails?: string
+  code?: number // HTTP response status code
+
+  // Original request parameters (returned to customer)
+  request: {
+    prompt?: string
+    button?: 'U1' | 'U2' | 'U3' | 'U4' | 'V1' | 'V2' |
+             'V3' | 'V4' | '⬅️' | '➡️' | '⬆️' | '⬇️' |
+             'Vary (Region)' | 'Vary (Strong)' | 'Vary (Subtle)' | 'Zoom Out 1.5x' | 'Zoom Out 2x' | 'Upscale (2x)' |
+             'Upscale (4x)' | 'Upscale (Subtle)' | 'Upscale (Creative)' | 'Redo Upscale (2x)' | 'Redo Upscale (4x)' | 'Redo Upscale (Subtle)' |
+             'Redo Upscale (Creative)' | 'Make Square' | 'Make Variations' | 'Remaster' | 'Custom Zoom' | '🔄' |
+             'Animate (Low motion)' | 'Animate (High motion)' | 'Extend (Low motion)' | 'Extend (High motion)'
+    mask?: string
+    describeUrl?: string
+    blendUrls?: string[]
+    blendDimensions?: 'Portrait' | 'Square' | 'Landscape'
+    jobId?: string            // Parent job ID for button/seed commands
+    channel?: string
+    maxJobs?: number
+    replyUrl?: string
+    replyRef?: string
+    stream?: boolean
+  }
+
+  // Discord response (returned to customer when available)
+  // NOTE: This is essentially Discord's message format
+  response?: {
+    id?: string
+    content?: string
+    timestamp?: string
+    progress_percent?: number     // Numeric progress (0-100) extracted from content
+    settings?: {                  // Settings state for /settings, /remix, /variability, /info commands
+      // Model version
+      version?: string            // e.g., "7", "6.1", "niji 6", "default"
+      // Stylization
+      stylize?: number            // Stylization value: 50, 100, 250, 750
+      raw?: boolean               // RAW mode
+      // Personalization
+      personalization?: boolean   // Personalization mode
+      // Privacy
+      public?: boolean            // Public mode (true) or Private mode (false)
+      // Remix and Variation
+      remix?: boolean             // Remix mode
+      variability?: boolean       // Variation mode: true = High/Strong, false = Low/Subtle
+      // Speed modes
+      relax?: boolean             // Relax mode
+      fast?: boolean              // Fast mode
+      turbo?: boolean             // Turbo mode
+      // Suffix
+      suffix?: string             // Current suffix applied to prompts (e.g., " --v 7 --s 250")
+    }
+    // Available buttons (populated at job completion)
+    buttons?: Array<'U1' | 'U2' | 'U3' | 'U4' | 
+                    'V1' | 'V2' | 'V3' | 'V4' | 
+                    '⬅️' | '➡️' | '⬆️' | '⬇️' |
+                    'Vary (Region)' | 'Vary (Strong)' | 'Vary (Subtle)' | 
+                    'Zoom Out 1.5x' | 'Zoom Out 2x' | 'Upscale (2x)' |
+                    'Upscale (4x)' | 'Upscale (Subtle)' | 'Upscale (Creative)' | 
+                    'Redo Upscale (2x)' | 'Redo Upscale (4x)' | 'Redo Upscale (Subtle)' |
+                    'Redo Upscale (Creative)' | 'Make Square' | 'Make Variations' | 
+                    'Remaster' | 'Custom Zoom' | '🔄' |
+                    'Animate (Low motion)' | 'Animate (High motion)' | 
+                    'Extend (Low motion)' | 'Extend (High motion)'>   
+    videoUx?: Array<{ id: number, url: string }>  // Video upscale URLs (populated at job completion)
+    imageUx?: Array<{ id: number, url: string }>  // Image upscale URLs (populated at job completion)
+    executeOnce?: Partial<Record<'U1' | 'U2' | 'U3' | 'U4', string>>  // ExecuteOnce button tracking
+    children?: Record<string, { button: string, messageId: string }>  // Child jobs tracking
+    attachments?: Array<{
+      id: string
+      filename: string
+      url: string
+      proxy_url: string
+      size: number
+      width?: number
+      height?: number
+      content_type?: string
+    }>
+    embeds?: Array<{
+      title?: string
+      description?: string
+      color?: number
+    }>
+    components?: Array<{
+      type: number
+      components: Array<{
+        type: number
+        style: number
+        label?: string
+        emoji?: { name: string }
+        custom_id?: string
+        disabled?: boolean
+        url?: string
+      }>
+    }>
+  }
+}
+
+response object
+The response object is an enhanced version of a Discord message. All standard Discord message fields are included by default. See Discord Message Object for reference.
+
+content - Midjourney message text. Contains useful information for settings jobs (current settings display) and moderation events (ban/CAPTCHA warnings).
+progress_percent - Numeric progress (0-100) extracted from content
+imageUx / videoUx - Array of individual media assets from the grid. Each contains id (1-4) and url (direct CDN link from https://cdn.midjourney.com). Use GET /proxy/cdn-midjourney to retrieve these assets via useapi.net proxy.
+attachments - Discord attachments array with full metadata (url, proxy_url, width, height, filename)
+settings - Settings state returned by settings commands. Different commands return different subsets:
+/settings - Returns complete settings: version, stylize, raw, personalization, public, remix, variability, turbo, fast, relax, suffix
+/info, /fast, /relax, /turbo - Returns speed modes only: fast, relax, turbo
+/remix - Returns remix only
+/variability - Returns variability only
+executeOnce - ExecuteOnce button tracking (U1-U4 buttons can only be executed once)
+children - Child jobs tracking
+For image/video jobs, use imageUx/videoUx to access individual grid cells, or attachments[0] for the complete grid image. The proxy_url in attachments may be preferred as it provides Discord’s CDN caching.
+
+Job Statuses • status
+Status	Description
+created	Job created, not yet started
+started	Job started processing
+progress	Job in progress (check response.progress_percent)
+completed	Job finished successfully
+failed	Job failed (see error, errorDetails, and code fields for error code and details)
+moderated	Content moderation (see error, errorDetails, code fields, and check response.embeds for moderation details)
+Job Types • jobType
+Type	Description	Endpoints
+image	Image generation jobs	imagine (without --video flag), blend, button (U1-U4, V1-V4, variations, upscales, zoom, etc.)
+video	Video generation jobs	imagine (with --video flag), button (Animate Low/High motion, Extend Low/High motion, or any button on a video parent job)
+undefined	Settings and info commands (no jobType tracking)	describe, seed, settings, info, fast, relax, turbo, remix, variability
+Examples
+Curl
+JavaScript
+Python
+curl -H "Authorization: Bearer YOUR_API_TOKEN" \
+     "https://api.useapi.net/v3/midjourney/jobs/j1023141520123456789i-u12345-c1234567890123456789-bot:midjourney"
+
+Try It
+API Token 
+user:12345-abc…xyz
+jobId 

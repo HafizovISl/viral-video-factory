@@ -1,0 +1,105 @@
+Get Midjourney Seed
+October 27, 2025 (January 5, 2026)
+
+Table of contents
+Request Headers
+Request Body
+Parameters
+Response • JSON • stream: false
+Response • SSE Stream • stream: true
+Model
+Examples
+Try It
+Retrieve the seed and four separate upscaled images for the following completed jobs:
+
+jobs/imagine
+jobs/button
+jobs/blend
+Please note that video generation jobs are not supported.
+
+https://api.useapi.net/v3/midjourney/jobs/seed
+
+Request Headers
+Authorization: Bearer {API token}
+Content-Type: application/json
+# Alternatively you can use multipart/form-data (required for Blob content uploads).
+# Content-Type: multipart/form-data
+
+Request Body
+{
+  "jobId": "j1023141520123456789i-u12345-c1234567890123456789-bot:midjourney"
+}
+
+Parameters
+jobId is required. Parent job ID from completed image job. Job must have:
+status: "completed"
+jobType: "image" (not video)
+Message ID present
+stream is optional (default: true).
+true - Returns Content-Type: text/event-stream with live progress events. See SSE Streaming Guide
+false - Returns Content-Type: application/json with initial job state. Use GET /jobs/jobid to retrieve updates and results
+replyUrl is optional. Webhook URL for real-time job event callbacks. All job events POST-ed to this URL as they occur. Maximum length 1024 characters.
+
+replyRef is optional. Your reference ID stored with job. Returned in all responses and callbacks as response.replyRef. Maximum length 1024 characters.
+
+replyLevel is optional (default: all). Controls which status changes trigger webhook callbacks.
+all - Every status change (created, started, progress, completed, failed, moderated)
+standard - Job lifecycle only (created + final states, no progress updates)
+minimal - Final outcome only (completed, failed, moderated)
+Response • JSON • stream: false
+Response with content-type: application/json.
+
+201
+400
+401
+402
+404
+410
+596
+201 Created
+
+Job created successfully. Use returned jobid with GET /jobs/jobid to poll status, or wait for webhook callbacks if replyUrl provided.
+
+{
+    "jobid": "j1024181534748808540-u12345-c1234567890987654321-bot:midjourney",
+    "verb": "seed",
+    "status": "created",
+    "created": "2025-10-24T18:15:34.748Z",
+    "request": {
+        "replyUrl": "https://api-callback.matthieu.leblanc.workers.dev/",
+        "replyRef": "2025-10-24T18:15:33.608Z",
+        "stream": false,
+        "jobId": "j1024181441023299840i-u12345-c1234567890987654321-bot:midjourney"
+    }
+}
+
+Response • SSE Stream • stream: true
+Returns content-type: text/event-stream with real-time job progress events. See SSE Streaming Guide for implementation details. See Job Response Model for complete job response object structure.
+
+data: {"event":"initialized","message":"Stream initialized","jobId":"j1024181334913815452-u12345-c1234567890987654321-bot:midjourney","seq":0,"ts":"18:13:34.977"}
+
+data: {"event":"midjourney_completed","job":{"jobid":"j1024181334913815452-u12345-c1234567890987654321-bot:midjourney","verb":"seed","status":"completed","created":"2025-10-24T18:13:34.913Z","request":{"replyUrl":"https://api-callback.matthieu.leblanc.workers.dev/","replyRef":"2025-10-24T18:13:33.684Z","jobId":"j1024181125701303160i-u12345-c1234567890987654321-bot:midjourney"},"response":{"content":"**cat in the hat --v 7.0 --s 250**\n**Job ID**: xxxxxxxx-xxxx-xxxx-xxxx-bbd798ffcb5d\n**seed** 3937070146","attachments":[{"url":"https://cdn.discordapp.com/attachments/1234567890987654321/123456789098765124/anonymous_cat_in_the_hat_0_xxxxxxxx-xxxx-xxxx-xxxx-bbd798ffcb5d.png","width":1024,"height":1024},{"url":"https://cdn.discordapp.com/attachments/1234567890987654321/123456789098765936/anonymous_cat_in_the_hat_1_xxxxxxxx-xxxx-xxxx-xxxx-bbd798ffcb5d.png","width":1024,"height":1024},{"url":"https://cdn.discordapp.com/attachments/1234567890987654321/123456789098765279/anonymous_cat_in_the_hat_2_xxxxxxxx-xxxx-xxxx-xxxx-bbd798ffcb5d.png","width":1024,"height":1024},{"url":"https://cdn.discordapp.com/attachments/1234567890987654321/123456789098765203/anonymous_cat_in_the_hat_3_xxxxxxxx-xxxx-xxxx-xxxx-bbd798ffcb5d.png","width":1024,"height":1024}]},"code":200,"updated":"2025-10-24T18:13:38.213Z"},"seq":16,"ts":"18:13:38.226"}
+
+
+Model
+See Job Response Model for complete response structure.
+
+Examples
+The examples below show the JSON response format (stream: false). For real-time SSE streaming examples, see the SSE Streaming Guide.
+
+Curl
+JavaScript
+Python
+curl -H "Authorization: Bearer YOUR_API_TOKEN" \
+     -H "Content-Type: application/json" \
+     -X POST "https://api.useapi.net/v3/midjourney/jobs/seed" \
+     -d '{"jobId":"j1023141520123456789i-u12345-c1234567890123456789-bot:midjourney","stream":false}'
+
+Try It
+API Token (see Setup useapi.net) 
+user:12345-abc…xyz
+jobId (required - parent job ID) 
+stream (optional - true by default) 
+replyUrl (optional - webhook URL) 
+replyRef (optional - your reference ID) 
+replyLevel (optional - callback filter) 

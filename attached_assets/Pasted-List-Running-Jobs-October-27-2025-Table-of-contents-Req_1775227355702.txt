@@ -1,0 +1,90 @@
+List Running Jobs
+October 27, 2025
+
+Table of contents
+Request Headers
+Responses
+Model
+Examples
+Try It
+List all currently running jobs for your account.
+
+https://api.useapi.net/v3/midjourney/jobs
+
+Request Headers
+Authorization: Bearer {API token}
+
+API token is required, see Setup useapi.net for details.
+Responses
+200
+401
+200 OK
+
+List of running jobs returned successfully.
+
+Returns only jobs with status created, started, or progress. Completed and failed jobs are not included. Use DELETE /jobs/jobid to cancel a running job by ID.
+
+{
+  "total": 2,
+  "images": 2,
+  "videos": 0,
+  "channels": {
+    "1234567890123456789": {
+      "total": 2,
+      "images": 2,
+      "videos": 0,
+      "maxJobs": 3,
+      "maxImageJobs": 3,
+      "maxVideoJobs": 3,
+      "jobs": [
+        {
+          "jobId": "j1023141520123456789i-u12345-c1234567890123456789-bot:midjourney",
+          "channel": "1234567890123456789",
+          "jobType": "image",
+          "created": "2025-10-23T14:15:20.123Z",
+          "elapsed": "00:32"
+        },
+        {
+          "jobId": "j1023141525987654321i-u12345-c1234567890123456789-bot:midjourney",
+          "channel": "1234567890123456789",
+          "jobType": "image",
+          "created": "2025-10-23T14:15:25.987Z",
+          "elapsed": "00:27"
+        }
+      ]
+    }
+  }
+}
+
+Model
+{
+  total: number         // Total number of running jobs
+  images: number        // Number of running image jobs
+  videos: number        // Number of running video jobs
+  channels: Record<string, {
+    total: number       // Total jobs in this channel
+    images: number      // Image jobs in this channel
+    videos: number      // Video jobs in this channel
+    maxJobs: number     // Maximum concurrent jobs allowed
+    maxImageJobs: number // Maximum concurrent image jobs allowed
+    maxVideoJobs: number // Maximum concurrent video jobs allowed
+    jobs: Array<{
+      jobId: string     // Job ID
+      channel: string   // Channel ID
+      jobType: 'image' | 'video'  // Job type
+      created: string   // ISO 8601 timestamp
+      elapsed: string   // Elapsed time (mm:ss)
+    }>
+  }>
+}
+
+Examples
+Curl
+JavaScript
+Python
+curl -H "Authorization: Bearer YOUR_API_TOKEN" \
+     "https://api.useapi.net/v3/midjourney/jobs"
+
+Try It
+API Token 
+user:12345-abc…xyz
