@@ -8126,10 +8126,6 @@ async function generateImagesProcess(projectId: number) {
     };
 
     let completedCount = 0;
-    // Circuit breaker: if MJ fails N times in a row, pause and ask user instead of silent NB fallback
-    let mjConsecutiveFailures = 0;
-    const MJ_CIRCUIT_BREAKER = 2;
-    let mjForcePaused = false;
 
     const isCancelled = () => cancelledProjects.has(projectId);
 
@@ -8200,108 +8196,61 @@ async function generateImagesProcess(projectId: number) {
       }
 
       if (useMidjourney) {
-        // Circuit breaker: if MJ has failed too many times in a row, skip directly to NB
-        const mjCircuitOpen = mjConsecutiveFailures >= MJ_CIRCUIT_BREAKER;
-        if (mjCircuitOpen) {
-          console.warn(`[MJ Image ${i + 1}/${totalScenes}] Circuit breaker OPEN (${mjConsecutiveFailures} consecutive failures) — going straight to NB`);
-        }
+        // MJ retry strategy: 1) full prompt+sref, 2) no sref, 3) simplified prompt
+        const mjStrategies: Array<{ label: string; sref?: string; promptOverride?: string }> = [
+          { label: "full+sref" },
+          ...(selectedSrefCode ? [{ label: "no-sref", sref: undefined as undefined }] : []),
+          {
+            label: "simplified",
+            promptOverride: preFilterPrompt(prompt.slice(0, 200).replace(/,\s*$/, "")) +
+              ", STRICTLY 9:16 VERTICAL portrait orientation, cinematic illustration, dark atmospheric style, highly detailed",
+          },
+        ];
 
         let done = false;
-
-        if (!mjCircuitOpen) {
-          // MJ retry strategy: 1) full prompt+sref, 2) no sref, 3) simplified prompt
-          const mjStrategies: Array<{ label: string; sref?: string; promptOverride?: string }> = [
-            { label: "full+sref" },
-            ...(selectedSrefCode ? [{ label: "no-sref", sref: undefined as undefined }] : []),
-            {
-              label: "simplified",
-              promptOverride: preFilterPrompt(prompt.slice(0, 200).replace(/,\s*$/, "")) +
-                ", STRICTLY 9:16 VERTICAL portrait orientation, cinematic illustration, dark atmospheric style, highly detailed",
-            },
-          ];
-
-          for (const strategy of mjStrategies) {
-            if (isCancelled()) return;
-            const usePrompt = strategy.promptOverride || prompt;
-            const useSref = "sref" in strategy ? strategy.sref : selectedSrefCode;
-            try {
-              // Get all 4 MJ variants, saving task ID as soon as it's created
-              const mjUrls = await generateImageMidjourneyAll(usePrompt, mjSpeed, useSref,
-                (tid) => saveTaskId(i, tid, "mj").catch(e => console.warn("[saveTaskId]", e.message))
-              );
-              // Persist all variants to GCS in parallel
-              const persistedUrls = await persistAllMjVariantsToGcs(mjUrls, projectId, i);
-              // First variant is the default selected image
-              images[i] = persistedUrls[0];
-              mjVariantsArr[i] = persistedUrls;
-              console.log(`[MJ Image ${i + 1}/${totalScenes}] ✓ Done (${strategy.label}) — ${persistedUrls.length} variants saved`);
-              done = true;
-              mjConsecutiveFailures = 0; // reset on success
-              break;
-            } catch (err: any) {
-              console.warn(`[MJ Image ${i + 1}/${totalScenes}] Strategy "${strategy.label}" failed: ${err.message}`);
-              await new Promise(r => setTimeout(r, 5000));
-            }
-          }
-
-          if (!done) {
-            // All 3 MJ strategies failed — try Claude prompt rewrite for MJ
-            console.warn(`[MJ Image ${i + 1}/${totalScenes}] All MJ strategies failed — Claude rewrite attempt`);
-            let mjRewriteDone = false;
-            try {
-              const safePrompt = await rewritePromptForMjSafety(prompt);
-              console.log(`[MJ Image ${i + 1}/${totalScenes}] Claude safe prompt: ${safePrompt.slice(0, 200)}`);
-              const mjUrls = await generateImageMidjourneyAll(safePrompt, mjSpeed, undefined,
-                (tid) => saveTaskId(i, tid, "mj").catch(e => console.warn("[saveTaskId]", e.message))
-              );
-              const persistedUrls = await persistAllMjVariantsToGcs(mjUrls, projectId, i);
-              images[i] = persistedUrls[0];
-              mjVariantsArr[i] = persistedUrls;
-              console.log(`[MJ Image ${i + 1}/${totalScenes}] ✓ Done (Claude-rewritten) — ${persistedUrls.length} variants saved`);
-              mjRewriteDone = true;
-              mjConsecutiveFailures = 0;
-            } catch (rewriteErr: any) {
-              console.warn(`[MJ Image ${i + 1}/${totalScenes}] Claude-rewrite also failed: ${rewriteErr.message}`);
-            }
-            if (mjRewriteDone) done = true;
-          }
-
-          if (!done) {
-            // Increment circuit breaker counter
-            mjConsecutiveFailures++;
-            console.warn(`[MJ Image ${i + 1}/${totalScenes}] MJ fully failed (${mjConsecutiveFailures}/${MJ_CIRCUIT_BREAKER} until circuit opens)`);
+        for (const strategy of mjStrategies) {
+          if (isCancelled()) return;
+          const usePrompt = strategy.promptOverride || prompt;
+          const useSref = "sref" in strategy ? strategy.sref : selectedSrefCode;
+          try {
+            const mjUrls = await generateImageMidjourneyAll(usePrompt, mjSpeed, useSref,
+              (tid) => saveTaskId(i, tid, "mj").catch(e => console.warn("[saveTaskId]", e.message))
+            );
+            const persistedUrls = await persistAllMjVariantsToGcs(mjUrls, projectId, i);
+            images[i] = persistedUrls[0];
+            mjVariantsArr[i] = persistedUrls;
+            console.log(`[MJ Image ${i + 1}/${totalScenes}] ✓ Done (${strategy.label}) — ${persistedUrls.length} variants saved`);
+            done = true;
+            break;
+          } catch (err: any) {
+            console.warn(`[MJ Image ${i + 1}/${totalScenes}] Strategy "${strategy.label}" failed: ${err.message}`);
+            await new Promise(r => setTimeout(r, 5000));
           }
         }
 
-        // When circuit opens — pause and ask user instead of silently falling back to NB
         if (!done) {
-          if (mjCircuitOpen) {
-            console.warn(`[MJ Image ${i + 1}/${totalScenes}] Circuit open — pausing for user confirmation`);
-            await storage.updateProject(projectId, { images: [...images], status: "mj_unavailable" });
-            await storage.updateProductionStatus(projectId, {
-              status: "paused",
-              currentStep: `Midjourney недоступен — подтвердите переключение на Nano Banana 2 (готово ${completedCount}/${totalScenes})`,
-              progress: Math.round((completedCount / totalScenes) * 100),
-              imagesGenerated: completedCount,
-            });
-            mjForcePaused = true;
-            return;
-          }
-          // MJ failed but circuit not yet open — temporary failure fallback to NB
-          console.warn(`[MJ Image ${i + 1}/${totalScenes}] MJ failed (not circuit-open), falling back to NB...`);
+          // All strategies failed — try Claude prompt rewrite for MJ (no NB fallback)
+          console.warn(`[MJ Image ${i + 1}/${totalScenes}] All MJ strategies failed — Claude rewrite attempt`);
           try {
-            const nbUrl = await generateImage(
-              enforcePromptRules(prompt),
-              "9:16",
-              validatedNbRefImages,
-              (tid) => saveTaskId(i, tid, "nb").catch(e => console.warn("[saveTaskId]", e.message))
+            const safePrompt = await rewritePromptForMjSafety(prompt);
+            console.log(`[MJ Image ${i + 1}/${totalScenes}] Claude safe prompt: ${safePrompt.slice(0, 200)}`);
+            const mjUrls = await generateImageMidjourneyAll(safePrompt, mjSpeed, undefined,
+              (tid) => saveTaskId(i, tid, "mj").catch(e => console.warn("[saveTaskId]", e.message))
             );
-            images[i] = nbUrl;
-            console.log(`[MJ Image ${i + 1}/${totalScenes}] ✓ Done via NB fallback`);
-          } catch (nbErr: any) {
-            console.error(`[MJ Image ${i + 1}/${totalScenes}] NB fallback also failed: ${nbErr.message}`);
-            images[i] = `error:all strategies failed`;
+            const persistedUrls = await persistAllMjVariantsToGcs(mjUrls, projectId, i);
+            images[i] = persistedUrls[0];
+            mjVariantsArr[i] = persistedUrls;
+            console.log(`[MJ Image ${i + 1}/${totalScenes}] ✓ Done (Claude-rewritten) — ${persistedUrls.length} variants saved`);
+            done = true;
+          } catch (rewriteErr: any) {
+            console.warn(`[MJ Image ${i + 1}/${totalScenes}] Claude-rewrite also failed: ${rewriteErr.message}`);
           }
+        }
+
+        if (!done) {
+          // MJ fully failed — mark as error, user can manually regenerate
+          console.error(`[MJ Image ${i + 1}/${totalScenes}] MJ fully failed — marking as error (no NB fallback)`);
+          images[i] = `error:mj failed`;
         }
         return;
       }
@@ -8377,9 +8326,7 @@ async function generateImagesProcess(projectId: number) {
     };
 
     const tasks = Array.from({ length: totalScenes }, (_, i) => async () => {
-      if (mjForcePaused) return;
       await generateWithRetry(i);
-      if (mjForcePaused) return; // generateWithRetry set the pause — don't update progress
       completedCount++;
       if (!isCancelled()) {
         const pct = Math.floor((completedCount / totalScenes) * 90) + 5;
@@ -8394,18 +8341,13 @@ async function generateImagesProcess(projectId: number) {
     // MJ: 3 concurrent (batches of 3 to balance speed vs API limits), 5s delay; Nano Banana: 3 concurrent, 30s delay
     const concurrency = useMidjourney ? 3 : 3;
     const delay = useMidjourney ? 5000 : 30000;
-    await runConcurrent(tasks, concurrency, delay, () => isCancelled() || mjForcePaused);
+    await runConcurrent(tasks, concurrency, delay, () => isCancelled());
 
     // Build mjVariants object: { frameIndex: [url1, url2, url3, url4] }
     const mjVariantsObj: Record<string, string[]> = {};
     mjVariantsArr.forEach((variants, idx) => {
       if (variants && variants.length > 0) mjVariantsObj[String(idx)] = variants;
     });
-
-    if (mjForcePaused) {
-      console.log(`[Images] Project ${projectId} MJ circuit paused — awaiting user decision`);
-      return; // status already set to mj_unavailable inside generateWithRetry
-    }
 
     if (isCancelled()) {
       console.log(`[Images] Project ${projectId} was cancelled, saving partial results`);
