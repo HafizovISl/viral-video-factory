@@ -19,6 +19,7 @@ async function createTask(model: string, input: Record<string, any>, maxRetries 
           "Content-Type": "application/json",
         },
         body,
+        signal: AbortSignal.timeout(30000),
       });
 
       const result = await response.json();
@@ -67,6 +68,7 @@ async function getTaskStatus(taskId: string): Promise<TaskResult> {
     `${KIE_API_BASE}/jobs/recordInfo?taskId=${taskId}`,
     {
       headers: { Authorization: `Bearer ${getApiKey()}` },
+      signal: AbortSignal.timeout(30000),
     }
   );
 
@@ -195,6 +197,7 @@ interface UseMJJobV3 {
 async function useMJGetJob(jobid: string): Promise<UseMJJobV3> {
   const response = await fetch(`${USEAPI_V3_BASE}/jobs/${jobid}`, {
     headers: { Authorization: `Bearer ${getUseapiToken()}` },
+    signal: AbortSignal.timeout(30000),
   });
   if (response.status === 404 || response.status === 410) {
     throw new Error(`MJ job ${jobid} not found (${response.status})`);
@@ -210,6 +213,7 @@ async function useMJImagine(prompt: string): Promise<string> {
       "Content-Type": "application/json",
     },
     body: JSON.stringify({ prompt, stream: false }),
+    signal: AbortSignal.timeout(30000),
   });
   const result = await response.json();
   if (!result.jobid) {
@@ -227,6 +231,7 @@ async function useMJButton(jobid: string, button: string): Promise<string> {
       "Content-Type": "application/json",
     },
     body: JSON.stringify({ jobId: jobid, button, stream: false }), // v3 docs: jobId (camelCase), not jobid
+    signal: AbortSignal.timeout(30000),
   });
   const result = await response.json();
   if (!result.jobid) {
@@ -655,6 +660,7 @@ export async function generateVoiceover(
 export async function checkCredits(): Promise<number> {
   const response = await fetch(`${KIE_API_BASE}/chat/credit`, {
     headers: { Authorization: `Bearer ${getApiKey()}` },
+    signal: AbortSignal.timeout(15000),
   });
 
   const result = await response.json();
