@@ -2450,14 +2450,13 @@ russia_dark=4, russia_hero=4, sacred=4, dark_system=3, dark_everyday=3, conspira
       let url: string;
       let regenVariants: string[] | null = null;
       if (useMidjourney) {
-        // MJ retry strategy: 1) full prompt+sref, 2) no sref, 3) simplified prompt
+        // MJ retry strategy: 1) full prompt, 2) simplified prompt — sref always preserved if selected
         let mjError: Error | null = null;
 
         const mjStrategies = [
-          { label: "full+sref", sref: selectedSrefCode, promptOverride: undefined as string | undefined },
-          ...(selectedSrefCode ? [{ label: "no-sref", sref: undefined as string | undefined, promptOverride: undefined as string | undefined }] : []),
+          { label: "full", promptOverride: undefined as string | undefined },
           {
-            label: "simplified", sref: undefined as string | undefined,
+            label: "simplified",
             promptOverride: prompt.slice(0, 200).replace(/,\s*$/, "") +
               ", STRICTLY 9:16 VERTICAL portrait orientation, cinematic illustration, dark atmospheric style, highly detailed",
           },
@@ -2466,7 +2465,7 @@ russia_dark=4, russia_hero=4, sacred=4, dark_system=3, dark_everyday=3, conspira
           try {
             const usePrompt = strategy.promptOverride || prompt;
             console.log(`[Regenerate MJ] Frame ${frameIndex + 1} attempt "${strategy.label}"...`);
-            const mjUrls = await generateImageMidjourneyAll(usePrompt, mjSpeed, strategy.sref);
+            const mjUrls = await generateImageMidjourneyAll(usePrompt, mjSpeed, selectedSrefCode);
             const persistedUrls = await persistAllMjVariantsToGcs(mjUrls, projectId, frameIndex);
             url = persistedUrls[0];
             regenVariants = persistedUrls;
@@ -2479,13 +2478,13 @@ russia_dark=4, russia_hero=4, sacred=4, dark_system=3, dark_everyday=3, conspira
           }
         }
         if (mjError) {
-          // All 3 MJ strategies failed — likely content policy. Ask Claude to rewrite the prompt.
+          // Both strategies failed — try Claude prompt rewrite (keep sref)
           console.warn(`[Regenerate MJ] Frame ${frameIndex + 1} all strategies failed, asking Claude to rewrite prompt`);
           console.warn(`[Regenerate MJ] Original prompt snippet: ${prompt.slice(0, 200)}`);
           try {
             const safePrompt = await rewritePromptForMjSafety(prompt);
             console.log(`[Regenerate MJ] Claude safe prompt: ${safePrompt.slice(0, 200)}`);
-            const mjUrls = await generateImageMidjourneyAll(safePrompt, mjSpeed, undefined);
+            const mjUrls = await generateImageMidjourneyAll(safePrompt, mjSpeed, selectedSrefCode);
             const persistedUrls = await persistAllMjVariantsToGcs(mjUrls, projectId, frameIndex);
             url = persistedUrls[0];
             regenVariants = persistedUrls;
@@ -8196,10 +8195,9 @@ async function generateImagesProcess(projectId: number) {
       }
 
       if (useMidjourney) {
-        // MJ retry strategy: 1) full prompt+sref, 2) no sref, 3) simplified prompt
-        const mjStrategies: Array<{ label: string; sref?: string; promptOverride?: string }> = [
-          { label: "full+sref" },
-          ...(selectedSrefCode ? [{ label: "no-sref", sref: undefined as undefined }] : []),
+        // MJ retry strategy: 1) full prompt, 2) simplified prompt — sref always preserved if selected
+        const mjStrategies: Array<{ label: string; promptOverride?: string }> = [
+          { label: "full" },
           {
             label: "simplified",
             promptOverride: preFilterPrompt(prompt.slice(0, 200).replace(/,\s*$/, "")) +
@@ -8211,7 +8209,7 @@ async function generateImagesProcess(projectId: number) {
         for (const strategy of mjStrategies) {
           if (isCancelled()) return;
           const usePrompt = strategy.promptOverride || prompt;
-          const useSref = "sref" in strategy ? strategy.sref : selectedSrefCode;
+          const useSref = selectedSrefCode; // always pass sref if user selected one
           try {
             const mjUrls = await generateImageMidjourneyAll(usePrompt, mjSpeed, useSref,
               (tid) => saveTaskId(i, tid, "mj").catch(e => console.warn("[saveTaskId]", e.message))
@@ -8234,7 +8232,7 @@ async function generateImagesProcess(projectId: number) {
           try {
             const safePrompt = await rewritePromptForMjSafety(prompt);
             console.log(`[MJ Image ${i + 1}/${totalScenes}] Claude safe prompt: ${safePrompt.slice(0, 200)}`);
-            const mjUrls = await generateImageMidjourneyAll(safePrompt, mjSpeed, undefined,
+            const mjUrls = await generateImageMidjourneyAll(safePrompt, mjSpeed, selectedSrefCode,
               (tid) => saveTaskId(i, tid, "mj").catch(e => console.warn("[saveTaskId]", e.message))
             );
             const persistedUrls = await persistAllMjVariantsToGcs(mjUrls, projectId, i);
