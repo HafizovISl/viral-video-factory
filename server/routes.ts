@@ -2529,7 +2529,12 @@ russia_dark=4, russia_hero=4, sacred=4, dark_system=3, dark_everyday=3, conspira
       }
       freshImages[frameIndex] = url;
 
-      const regenUpdate: any = { images: freshImages };
+      // Clear the video for this frame — image changed, old video is stale
+      const freshVideos = [...((freshProject?.videos as string[]) || [])];
+      while (freshVideos.length <= frameIndex) freshVideos.push("");
+      freshVideos[frameIndex] = "";
+
+      const regenUpdate: any = { images: freshImages, videos: freshVideos };
       if (regenVariants) {
         const freshMjVariants = (freshProject?.mjVariants as Record<string, string[]>) || {};
         freshMjVariants[String(frameIndex)] = regenVariants;
@@ -2566,7 +2571,12 @@ russia_dark=4, russia_hero=4, sacred=4, dark_system=3, dark_everyday=3, conspira
       while (images.length <= frameIndex) images.push("");
       images[frameIndex] = frameVariants[variantIndex];
 
-      await storage.updateProject(projectId, { images });
+      // Clear the video for this frame — image changed, old video is stale
+      const videos = [...((project.videos as string[]) || [])];
+      while (videos.length <= frameIndex) videos.push("");
+      videos[frameIndex] = "";
+
+      await storage.updateProject(projectId, { images, videos });
 
       res.json({ success: true, url: frameVariants[variantIndex], frameIndex });
     } catch (error: any) {
