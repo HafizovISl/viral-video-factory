@@ -3194,16 +3194,25 @@ function VideosGalleryCollapsible({
     setRegenAllFailedLoading(true);
     setVideoRegeneratingSet(new Set(toRegen));
     let done = 0;
-    for (const i of toRegen) {
-      try {
-        await apiRequest("POST", "/api/regenerate-video", { projectId, frameIndex: i });
-        done++;
-      } catch {
-        // continue with others
-      } finally {
-        setVideoRegeneratingSet((prev) => { const n = new Set(prev); n.delete(i); return n; });
+
+    // Run 3 regenerations at a time
+    const CONCURRENCY = 3;
+    const queue = [...toRegen];
+    const runBatch = async () => {
+      while (queue.length > 0) {
+        const i = queue.shift()!;
+        try {
+          await apiRequest("POST", "/api/regenerate-video", { projectId, frameIndex: i });
+          done++;
+        } catch {
+          // continue with others
+        } finally {
+          setVideoRegeneratingSet((prev) => { const n = new Set(prev); n.delete(i); return n; });
+        }
       }
-    }
+    };
+    await Promise.all(Array.from({ length: CONCURRENCY }, () => runBatch()));
+
     queryClient.invalidateQueries({ queryKey: ["/api/projects", projectId] });
     queryClient.invalidateQueries({ queryKey: ["/api/production-status", projectId] });
     toast({ title: `Готово: ${done}/${toRegen.length} видео перегенерировано` });

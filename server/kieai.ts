@@ -106,9 +106,25 @@ export async function pollUntilDone(taskId: string, maxWaitMs = 600000): Promise
   const startTime = Date.now();
   let interval = 3000;
   let authTimeoutRetries = 0;
+  let networkErrorRetries = 0;
+  const MAX_NETWORK_RETRIES = 5;
 
   while (Date.now() - startTime < maxWaitMs) {
-    const status = await getTaskStatus(taskId);
+    let status: TaskResult;
+    try {
+      status = await getTaskStatus(taskId);
+      networkErrorRetries = 0; // reset on success
+    } catch (netErr: any) {
+      // Transient network error (AbortSignal timeout, ECONNRESET, etc.) — retry the poll
+      networkErrorRetries++;
+      if (networkErrorRetries <= MAX_NETWORK_RETRIES) {
+        const waitSec = Math.min(15 * networkErrorRetries, 60);
+        console.warn(`[Kie.ai] Status check network error (${networkErrorRetries}/${MAX_NETWORK_RETRIES}) for ${taskId}: ${netErr.message} — retrying in ${waitSec}s`);
+        await sleep(waitSec * 1000);
+        continue;
+      }
+      throw new Error(`Task ${taskId} status check failed after ${MAX_NETWORK_RETRIES} network retries: ${netErr.message}`);
+    }
 
     if (status.state === "success") {
       return status.resultUrls;
@@ -547,7 +563,7 @@ export async function createSeedanceVideoTask(
   return taskId;
 }
 
-export async function pollVideoTask(taskId: string, maxWaitMs = 600000): Promise<string> {
+export async function pollVideoTask(taskId: string, maxWaitMs = 900000): Promise<string> {
   const urls = await pollUntilDone(taskId, maxWaitMs);
   if (urls.length === 0) throw new Error("No video URL returned");
   return urls[0];
