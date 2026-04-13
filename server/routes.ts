@@ -4129,13 +4129,40 @@ ${nbPreset.atmosphere ? `Атмосфера: ${nbPreset.atmosphere}` : ""}
       const BATCH_SIZE = 10;
       const promptsArray: any[] = [];
 
+      // Full voiceover text — passed as narrative context in every batch
+      const fullVoiceover = frameTexts.map((f: any) => f.text).join(" ");
+
       for (let batchStart = 0; batchStart < frameTexts.length; batchStart += BATCH_SIZE) {
         const batchFrames = frameTexts.slice(batchStart, batchStart + BATCH_SIZE);
         const batchShots = shotPlan.slice(batchStart, batchStart + BATCH_SIZE);
         const batchNum = Math.floor(batchStart / BATCH_SIZE) + 1;
         const totalBatches = Math.ceil(frameTexts.length / BATCH_SIZE);
 
-        const userMessage = `Тема: ${topic}\n\nОБЯЗАТЕЛЬНЫЙ ПЛАН ЧЕРЕДОВАНИЯ — используй ТОЧНО эти shot_type и subject_focus для каждого кадра:\n${batchShots.map((s: any) => `Кадр ${s.frameNumber}: shot_type="${s.shot_type}", subject_focus="${s.subject_focus}"`).join("\n")}\n\nКадры (${batchFrames.length} штук, батч ${batchNum}/${totalBatches}):\n\n${batchFrames.map((f: any) => `Кадр ${f.frameNumber} (${f.duration}с): "${f.text}"`).join("\n")}\n\n⚠️ КРИТИЧЕСКИ ВАЖНО: Промпт для КАЖДОГО кадра должен визуализировать СТРОГО текст ЭТОГО кадра. НЕ путай содержание соседних кадров! Перед генерацией промпта перечитай текст кадра и убедись, что ключевые слова промпта соответствуют именно ЭТОМУ тексту.\n\nВерни JSON-массив ТОЛЬКО для этих ${batchFrames.length} кадров (номера ${batchFrames[0].frameNumber}–${batchFrames[batchFrames.length - 1].frameNumber}).`;
+        const userMessage = `Тема: ${topic}
+
+━━━ ПОЛНЫЙ ТЕКСТ ОЗВУЧКИ (для понимания нарратива) ━━━
+"${fullVoiceover}"
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+Этот полный текст даёт тебе НАРРАТИВНЫЙ КОНТЕКСТ — понимание общей истории, о чём ролик, какая атмосфера, какие события происходят. Используй его чтобы:
+- Понять место каждого кадра в общей истории
+- Делать ассоциативные промты точно под конкретный момент
+- Не вырывать фразу из контекста (короткая фраза может быть частью большой мысли)
+
+ОБЯЗАТЕЛЬНЫЙ ПЛАН ЧЕРЕДОВАНИЯ — используй ТОЧНО эти shot_type и subject_focus:
+${batchShots.map((s: any) => `Кадр ${s.frameNumber}: shot_type="${s.shot_type}", subject_focus="${s.subject_focus}"`).join("\n")}
+
+Кадры этого батча (${batchFrames.length} штук, батч ${batchNum}/${totalBatches}):
+
+${batchFrames.map((f: any) => `Кадр ${f.frameNumber} (${f.duration}с): "${f.text}"`).join("\n")}
+
+⚠️ КРИТИЧЕСКИ ВАЖНО:
+1. Промпт для КАЖДОГО кадра визуализирует СТРОГО текст ЭТОГО кадра — не соседних!
+2. Используй полный текст выше ТОЛЬКО как контекст для понимания нарратива
+3. Перед каждым промптом спроси себя: "Какую сцену снял бы документалист именно для ЭТОЙ фразы?"
+4. Если фраза короткая — найди в контексте что она описывает и визуализируй ЭТО КОНКРЕТНОЕ действие/явление
+
+Верни JSON-массив ТОЛЬКО для этих ${batchFrames.length} кадров (номера ${batchFrames[0].frameNumber}–${batchFrames[batchFrames.length - 1].frameNumber}).`;
 
         console.log(`[FramePrompts] Batch ${batchNum}/${totalBatches}: frames ${batchFrames[0].frameNumber}–${batchFrames[batchFrames.length - 1].frameNumber}`);
 
@@ -7722,13 +7749,38 @@ NEVER describe new characters appearing. NEVER use [brackets] — replace with w
       const BATCH_SIZE = 10;
       const promptsArray: any[] = [];
 
+      // Full voiceover text — narrative context for Claude
+      const fullVoiceover = frameTexts.map((f: any) => f.text).join(" ");
+
       for (let batchStart = 0; batchStart < frameTexts.length; batchStart += BATCH_SIZE) {
         const batchFrames = frameTexts.slice(batchStart, batchStart + BATCH_SIZE);
         const batchShots = shotPlan.slice(batchStart, batchStart + BATCH_SIZE);
         const batchNum = Math.floor(batchStart / BATCH_SIZE) + 1;
         const totalBatches = Math.ceil(frameTexts.length / BATCH_SIZE);
 
-        const userMessage = `Тема: ${topic}\nЗнаменитость: ${celebrity}\n\nВАЖНО: Это документальный ролик о реальном человеке. Промпты должны показывать КОНКРЕТНЫЕ сцены из текста озвучки — не абстрактные.\n\nОБЯЗАТЕЛЬНЫЙ ПЛАН ЧЕРЕДОВАНИЯ:\n${batchShots.map((s: any) => `Кадр ${s.frameNumber}: shot_type="${s.shot_type}", subject_focus="${s.subject_focus}"`).join("\n")}\n\nКадры (${batchFrames.length} штук, батч ${batchNum}/${totalBatches}):\n\n${batchFrames.map((f: any) => `Кадр ${f.frameNumber} (${f.duration?.toFixed(1)}с): "${f.text}"`).join("\n")}\n\n⚠️ КРИТИЧЕСКИ ВАЖНО: Промпт для КАЖДОГО кадра должен визуализировать СТРОГО текст ЭТОГО кадра. НЕ путай содержание соседних кадров! Перед генерацией промпта перечитай текст кадра и убедись, что ключевые слова промпта соответствуют именно ЭТОМУ тексту.\n\nВерни JSON-массив ТОЛЬКО для этих ${batchFrames.length} кадров (номера ${batchFrames[0].frameNumber}–${batchFrames[batchFrames.length - 1].frameNumber}).`;
+        const userMessage = `Тема: ${topic}
+Знаменитость: ${celebrity}
+
+━━━ ПОЛНЫЙ ТЕКСТ ОЗВУЧКИ (для понимания нарратива) ━━━
+"${fullVoiceover}"
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+Это документальный ролик о реальном человеке. Используй полный текст выше как НАРРАТИВНЫЙ КОНТЕКСТ — чтобы понять общую историю, атмосферу, ключевые события. Короткие фразы часто имеют смысл только в контексте всей истории.
+
+ОБЯЗАТЕЛЬНЫЙ ПЛАН ЧЕРЕДОВАНИЯ:
+${batchShots.map((s: any) => `Кадр ${s.frameNumber}: shot_type="${s.shot_type}", subject_focus="${s.subject_focus}"`).join("\n")}
+
+Кадры этого батча (${batchFrames.length} штук, батч ${batchNum}/${totalBatches}):
+
+${batchFrames.map((f: any) => `Кадр ${f.frameNumber} (${f.duration?.toFixed(1)}с): "${f.text}"`).join("\n")}
+
+⚠️ КРИТИЧЕСКИ ВАЖНО:
+1. Промпт для КАЖДОГО кадра визуализирует СТРОГО текст ЭТОГО кадра — не соседних!
+2. Используй полный текст выше ТОЛЬКО как контекст для понимания нарратива
+3. Перед каждым промптом спроси себя: "Какую сцену снял бы документалист именно для ЭТОЙ фразы про ${celebrity}?"
+4. Если фраза короткая — найди в контексте что она описывает и визуализируй ЭТО КОНКРЕТНОЕ событие/момент
+
+Верни JSON-массив ТОЛЬКО для этих ${batchFrames.length} кадров (номера ${batchFrames[0].frameNumber}–${batchFrames[batchFrames.length - 1].frameNumber}).`;
 
         console.log(`[ZvezdyFramePrompts] Batch ${batchNum}/${totalBatches}: frames ${batchFrames[0].frameNumber}–${batchFrames[batchFrames.length - 1].frameNumber}`);
 
