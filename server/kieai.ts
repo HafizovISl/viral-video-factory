@@ -6,6 +6,55 @@ function getApiKey(): string {
   return key;
 }
 
+/**
+ * Sanitizes animation prompts for Grok image-to-video.
+ *
+ * Grok has two failure modes:
+ *  1. Prompt describes generic new character actions ("figure walks", "physician turns") → Grok
+ *     ignores the input image and GENERATES new characters from scratch.
+ *  2. Prompt is too abstract → Grok hallucinates unrelated scenes.
+ *
+ * The fix: if the prompt is Vision-generated (describes specific elements already in the image),
+ * trust it and pass through unchanged. If it's text-generated (contains generic character actions),
+ * strip to camera motion only to prevent hallucination.
+ */
+export function toGrokSafePrompt(animationPrompt: string): string {
+  // Detect generic character-action phrases produced by the text-based frame prompt system.
+  // These are unsafe for Grok because they describe NEW actions, not existing image elements.
+  const hasGenericCharacterAction = /\b(figure|person|physician|soldier|woman|man|crowd|character)\s+(?:slowly\s+)?(?:walks?|reaches?|turns?|leans?|moves?|runs?|stands?|sits?|falls?|rises?|steps?|pauses?|stirs?)/i.test(animationPrompt);
+
+  if (!hasGenericCharacterAction) {
+    // Trust this prompt — it's Vision-generated (describes what's already in the image)
+    // or is already camera/element motion only.
+    return animationPrompt;
+  }
+
+  // Text-generated Seedance prompt: extract only camera motion part to prevent Grok hallucination
+  const cameraPatterns: RegExp[] = [
+    /slow cinematic push in/i,
+    /slow pull back/i,
+    /slow dolly\b[^,]*/i,
+    /slow pan\b[^,]*/i,
+    /slow tilt\b[^,]*/i,
+    /slow crane shot\b[^,]*/i,
+    /static camera/i,
+    /camera (?:holds?|drifts?|gently drifts?)[^,]*/i,
+    /gentle drift[^,]*/i,
+    /imperceptibl\w+ drift[^,]*/i,
+    /slow sweep\w*[^,]*/i,
+  ];
+
+  for (const pattern of cameraPatterns) {
+    const match = animationPrompt.match(pattern);
+    if (match) {
+      return `${match[0].trim()}, smooth cinematic motion, atmospheric lighting`;
+    }
+  }
+
+  // Ultimate fallback
+  return "slow cinematic push in, smooth cinematic motion, atmospheric lighting";
+}
+
 async function createTask(model: string, input: Record<string, any>, maxRetries = 3): Promise<string> {
   const body = JSON.stringify({ model, input });
   console.log(`[Kie.ai] createTask request: model=${model}, input keys=${Object.keys(input).join(",")}`);
@@ -527,10 +576,13 @@ export async function createVideoTask(
   duration: number = 6
 ): Promise<string> {
   // Grok Imagine: 20 tokens / 6s @ 720p (vs Seedance 60 tokens / 8s @ 1080p)
+  // IMPORTANT: Grok generates NEW content based on prompt text — strip to camera motion only
   const model = "grok-imagine/image-to-video";
+  const safePrompt = toGrokSafePrompt(prompt);
+  console.log(`[Kie.ai] Grok prompt sanitized: "${prompt.slice(0, 60)}" → "${safePrompt}"`);
   const input: Record<string, any> = {
     image_urls: imageUrls.slice(0, 1), // Grok supports only 1 image
-    prompt,
+    prompt: safePrompt,
     mode: "normal",
     duration: "6",
     resolution: "720p",
@@ -575,16 +627,18 @@ export async function generateVideo(
   duration: number = 6
 ): Promise<string> {
   // Grok Imagine: 20 tokens / 6s @ 720p
+  // IMPORTANT: Grok generates NEW content based on prompt text — strip to camera motion only
   const model = "grok-imagine/image-to-video";
+  const safePrompt = toGrokSafePrompt(prompt);
+  console.log(`[Kie.ai] Grok Imagine image-to-video: 1 image, 6s — prompt: "${safePrompt}"`);
   const input: Record<string, any> = {
     image_urls: imageUrls.slice(0, 1), // Grok supports only 1 image
-    prompt,
+    prompt: safePrompt,
     mode: "normal",
     duration: "6",
     resolution: "720p",
     generate_audio: false,
   };
-  console.log(`[Kie.ai] Grok Imagine image-to-video: 1 image, 6s`);
 
   for (let attempt = 1; attempt <= 3; attempt++) {
     const taskId = await createTask(model, input);

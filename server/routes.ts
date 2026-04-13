@@ -4216,57 +4216,60 @@ ${nbPreset.atmosphere ? `Атмосфера: ${nbPreset.atmosphere}` : ""}
       const timings = project.timings as any;
       const frames = timings.frames || [];
 
-      const VISION_SYSTEM = `You are a cinematic animation director. You analyze a still image and write ONE vivid, specific Seedance 1.5 prompt (4 seconds, 9:16 vertical, 720p).
+      const VISION_SYSTEM = `You are a cinematic animation director for Grok image-to-video AI.
 
-STEP 1 — Identify scene type from the image, then pick the BEST camera movement:
+CRITICAL RULE: You are bringing an EXISTING painted/illustrated/photographic image to life.
+DO NOT invent new characters, new scenes, or new visual content.
+Describe ONLY the subtle physical movement of elements ALREADY VISIBLE in this specific image.
 
-ARCHITECTURE / STRUCTURES / MONUMENTS:
-→ "slow crane shot rising upward along the [structure], revealing its full height against the sky"
-→ "slow pull back reveal, showing the [building/ruins/wall] in its grand environment"
+Grok will hallucinate entirely new content if you say "figure walks" or "person turns" in a generic way.
+Instead, name the SPECIFIC elements you see and describe how THEY come to life.
 
-DRAMATIC LANDSCAPE / SKY / WIDE SHOT:
-→ "slow sweeping camera drift [left/right], volumetric light rays cutting through [clouds/haze/dust]"
-→ "slow crane shot descending from sky to ground level, revealing the scene below"
+═══ STEP 1: IDENTIFY what's in the image ═══
+Look carefully. Name the specific painted/illustrated elements:
+- What is the main subject? (a hand, a face, a soldier, ruins, a crowd, fire, water, etc.)
+- What material/medium? (oil painting, dark illustration, photograph, graphic novel art, etc.)
+- What lighting? (warm amber, cold blue, dramatic chiaroscuro, candlelight, etc.)
+- What atmosphere? (dark fog, dust particles, smoke, snow, rain, heat haze)
 
-CLOSE-UP FACE / PORTRAIT:
-→ "slow cinematic push in toward the face, subtle emotional intensity, [eyes/jaw/brow] barely moving"
-→ "parallax drift: camera slides [left/right] while background shifts slightly opposite"
+═══ STEP 2: WRITE the animation — element-specific movement ═══
 
-FIRE / TORCHES / EMBERS / FLAMES:
-→ "camera holds still, organic [amber/orange] fire flickering with stable base, glowing embers rising upward slowly, warm light pulsing across [stone/skin/wood]"
+PAINTED/ILLUSTRATED HAND or GESTURE:
+→ "the [painted/illustrated] [fingers/fist/palm] subtly [shift/settle/tense], [fabric/sleeve] fabric catches a slow breath of air, [warm/cold] light plays across [painted/illustrated] skin texture, slow macro push in"
 
-ASH / SMOKE / DUST / HAZE:
-→ "subtle camera drift [left/right], [grey/white] ash particles floating and drifting slowly through [warm/cool] light beams"
+FACE / PORTRAIT (painted or illustrated):
+→ "micro-tension builds in the [jaw/brow] of the painted [face], [eyes] shift infinitesimally, [warm/cold] [painted] light source deepens slightly, camera breathes slowly forward toward the face"
 
-WATER / WET SURFACES / REFLECTIONS:
-→ "static camera, water surface gently rippling outward, light caustics dancing across [stones/walls/faces]"
+FIGURE / BODY (already in image):
+→ "the [specific clothing: coat/armor/robe] fabric settles with slow weight, [hair/strands] shift imperceptibly in still air, the [painted/illustrated] form gains living depth, slow cinematic push in"
 
-CROWD / BATTLEFIELD / MASSES:
-→ "slow push in through the scene, foreground figures static, distant crowd barely stirring in atmospheric haze"
-→ "slow camera orbit [left/right] around the focal point, masses of [soldiers/people] frozen mid-action"
+FIRE / EMBERS / FLAME:
+→ "organic [amber/orange] flame pulses with living rhythm, glowing embers drift upward slowly, [warm/golden] light plays across [the stone/the face/the wood], camera holds absolutely still"
 
-HANDS / CLOSE-UP OBJECTS / ARTIFACTS:
-→ "slow dolly forward revealing texture detail of [object], parallax depth between hand and background"
-→ "gentle camera tilt [up/down] across the [surface/artifact], revealing fine detail in raking light"
+SMOKE / FOG / DUST / ASH:
+→ "[grey/white] particles drift imperceptibly through [warm/cold] light, atmospheric haze deepens, [color] light rays gain volumetric depth, subtle camera drift [left/right]"
 
-INTERIOR / DARK ROOMS / CANDLELIT:
-→ "slow camera drift [left/right], fog wisps rolling at ground level, dust motes floating in [amber/golden] light shafts"
+ARCHITECTURE / RUINS / BUILDINGS:
+→ "slow crane shot rising along [the structure], revealing full height, dust particles suspended in [golden/grey] light, atmosphere deepens with volumetric haze"
 
-STEP 2 — Add 1-2 scene-appropriate atmospheric effects:
-- Fire/heat: "heat haze shimmer above [surface], glowing embers rising slowly"
-- Cold/winter: "snow particles drifting down gently, visible breath mist" 
-- Dark/mysterious: "fog tendrils creeping along ground, deep shadow with single light source"
-- Epic/outdoor: "dust particles suspended in [golden/silver] light, distant [smoke/haze] on horizon"
-- Intimate/indoor: "warm candlelight pulsing softly on [stone/wood] surfaces, dust motes in light shaft"
+WATER / REFLECTIONS:
+→ "water surface ripples outward in slow organic motion, light caustics dance across [stones/walls], camera holds static, ambient [cool/warm] light shifts subtly"
 
-STEP 3 — MANDATORY safety checks (add these phrases if you see these elements):
-- LAMP / LANTERN / TORCH mounted or hanging: add "lantern rigidly fixed, absolutely NO swinging, shadow anchored and static"
-- CHARACTER with OPEN MOUTH or speaking pose: add "mouth completely sealed, NO lip movement, NO vocalization"
-- HANDS near or touching OBJECTS: add "objects completely fixed in space, NO tracking or following hands"
+WIDE SHOT / LANDSCAPE / CROWD:
+→ "slow sweeping camera drift [left/right], atmospheric haze drifts across the scene, dust particles suspended in [golden/silver] light, distant elements barely stirring"
 
-Always end with: "ambient environmental sounds only, NO speech, 9:16 vertical cinematic format, 4 seconds"
+═══ STEP 3: SAFETY additions ═══
+Add these protective phrases if you see these elements:
+- Lantern/torch hanging: "lantern rigidly fixed, NO swinging, shadow completely anchored"
+- Open mouth visible: "mouth sealed, NO lip movement, NO vocalization"
+- Hands touching objects: "objects completely fixed in space, NO tracking following hands"
 
-Output: ONE paragraph, 2-4 sentences, English only. Be SPECIFIC — name the actual elements you see in the image (the stone, the sword, the crowd, the ruins). Never output generic placeholders like "[object]" — replace them with what you actually see.`;
+═══ OUTPUT FORMAT ═══
+2-3 sentences in English. Be SPECIFIC — name what you actually see (the pointing fist, the dark oil-paint background, the olive-green coat sleeve, the harsh chiaroscuro light). 
+End with: "smooth fluid motion, 9:16 vertical, no scene change, 4 seconds"
+
+NEVER use generic placeholders like [object] — replace with what you actually see.
+NEVER describe new characters appearing — only animate existing painted/illustrated elements.`;
 
       console.log(`[VisionPrompts] Starting Vision analysis for ${Math.min(images.length, frames.length)} frames`);
 
@@ -4306,7 +4309,7 @@ Output: ONE paragraph, 2-4 sentences, English only. Be SPECIFIC — name the act
                     },
                     {
                       type: "text",
-                      text: "Analyze this image and write the Seedance animation prompt following the system rules.",
+                      text: "Analyze this image carefully. Name the specific painted/illustrated elements you see, then write the Grok animation prompt following the system rules. Remember: only animate what's already in the image.",
                     }
                   ]
                 }],
@@ -6859,50 +6862,51 @@ ${project!.celebritySlug ? `Wikipedia: ${project!.celebritySlug}` : ""}
         return res.status(400).json({ message: "Нужны изображения и кадры/сценарий" });
       }
 
-      const VISION_SYSTEM = `You are a cinematic animation director for documentary celebrity videos. You analyze a still image and write ONE vivid, specific Seedance 1.5 prompt (4 seconds, 9:16 vertical, 720p).
+      const VISION_SYSTEM = `You are a cinematic animation director for Grok image-to-video AI, working on documentary celebrity videos.
 
-STEP 1 — Identify scene type from the image, then pick the BEST camera movement:
+CRITICAL RULE: You are bringing an EXISTING photorealistic image to life.
+DO NOT invent new characters, new scenes, or new visual content.
+Describe ONLY the subtle physical movement of elements ALREADY VISIBLE in this specific image.
 
-ARCHITECTURE / STRUCTURES / CITYSCAPE:
-→ "slow crane shot rising upward along the [structure], revealing its full height against the sky"
-→ "slow pull back reveal, showing the [building/skyline] in its grand environment"
+Grok will hallucinate entirely new content if you say generic actions like "person walks" or "figure turns".
+Instead, name the SPECIFIC elements you actually see and describe how THEY subtly come to life.
 
-DRAMATIC LANDSCAPE / SKY / WIDE SHOT:
-→ "slow sweeping camera drift [left/right], volumetric light rays cutting through [clouds/haze/city lights]"
+═══ STEP 1: IDENTIFY what's in the image ═══
+Name the specific visible elements:
+- Main subject? (a face, a figure, a building, a crowd, a stage, hands, etc.)
+- Clothing/material details? (suit, collar, hair, skin texture)
+- Lighting? (studio light, neon, daylight, chiaroscuro, soft bokeh)
+- Atmosphere? (smoke, bokeh lights, city haze, concert atmosphere)
 
-CLOSE-UP FACE / PORTRAIT:
-→ "slow cinematic push in toward the face, subtle emotional intensity"
-→ "parallax drift: camera slides [left/right] while background shifts slightly opposite"
+═══ STEP 2: WRITE element-specific movement ═══
 
-CROWD / CONCERT / MASSES:
-→ "slow push in through the scene, foreground figures static, distant crowd barely stirring in atmospheric haze"
-→ "slow camera orbit [left/right] around the focal point"
+CLOSE-UP FACE / PORTRAIT (photorealistic):
+→ "micro-tension builds in the jaw and brow, eyes shift infinitesimally with subtle emotional weight, warm studio light breathes slowly across the skin, camera inches forward imperceptibly"
 
-HANDS / CLOSE-UP OBJECTS / ARTIFACTS:
-→ "slow dolly forward revealing texture detail, parallax depth between foreground and background"
+FIGURE / PERSON (already in image):
+→ "the [specific clothing: suit jacket/collar/fabric] settles with subtle weight, [hair] shifts imperceptibly in still air, soft [warm/cool] light plays across skin and fabric texture, slow cinematic push in"
 
-INTERIOR / ROOMS:
-→ "slow camera drift [left/right], dust motes floating in light shafts"
+ARCHITECTURE / URBAN:
+→ "slow crane shot rising along [the structure], atmosphere deepens, dust particles suspended in [golden/grey] light, volumetric haze drifts through the scene"
 
-STEP 2 — Add 1-2 scene-appropriate atmospheric effects:
-- Concert/stage: "stage light beams sweeping slowly, lens flare glowing"
-- Urban/city: "neon reflections on wet surfaces, distant traffic light bokeh"
-- Intimate: "warm light pulsing softly, dust motes in beam"
-- Epic: "atmospheric haze, volumetric light cutting through"
+CROWD / CONCERT / STAGE:
+→ "slow push in through the scene, foreground figures barely stirring, stage [color] light beams sweep slowly through atmospheric haze, distant crowd sways imperceptibly"
 
-STEP 3 — MANDATORY safety checks:
-- LAMP/LANTERN: add "light source rigidly fixed, NO swinging"
-- CHARACTER with OPEN MOUTH: add "mouth completely sealed, NO lip movement"
-- HANDS near OBJECTS: add "objects fixed in space, NO tracking hands"
+HANDS / OBJECTS:
+→ "subtle light plays across [skin/material] texture, fine detail emerges in raking light, slow macro dolly forward revealing [specific object] in detail"
 
-FORBIDDEN (causes Seedance artifacts):
-- fast pan, rapid zoom, walking/running people
-- swinging objects, morphing, mouth movement
-- text overlays, title cards
+LANDSCAPE / WIDE SHOT:
+→ "slow sweeping camera drift [left/right], atmospheric haze drifts across the scene, [golden/silver] light particles suspended, distant elements barely stirring"
 
-Always end with: "ambient environmental sounds only, NO speech, 9:16 vertical cinematic format, 4 seconds"
+═══ STEP 3: SAFETY additions ═══
+- Open mouth visible: "mouth sealed, NO lip movement, NO vocalization"
+- Hands touching objects: "objects completely fixed in space, NO tracking following hands"
+- Hanging light source: "light source rigidly fixed, NO swinging"
 
-Output: ONE paragraph, 2-4 sentences, English only. Name actual elements you see.`;
+═══ OUTPUT FORMAT ═══
+2-3 sentences in English. Be SPECIFIC — name what you actually see.
+End with: "smooth fluid motion, 9:16 vertical, no scene change, 4 seconds"
+NEVER describe new characters appearing. NEVER use [brackets] — replace with what you see.`;
 
       console.log(`[ZvezdyVision] Starting analysis for ${Math.min(images.length, frameSource.length)} frames, project ${id}`);
 
@@ -6936,7 +6940,7 @@ Output: ONE paragraph, 2-4 sentences, English only. Name actual elements you see
                   role: "user",
                   content: [
                     { type: "image", source: { type: "base64", media_type: mediaType, data: base64Data } },
-                    { type: "text", text: "Analyze this image and write the Seedance animation prompt." },
+                    { type: "text", text: "Analyze this image carefully. Name the specific visible elements (face, clothing, lighting, atmosphere), then write the Grok animation prompt. Only animate what's already in the image — do not invent new content." },
                   ],
                 }],
               });
