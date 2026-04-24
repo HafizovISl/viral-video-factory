@@ -25,7 +25,7 @@ export default function NewProjectIdea() {
   const [title, setTitle] = useState("");
   const [text, setText] = useState("");
   const [audioFile, setAudioFile] = useState<File | null>(null);
-  const [imageGenerator, setImageGenerator] = useState<"nano_banana" | "midjourney">("nano_banana");
+  const [imageGenerator, setImageGenerator] = useState<"nano_banana" | "midjourney" | "gpt_image_2">("nano_banana");
   const [stage, setStage] = useState<"form" | "processing">("form");
   const [stageText, setStageText] = useState("");
 
@@ -193,15 +193,16 @@ export default function NewProjectIdea() {
 
         <div className="space-y-2">
           <Label>Генератор изображений</Label>
-          <div className="flex gap-3">
+          <div className="flex gap-3 flex-wrap">
             {[
               { id: "nano_banana", label: "Nano Banana", desc: "Быстрый" },
               { id: "midjourney", label: "Midjourney v7", desc: "Качественный" },
+              { id: "gpt_image_2", label: "GPT Image-2", desc: "Фотореализм" },
             ].map((g) => (
               <button
                 key={g.id}
                 onClick={() => setImageGenerator(g.id as any)}
-                className={`flex-1 rounded-lg border p-3 text-left transition-colors ${
+                className={`flex-1 min-w-[120px] rounded-lg border p-3 text-left transition-colors ${
                   imageGenerator === g.id
                     ? "border-primary bg-primary/10"
                     : "border-border hover:border-muted-foreground"
