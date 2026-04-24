@@ -1150,7 +1150,7 @@ function TimingsReadySection({
             <span className="text-sm font-medium">Генератор изображений</span>
           </div>
 
-          <div className="flex gap-2">
+          <div className="flex gap-2 flex-wrap">
             <button
               onClick={() => handleGeneratorChange("nano_banana")}
               className={`flex-1 rounded-md border px-3 py-2 text-sm font-medium transition-colors ${imageGenerator === "nano_banana" ? "border-primary bg-primary/10 text-primary" : "border-border text-muted-foreground hover:border-primary/50"}`}
@@ -1165,7 +1165,18 @@ function TimingsReadySection({
             >
               Midjourney
             </button>
+            <button
+              onClick={() => handleGeneratorChange("gpt_image_2")}
+              className={`flex-1 rounded-md border px-3 py-2 text-sm font-medium transition-colors ${imageGenerator === "gpt_image_2" ? "border-primary bg-primary/10 text-primary" : "border-border text-muted-foreground hover:border-primary/50"}`}
+              data-testid="button-generator-gpt-image-2"
+            >
+              GPT Image-2
+            </button>
           </div>
+
+          {imageGenerator === "gpt_image_2" && (
+            <p className="text-xs text-muted-foreground">Фотореализм, кинематографическое качество. Резолюция 1K, соотношение 9:16. Без выбора стиля.</p>
+          )}
 
           {imageGenerator === "nano_banana" && (
             <div className="flex flex-col gap-3">
@@ -1464,7 +1475,7 @@ function TimingsReadySection({
         ) : (
           <ImageIcon className="h-4 w-4 mr-2" />
         )}
-        Сгенерировать {imageGenerator === "midjourney" ? "через Midjourney" : "изображения"} ({scenesCount} кадров)
+        Сгенерировать {imageGenerator === "midjourney" ? "через Midjourney" : imageGenerator === "gpt_image_2" ? "через GPT Image-2" : "изображения"} ({scenesCount} кадров)
       </Button>
 
       <div className="text-sm text-muted-foreground flex flex-col gap-1">
@@ -1473,6 +1484,11 @@ function TimingsReadySection({
           <>
             <span>Midjourney v7 · {mjSpeed}</span>
             <span>~{Math.round(scenesCount * (mjSpeed === "relaxed" ? 3 : mjSpeed === "fast" ? 1.5 : 0.75))} мин генерации</span>
+          </>
+        ) : imageGenerator === "gpt_image_2" ? (
+          <>
+            <span>GPT Image-2 · фотореализм · 1K · 9:16</span>
+            <span>~{Math.round(scenesCount * 1)} мин генерации</span>
           </>
         ) : (
           <>

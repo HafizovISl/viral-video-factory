@@ -11,6 +11,7 @@ import {
   generateImage,
   generateImageMidjourney,
   generateImageMidjourneyAll,
+  generateImageGptImage2All,
   generateVideo,
   createVideoTask,
   createSeedanceVideoTask,
@@ -8130,10 +8131,11 @@ async function generateImagesProcess(projectId: number) {
     const mjSpeed = (project.mjSpeed || "relaxed") as "relaxed" | "fast" | "turbo";
     const selectedSrefCode = project.selectedSrefCode || undefined;
     const useMidjourney = imageGenerator === "midjourney";
+    const useGptImage2 = imageGenerator === "gpt_image_2";
 
     // NB style reference image — resolve to a publicly accessible URL for Kie.ai
     let validatedNbRefImages: string[] = [];
-    if (!useMidjourney && project.selectedNbStyleId) {
+    if (!useMidjourney && !useGptImage2 && project.selectedNbStyleId) {
       const nbStyle = await storage.getNbStylePreset(project.selectedNbStyleId);
       if (nbStyle?.imageUrl) {
         const refUrl = await resolveNbStyleRefUrl(nbStyle.imageUrl, nbStyle.name);
@@ -8157,12 +8159,15 @@ async function generateImagesProcess(projectId: number) {
     // If frameCount > scenario scenes, we'll use fallback prompts for extra frames
     const totalScenes = hasFramePrompts ? timingFrames.length : Math.max(frameCount, allScenes.length);
 
-    console.log(`[Images] Generating ${totalScenes} images via ${useMidjourney ? `Midjourney (${mjSpeed}${selectedSrefCode ? ", sref=" + selectedSrefCode : ""})` : "Nano Banana"} (source: ${hasFramePrompts ? "frame prompts" : "scenario scenes"}, ${frameCount} timing frames, ${allScenes.length} scenario scenes)`);
+    const generatorLabel = useMidjourney ? `Midjourney (${mjSpeed}${selectedSrefCode ? ", sref=" + selectedSrefCode : ""})` : useGptImage2 ? "GPT Image-2" : "Nano Banana";
+    console.log(`[Images] Generating ${totalScenes} images via ${generatorLabel} (source: ${hasFramePrompts ? "frame prompts" : "scenario scenes"}, ${frameCount} timing frames, ${allScenes.length} scenario scenes)`);
 
-    // MJ: ~3.5 min per batch of 3; NB: ~0.5 min per image
+    // MJ: ~3.5 min per batch of 3; NB: ~0.5 min per image; GptImage2: ~1 min per image
     const estimatedMinutes = useMidjourney
       ? Math.ceil(totalScenes / 3) * 4
-      : Math.ceil(totalScenes * 0.5);
+      : useGptImage2
+        ? Math.ceil(totalScenes * 1)
+        : Math.ceil(totalScenes * 0.5);
     await storage.updateProductionStatus(projectId, {
       currentStep: `Генерация изображений (0/${totalScenes})...`,
       progress: 5,
@@ -8195,6 +8200,23 @@ async function generateImagesProcess(projectId: number) {
     const isCancelled = () => cancelledProjects.has(projectId);
 
     const MAX_RETRIES = 2;
+
+    const prepareGptImage2Prompt = (rawPrompt: string): string => {
+      // Strip illustration/cartoon/graphic-novel keywords that clash with photorealism
+      let p = rawPrompt
+        .replace(/\b(graphic novel|comic book|manga|anime|illustration|illustrated|illustrative|cartoon|animated|painting|painterly|oil paint|watercolor|sketch|drawing|hand-drawn|hand drawn|stylized illustration|digital art|concept art|flat design)\b/gi, "")
+        .replace(/\b(ink outlines?|ink style|bold outlines?|near-black shadows|chiaroscuro|woodcut|linocut)\b/gi, "")
+        .replace(/\b(no photorealism|non-photorealistic|non photorealistic)\b/gi, "")
+        .replace(/,\s*,/g, ",")
+        .replace(/\s{2,}/g, " ")
+        .trim()
+        .replace(/^,\s*|,\s*$/g, "");
+      // Ensure vertical 9:16 framing hint
+      if (!p.toLowerCase().includes("vertical") && !p.toLowerCase().includes("portrait")) {
+        p += ", vertical portrait orientation 9:16";
+      }
+      return p;
+    };
 
     const enforcePromptRules = (prompt: string): string => {
       // Replace overhead/bird's-eye compositions that destroy vertical framing
@@ -8258,6 +8280,53 @@ async function generateImagesProcess(projectId: number) {
       const prompt = preFilterPrompt(rawPrompt);
       if (prompt !== rawPrompt) {
         console.log(`[Image ${i + 1}/${totalScenes}] Pre-filtered prompt (sensitive content detected)`);
+      }
+
+      if (useGptImage2) {
+        // GPT Image-2: photorealistic text-to-image, 9:16, 1K resolution
+        // Use raw scenario/frame prompt without NB-style enforcement (no illustration keywords)
+        const gptBasePrompt = preFilterPrompt(getImagePrompt(i));
+        const gptPrompt = prepareGptImage2Prompt(gptBasePrompt);
+        let gptDone = false;
+        for (let attempt = 0; attempt < MAX_RETRIES; attempt++) {
+          if (isCancelled()) return;
+          try {
+            const gptUrls = await generateImageGptImage2All(gptPrompt,
+              (tid) => saveTaskId(i, tid, "nb").catch(e => console.warn("[saveTaskId]", e.message))
+            );
+            const persistedUrls = await persistAllMjVariantsToGcs(gptUrls, projectId, i);
+            images[i] = persistedUrls[0];
+            mjVariantsArr[i] = persistedUrls;
+            console.log(`[GptImage2 ${i + 1}/${totalScenes}] ✓ Done — ${persistedUrls.length} variants saved`);
+            gptDone = true;
+            break;
+          } catch (err: any) {
+            const isContentFlagged = err.message?.includes("CONTENT_FLAGGED") || err.message?.includes("E005");
+            if (isContentFlagged && attempt === 0) {
+              console.warn(`[GptImage2 ${i + 1}/${totalScenes}] Content flagged — asking Claude to rewrite`);
+              try {
+                const safePrompt = await rewritePromptForSafety(gptPrompt, "nb");
+                const gptUrls2 = await generateImageGptImage2All(prepareGptImage2Prompt(safePrompt),
+                  (tid) => saveTaskId(i, tid, "nb").catch(e => console.warn("[saveTaskId]", e.message))
+                );
+                const persistedUrls2 = await persistAllMjVariantsToGcs(gptUrls2, projectId, i);
+                images[i] = persistedUrls2[0];
+                mjVariantsArr[i] = persistedUrls2;
+                gptDone = true;
+                break;
+              } catch (rewriteErr: any) {
+                console.warn(`[GptImage2 ${i + 1}/${totalScenes}] Claude rewrite also failed: ${rewriteErr.message}`);
+              }
+            }
+            console.warn(`[GptImage2 ${i + 1}/${totalScenes}] Attempt ${attempt + 1} failed: ${err.message}`);
+            await new Promise(r => setTimeout(r, 5000));
+          }
+        }
+        if (!gptDone) {
+          console.error(`[GptImage2 ${i + 1}/${totalScenes}] All attempts failed`);
+          images[i] = `error:gpt-image-2 failed`;
+        }
+        return;
       }
 
       if (useMidjourney) {
@@ -8402,9 +8471,9 @@ async function generateImagesProcess(projectId: number) {
       }
     });
 
-    // MJ: 3 concurrent (batches of 3 to balance speed vs API limits), 5s delay; Nano Banana: 3 concurrent, 30s delay
-    const concurrency = useMidjourney ? 3 : 3;
-    const delay = useMidjourney ? 5000 : 30000;
+    // MJ: 3 concurrent, 5s delay; NB: 3 concurrent, 30s delay; GptImage2: 2 concurrent, 15s delay
+    const concurrency = useMidjourney ? 3 : useGptImage2 ? 2 : 3;
+    const delay = useMidjourney ? 5000 : useGptImage2 ? 15000 : 30000;
     await runConcurrent(tasks, concurrency, delay, () => isCancelled());
 
     // Build mjVariants object: { frameIndex: [url1, url2, url3, url4] }

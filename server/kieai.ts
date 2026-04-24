@@ -459,6 +459,80 @@ export async function generateImageNanoBananaAll(
   return urls;
 }
 
+const GPT_IMAGE_2_PHOTOREALISTIC_SUFFIX =
+  "photorealistic, cinematic photography, ultra-realistic, professional photo, 8K detail, " +
+  "no illustration, no drawing, no cartoon, no animation, no painted style";
+
+export async function generateImageGptImage2(
+  prompt: string,
+  onTaskCreated?: (taskId: string) => void
+): Promise<string> {
+  const fullPrompt = `${prompt}, ${GPT_IMAGE_2_PHOTOREALISTIC_SUFFIX}`;
+
+  const maxAttempts = 3;
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    console.log(`[GptImage2] Generating (attempt ${attempt}): ${fullPrompt.slice(0, 100)}`);
+    const taskId = await createTask("gpt-image-2-text-to-image", {
+      prompt: fullPrompt,
+      resolution: "1K",
+      aspect_ratio: "9:16",
+    });
+    console.log(`[GptImage2] Task created: ${taskId}`);
+    if (attempt === 1 && onTaskCreated) onTaskCreated(taskId);
+
+    try {
+      const urls = await pollUntilDone(taskId, 300000);
+      if (urls.length === 0) throw new Error("No image URL returned");
+      return urls[0];
+    } catch (err: any) {
+      const isE005 = err.message?.includes("CONTENT_FLAGGED") || err.message?.includes("E005");
+      if (isE005 && attempt < maxAttempts) {
+        console.warn(`[GptImage2] E005 on attempt ${attempt}/${maxAttempts}, retrying in 8s...`);
+        await sleep(8000);
+        continue;
+      }
+      throw err;
+    }
+  }
+
+  throw new Error("generateImageGptImage2: max attempts exceeded");
+}
+
+export async function generateImageGptImage2All(
+  prompt: string,
+  onTaskCreated?: (taskId: string) => void
+): Promise<string[]> {
+  const fullPrompt = `${prompt}, ${GPT_IMAGE_2_PHOTOREALISTIC_SUFFIX}`;
+  console.log(`[GptImage2] Generating 4 variants in parallel`);
+
+  const makeTask = async (): Promise<string | null> => {
+    try {
+      const taskId = await createTask("gpt-image-2-text-to-image", {
+        prompt: fullPrompt,
+        resolution: "1K",
+        aspect_ratio: "9:16",
+      });
+      const urls = await pollUntilDone(taskId, 300000);
+      return urls[0] || null;
+    } catch (err: any) {
+      if (err.message?.includes("CONTENT_FLAGGED") || err.message?.includes("E005")) throw err;
+      console.warn(`[GptImage2] Variant task failed: ${err.message}`);
+      return null;
+    }
+  };
+
+  const results = await Promise.all([makeTask(), makeTask(), makeTask(), makeTask()]);
+  const urls = results.filter((u): u is string => !!u);
+
+  if (urls.length === 0) {
+    throw new Error("CONTENT_FLAGGED: все 4 GptImage2 варианта вернули ошибку контента");
+  }
+
+  if (onTaskCreated) onTaskCreated("gpt-image-2-batch");
+  console.log(`[GptImage2] Got ${urls.length}/4 variants`);
+  return urls;
+}
+
 // Strip NB-specific style suffix that causes MJ "Internal error" (prompt too long / conflicting instructions)
 function cleanPromptForMJ(prompt: string): string {
   // These patterns mark the start of the NB style suffix — cut everything from here on
