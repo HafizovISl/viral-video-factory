@@ -11,7 +11,7 @@ import {
   generateImage,
   generateImageMidjourney,
   generateImageMidjourneyAll,
-  generateImageGptImage2All,
+  generateImageGptImage2,
   generateVideo,
   createVideoTask,
   createSeedanceVideoTask,
@@ -8291,13 +8291,13 @@ async function generateImagesProcess(projectId: number) {
         for (let attempt = 0; attempt < MAX_RETRIES; attempt++) {
           if (isCancelled()) return;
           try {
-            const gptUrls = await generateImageGptImage2All(gptPrompt,
+            const gptUrl = await generateImageGptImage2(gptPrompt,
               (tid) => saveTaskId(i, tid, "nb").catch(e => console.warn("[saveTaskId]", e.message))
             );
-            const persistedUrls = await persistAllMjVariantsToGcs(gptUrls, projectId, i);
+            const persistedUrls = await persistAllMjVariantsToGcs([gptUrl], projectId, i);
             images[i] = persistedUrls[0];
             mjVariantsArr[i] = persistedUrls;
-            console.log(`[GptImage2 ${i + 1}/${totalScenes}] ✓ Done — ${persistedUrls.length} variants saved`);
+            console.log(`[GptImage2 ${i + 1}/${totalScenes}] ✓ Done — 1 image saved`);
             gptDone = true;
             break;
           } catch (err: any) {
@@ -8306,10 +8306,10 @@ async function generateImagesProcess(projectId: number) {
               console.warn(`[GptImage2 ${i + 1}/${totalScenes}] Content flagged — asking Claude to rewrite`);
               try {
                 const safePrompt = await rewritePromptForSafety(gptPrompt, "nb");
-                const gptUrls2 = await generateImageGptImage2All(prepareGptImage2Prompt(safePrompt),
+                const gptUrl2 = await generateImageGptImage2(prepareGptImage2Prompt(safePrompt),
                   (tid) => saveTaskId(i, tid, "nb").catch(e => console.warn("[saveTaskId]", e.message))
                 );
-                const persistedUrls2 = await persistAllMjVariantsToGcs(gptUrls2, projectId, i);
+                const persistedUrls2 = await persistAllMjVariantsToGcs([gptUrl2], projectId, i);
                 images[i] = persistedUrls2[0];
                 mjVariantsArr[i] = persistedUrls2;
                 gptDone = true;
