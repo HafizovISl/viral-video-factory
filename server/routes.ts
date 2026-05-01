@@ -9046,38 +9046,18 @@ async function assembleVideoProcess(
       const cmd = ffmpeg(downloadPath);
       if (startOffset > 0) cmd.inputOptions(["-ss", startOffset.toFixed(2)]);
 
-      let complexFilters: string[];
-      if (hasAudio) {
-        // Preserve Grok-generated ambient audio; slow it down if clip is in slow-mo
-        if (needsSlowMo) {
-          const aTempo = 1 / slowFactor;
-          // atempo only supports 0.5–100.0; chain two filters for very slow cases
-          const aTempoFilter = aTempo >= 0.5
-            ? `atempo=${aTempo.toFixed(6)}`
-            : `atempo=0.5,atempo=${(aTempo / 0.5).toFixed(6)}`;
-          complexFilters = [vFilter, `[0:a]${aTempoFilter},aresample=44100[outa]`];
-        } else {
-          complexFilters = [vFilter, `[0:a]aresample=44100[outa]`];
-        }
-        cmd.complexFilter(complexFilters).outputOptions([
+      // Always strip audio from source clips — voiceover + ambient are added in the final mix step
+      // (Grok clips may contain generated audio; we discard it and inject silence for uniform concat)
+      cmd
+        .input("anullsrc=r=44100:cl=stereo")
+        .inputOptions(["-f", "lavfi", "-t", exactDur.toFixed(6)])
+        .complexFilter([vFilter, `[1:a]aresample=44100[outa]`])
+        .outputOptions([
           "-map", "[outv]", "-map", "[outa]",
           "-c:v", "libx264", "-c:a", "aac",
           "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-r", String(OUTPUT_FPS),
           "-frames:v", String(exactFrames),
         ]);
-      } else {
-        // No audio track — inject silence so concat step stays uniform
-        cmd
-          .input("anullsrc=r=44100:cl=stereo")
-          .inputOptions(["-f", "lavfi", "-t", exactDur.toFixed(6)])
-          .complexFilter([vFilter, `[1:a]aresample=44100[outa]`])
-          .outputOptions([
-            "-map", "[outv]", "-map", "[outa]",
-            "-c:v", "libx264", "-c:a", "aac",
-            "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-r", String(OUTPUT_FPS),
-            "-frames:v", String(exactFrames),
-          ]);
-      }
       cmd.output(trimmedPath);
 
       try {
