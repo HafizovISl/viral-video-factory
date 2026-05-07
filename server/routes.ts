@@ -8207,6 +8207,9 @@ async function generateImagesProcess(projectId: number) {
         .replace(/\b(graphic novel|comic book|manga|anime|illustration|illustrated|illustrative|cartoon|animated|painting|painterly|oil paint|watercolor|sketch|drawing|hand-drawn|hand drawn|stylized illustration|digital art|concept art|flat design)\b/gi, "")
         .replace(/\b(ink outlines?|ink style|bold outlines?|near-black shadows|chiaroscuro|woodcut|linocut)\b/gi, "")
         .replace(/\b(no photorealism|non-photorealistic|non photorealistic)\b/gi, "")
+        // Strip dark/cinematic style keywords → GPT Image-2 should produce bright realistic photos
+        .replace(/\b(cinematic|noir|moody|dark atmosphere|dark lighting|dramatic shadows?|deep shadows?|heavy shadows?|low[- ]key lighting|high[- ]contrast|desaturated|color graded|film grain|gritty|grungy|dystopian lighting|night scene|dimly lit|underexposed)\b/gi, "")
+        .replace(/\b(cold blue|deep red lighting|teal.orange|orange.teal)\b/gi, "")
         .replace(/,\s*,/g, ",")
         .replace(/\s{2,}/g, " ")
         .trim()

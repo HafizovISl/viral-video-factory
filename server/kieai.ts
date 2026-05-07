@@ -460,7 +460,8 @@ export async function generateImageNanoBananaAll(
 }
 
 const GPT_IMAGE_2_PHOTOREALISTIC_SUFFIX =
-  "photorealistic, cinematic photography, ultra-realistic, professional photo, 8K detail, " +
+  "photorealistic, bright natural daylight, realistic news-style photo, sharp focus, " +
+  "natural colors, professional camera shot, no dark filter, no cinematic moody lighting, " +
   "no illustration, no drawing, no cartoon, no animation, no painted style";
 
 export async function generateImageGptImage2(
